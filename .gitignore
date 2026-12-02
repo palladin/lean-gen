@@ -1,0 +1,26 @@
+# Lake dependencies, generated Lean code, native objects, and executables.
+/.lake/
+
+# Generated C, test binaries, requests, and failure replays (all reproducible).
+/build/
+
+# Keep Markdown notes local; publish only the root README.
+*.md
+!/README.md
+
+# Artifacts from invoking Lean directly, outside Lake.
+*.olean
+*.olean.private
+*.olean.server
+*.ilean
+
+# Local configuration and operating-system metadata.
+.DS_Store
+.env
+.env.*
+!.env.example
+*.swp
+*.swo
+*~
+
+# Keep lean-toolchain, lakefile.toml, and lake-manifest.json versioned.

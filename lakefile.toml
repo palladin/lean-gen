@@ -1,0 +1,23 @@
+name = "lean-gen"
+version = "0.1.0"
+defaultTargets = ["LeanGen", "LeanGenTests", "lean-gen-demo", "leanGenTest"]
+testDriver = "leanGenTest"
+
+[[require]]
+name = "plausible"
+git = "https://github.com/leanprover-community/plausible"
+rev = "054b228ce0ac61d767c6e71ba73a24728f191b72"
+
+[[lean_lib]]
+name = "LeanGen"
+
+[[lean_lib]]
+name = "LeanGenTests"
+
+[[lean_exe]]
+name = "lean-gen-demo"
+root = "Main"
+
+[[lean_exe]]
+name = "leanGenTest"
+root = "LeanGenTests.Main"
