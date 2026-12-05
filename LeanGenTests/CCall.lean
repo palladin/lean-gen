@@ -23,7 +23,7 @@ def checkReport {Input Output Args Result : Type} [Repr Input] [Repr Output]
       s!"\n{repr failure}\nExecutable: {compiled.executable}\nRequest: {request}"))
   return report.checked
 
-private def count (C : Cde) {size : Cde.Extent} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
+private def count (C : Cde) {size} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
   C.withAccumulator (C.u32 0) fun acc =>
     C.forArray (C.weaken input) fun _ => C.addAssign acc (C.u32 1)
 
@@ -52,7 +52,7 @@ private def wordArithmetic (C : Cde) : C.Stm Unit .u32 :=
   }
 
 /-- The loop keeps its original bound when its body changes the source local. -/
-private def boundSnapshot (C : Cde) {size : Cde.Extent} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
+private def boundSnapshot (C : Cde) {size} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
   cde {
     let mut upper : .index := C.arrayLen input
     let mut count : .u32 := 0
@@ -63,7 +63,7 @@ private def boundSnapshot (C : Cde) {size : Cde.Extent} (input : C.Exp Unit (.ar
   }
 
 /-- Exercise index arithmetic at SIZE_MAX without allocating a large input. -/
-private def indexBoundaries (C : Cde) {size : Cde.Extent} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
+private def indexBoundaries (C : Cde) {size} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
   C.withAccumulator (C.u32 0) fun passed =>
     let largest := C.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
     let n := C.arrayLen (C.weaken input)

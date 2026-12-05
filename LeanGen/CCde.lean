@@ -267,7 +267,7 @@ private def CExpr.pointee : CExpr → String
 private def pointeeType {t : Cde.Ty} {r : Cde.Region} : Cde.TBase (.ptr t r) → Cde.TBase t
   | .ptr elem => elem
 
-private def arrayElement {t : Cde.Ty} {n : Cde.Extent} : Cde.TBase (.array n t) → Cde.TBase t
+private def arrayElement {t : Cde.Ty} {n} : Cde.TBase (.array n t) → Cde.TBase t
   | .array elem => elem
 
 private def initializerCode {σ : Type} {t : Cde.Ty} : Cde.Initializer (Exp σ) t → Code
@@ -276,7 +276,7 @@ private def initializerCode {σ : Type} {t : Cde.Ty} : Cde.Initializer (Exp σ) 
     let items ← Vector.ofFnM fun i => initializerCode (elements i)
     return "{" ++ (items.toList |> String.intercalate ", ") ++ "}"
 
-private def extentValue : Cde.Extent → StateM RenderState CExpr
+private def dimValue : Cde.Dim → StateM RenderState CExpr
   | .fixed n => do
     modify fun s => { s with largestIndex := max n s.largestIndex }
     return .index n
@@ -288,7 +288,7 @@ private def extentValue : Cde.Extent → StateM RenderState CExpr
 /-- The stride of a flat row-major buffer is the product of its remaining dimensions. -/
 private def arrayStride {t : Cde.Ty} : Cde.TBase t → Code
   | @Cde.TBase.array _ n elem => do
-    let size := (← extentValue n).stored
+    let size := (← dimValue n).stored
     let inner ← arrayStride elem
     return if inner == "1" then size else s!"{size} * {inner}"
   | _ => pure "1"
@@ -297,7 +297,7 @@ private def isArray {t : Cde.Ty} : Cde.TBase t → Bool
   | .array _ => true
   | _ => false
 
-private def subscript {σ : Type} {n : Cde.Extent} {t : Cde.Ty}
+private def subscript {σ : Type} {n} {t : Cde.Ty}
     (xs : Exp σ (.array n t)) (i : Exp σ (.fin n)) : Exp σ t :=
   let elem := arrayElement xs.base
   ⟨elem, do
@@ -368,11 +368,11 @@ abbrev backend : Cde where
     let f ← helper "lean_gen_index_mul_add" "size_t" "size_t a, size_t b, size_t c, size_t limit"
       "if (c > limit || (a && b > (limit - c) / a)) abort();\nreturn a * b + c;"
     return s!"{f}({(← a.value).stored}, {(← b.value).stored}, {(← c.value).stored}, {(← limit.value).stored})"
-  extent n := ⟨.index, extentValue n⟩
-  fin { _ n } i := ⟨.fin (.fixed n), extentValue (.fixed i.val)⟩
-  checkFin n i := rawExp (.fin n) do checkBound (← i.value).stored (← extentValue n).stored
+  dim n := ⟨.index, dimValue n⟩
+  fin { _ n } i := ⟨.fin (.fixed n), dimValue (.fixed i.val)⟩
+  checkFin n i := rawExp (.fin n) do checkBound (← i.value).stored (← dimValue n).stored
   forFin n body := ⟨do
-    let hi ← extentValue n
+    let hi ← dimValue n
     let i ← fresh "i"
     let b ← (body ⟨.fin n, pure (.bound i)⟩).code
     let (decl, limit) ← match hi with
@@ -520,11 +520,11 @@ inductive MatrixShape where
   | fixed (rows cols : Nat)
   | dynamic
 
-def MatrixShape.rows : MatrixShape → Cde.Extent
+def MatrixShape.rows : MatrixShape → Cde.Dim
   | .fixed r _ => .fixed r
   | .dynamic => .param 1
 
-def MatrixShape.cols : MatrixShape → Cde.Extent
+def MatrixShape.cols : MatrixShape → Cde.Dim
   | .fixed _ c => .fixed c
   | .dynamic => .param 2
 
@@ -547,8 +547,8 @@ def renderMatrix (element result : Cde.Scalar) (shape : MatrixShape) (name : Str
     let _ ← definition "include_stdlib" "#include <stdlib.h>"
     let check ← helper "lean_gen_matrix_bounds" "void" "size_t n, size_t rows, size_t cols"
       "if (rows && cols > n / rows) abort();"
-    let rows := (← extentValue shape.rows).stored
-    let cols := (← extentValue shape.cols).stored
+    let rows := (← dimValue shape.rows).stored
+    let cols := (← dimValue shape.cols).stored
     let capacity ← readName data.size
     let row ← fresh "row"
     let col ← fresh "col"

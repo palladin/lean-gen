@@ -32,7 +32,7 @@ structure Cde where
   Exp : Type → Cde.Ty → Type
   Stm : Type → Cde.Ty → Type
   /-- Interpretation of procedure size parameters in the Lean types of local states. -/
-  sizes : Cde.Extent.Env := fun _ => 0
+  sizes : Cde.Dim.Env := fun _ => 0
   /-- Select a scalar's operations, usable at each local scope of the kernel. -/
   num : (k : Cde.Scalar) → ⦃σ : Type⦄ → Cde.Num (Exp σ) k
   convert : {σ : Type} → (src dst : Cde.Scalar) → Exp σ (.scalar src) → Exp σ (.scalar dst)
@@ -64,11 +64,12 @@ structure Cde where
   indexSpan : {σ : Type} → Exp σ .index → Exp σ .index → Exp σ .index → Exp σ .index
   /-- Compute `a * b + c` if it is at most the supplied inclusive limit. -/
   indexMulAdd : {σ : Type} → Exp σ .index → Exp σ .index → Exp σ .index → Exp σ .index → Exp σ .index
-  extent : {σ : Type} → Cde.Extent → Exp σ .index
+  /-- Read the length of a dimension as an object-language index. -/
+  dim : {σ : Type} → Cde.Dim → Exp σ .index
   fin : {σ : Type} → {n : Nat} → Fin n → Exp σ (.fin (.fixed n))
-  checkFin : {σ : Type} → (n : Cde.Extent) → Exp σ .index → Exp σ (.fin n)
-  forFin : {σ : Type} → (n : Cde.Extent) → (Exp σ (.fin n) → Stm σ .unit) → Stm σ .unit
-  arrayGet' : {σ : Type} → {n : Cde.Extent} → {t : Cde.Ty} →
+  checkFin : {σ : Type} → (n : Cde.Dim) → Exp σ .index → Exp σ (.fin n)
+  forFin : {σ : Type} → (n : Cde.Dim) → (Exp σ (.fin n) → Stm σ .unit) → Stm σ .unit
+  arrayGet' : {σ : Type} → {n : Cde.Dim} → {t : Cde.Ty} →
     Exp σ (.array n t) → Exp σ (.fin n) → Exp σ t
   /-- Shorten a pointer's lifetime to the current scope. -/
   borrow : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteIn sizes) σ] →
@@ -78,7 +79,7 @@ structure Cde where
     Exp σ (.ptr t r) → Exp σ t
   store : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteIn sizes) σ] →
     [Cde.ByValue t] → Exp σ (.ptr t r) → Exp σ t → Stm σ .unit
-  elementAddr : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → {n : Cde.Extent} →
+  elementAddr : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → {n : Cde.Dim} →
     Exp σ (.ptr (.array n t) r) → Exp σ (.fin n) → Exp σ (.ptr t r)
   unit : {σ : Type} → Stm σ .unit
   seq : {σ : Type} → {t : Cde.Ty} → Stm σ .unit → Stm σ t → Stm σ t
@@ -127,14 +128,14 @@ abbrev withLocal (C : Cde) [ByValue t] [Live σ C.sizes t] [Live σ C.sizes u]
     (body : Local C (t.denoteIn C.sizes × σ) t → C.Stm (t.denoteIn C.sizes × σ) u) : C.Stm σ u :=
   C.newRef initial fun p => body ⟨r.region, r.denotes.symm ▸ .here, p⟩
 
-def arrayLen (C : Cde) {n : Extent} (_ : C.Exp σ (.array n t)) : C.Exp σ .index := C.extent n
+def arrayLen (C : Cde) {n} (_ : C.Exp σ (.array n t)) : C.Exp σ .index := C.dim n
 
 /-- Use a computed cursor after checking it against this array's dimension. -/
-def getAtIndex (C : Cde) {n : Extent} (xs : C.Exp σ (.array n t)) (i : C.Exp σ .index) : C.Exp σ t :=
+def getAtIndex (C : Cde) {n} (xs : C.Exp σ (.array n t)) (i : C.Exp σ .index) : C.Exp σ t :=
   C.arrayGet' xs (C.checkFin n i)
 
 /-- A word-returning kernel over two independently sized arguments. -/
-abbrev PairKernel (t : Ty) := (C : Cde) → {n m : Extent} →
+abbrev PairKernel (t : Ty) := (C : Cde) → {n m : Dim} →
   C.Exp Unit (.array n t) → C.Exp Unit (.array m t) → C.Stm Unit .u32
 
 section
@@ -164,12 +165,12 @@ def index? (C : Cde) (n : Nat) : Option (C.Exp σ .index) :=
   if h : n < USize.size then some (C.index n h) else none
 
 /-- Like upstream array_get, bind an element load before continuing. -/
-def arrayGet (C : Cde) {n : Extent} [ByValue t] (xs : C.Exp σ (.array n t)) (i : C.Exp σ (.fin n))
+def arrayGet (C : Cde) {n} [ByValue t] (xs : C.Exp σ (.array n t)) (i : C.Exp σ (.fin n))
     (body : C.Exp σ t → C.Stm σ u) : C.Stm σ u :=
   C.letL (C.arrayGet' xs i) body
 
 /-- The loop supplies a bounded index at each iteration, including for symbolic extents. -/
-def forArray (C : Cde) {n : Extent} [ByValue t] (xs : C.Exp σ (.array n t))
+def forArray (C : Cde) {n} [ByValue t] (xs : C.Exp σ (.array n t))
     (body : C.Exp σ t → C.Stm σ .unit) : C.Stm σ .unit :=
   C.forFin n fun i => C.arrayGet xs i body
 

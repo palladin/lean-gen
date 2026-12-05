@@ -6,20 +6,20 @@ namespace LeanGen.Examples.Memory.Kernel
 open scoped LeanGen.Cde
 
 /-- Each lookup consumes the index belonging to that dimension. -/
-def matrixAt (C : Cde) {σ : Type} {rows cols : Cde.Extent}
-    (a : C.Exp σ (.array rows (.array cols .u64)))
-    (i : C.Exp σ (.fin rows)) (j : C.Exp σ (.fin cols)) : C.Stm σ .u64 :=
+def matrixAt (C : Cde) {σ : Type} {m n}
+    (a : C.Exp σ (.array m (.array n .u64)))
+    (i : C.Exp σ (.fin m)) (j : C.Exp σ (.fin n)) : C.Stm σ .u64 :=
   cde { return a[i][j] }
 
 /-- Offset tables describe ragged rows at the calling boundary. -/
-def raggedAt (C : Cde) {n m : Cde.Extent} (data : C.Exp Unit (.array n .u64))
+def raggedAt (C : Cde) {n m} (data : C.Exp Unit (.array n .u64))
     (offsets : C.Exp Unit (.array m .index))
     (i j : C.Exp Unit .index) : C.Stm Unit .u64 :=
   cde {
     let lo := C.getAtIndex offsets i
-    let hi := C.getAtIndex offsets (C.indexNext i (C.extent m))
-    let width := C.indexSpan lo hi (C.extent n)
-    let pos := C.indexMulAdd lo (C.index 1) (C.indexBound j width) (C.extent n)
+    let hi := C.getAtIndex offsets (C.indexNext i (C.dim m))
+    let width := C.indexSpan lo hi (C.dim n)
+    let pos := C.indexMulAdd lo (C.index 1) (C.indexBound j width) (C.dim n)
     return C.getAtIndex data pos
   }
 
@@ -46,17 +46,17 @@ def retarget (C : Cde) (first second : C.Exp Unit .u32) : C.Stm Unit .u64 :=
   }
 
 /-- Supply six row-major values to the fixed-size initializer. -/
-def inlineEntry (C : Cde) {n : Cde.Extent} (data : C.Exp Unit (.array n .u64)) (args : Vector (C.Exp Unit .index) 2) :=
+def inlineEntry (C : Cde) {n} (data : C.Exp Unit (.array n .u64)) (args : Vector (C.Exp Unit .index) 2) :=
   inlineAt C (fun r c =>
     let i := C.index (r.val * 3 + c.val) (by have := USize.le_size; omega)
     C.getAtIndex data i) (C.checkFin 2 args[0]) (C.checkFin 3 args[1])
 
-def raggedEntry (C : Cde) {n m : Cde.Extent} (data : C.Exp Unit (.array n .u64))
+def raggedEntry (C : Cde) {n m} (data : C.Exp Unit (.array n .u64))
     (offsets : C.Exp Unit (.array m .index))
     (args : Vector (C.Exp Unit .index) 2) :=
   raggedAt C data offsets args[0] args[1]
 
-def retargetEntry (C : Cde) {n : Cde.Extent} (data : C.Exp Unit (.array n .u32)) :=
+def retargetEntry (C : Cde) {n} (data : C.Exp Unit (.array n .u32)) :=
   let word (i : C.Exp Unit .index) := C.getAtIndex data i
   retarget C (word (C.index 0)) (word (C.index 1))
 

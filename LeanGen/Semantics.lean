@@ -22,8 +22,8 @@ inductive Fault where
   | diverged
   deriving BEq, Repr, DecidableEq
 
-abbrev ExpIn (env : Cde.Extent.Env) (σ : Type) (t : Cde.Ty) := σ → Except Fault (t.denoteIn env)
-abbrev StmIn (env : Cde.Extent.Env) (σ : Type) (t : Cde.Ty) := σ → Except Fault (t.denoteIn env × σ)
+abbrev ExpIn (env : Cde.Dim.Env) (σ : Type) (t : Cde.Ty) := σ → Except Fault (t.denoteIn env)
+abbrev StmIn (env : Cde.Dim.Env) (σ : Type) (t : Cde.Ty) := σ → Except Fault (t.denoteIn env × σ)
 abbrev Exp := ExpIn (fun _ => 0)
 abbrev Stm := StmIn (fun _ => 0)
 
@@ -105,7 +105,7 @@ abbrev scalarNum (k : Cde.Scalar) : Cde.Num Cde.Ty.denote k :=
   | .int .i8 | .int .i16 | .int .i32 | .int .i64
   | .f32 | .f64 => nativeNum _
 
-private abbrev evalNum (env : Cde.Extent.Env) {σ : Type} (k : Cde.Scalar) : Cde.Num (ExpIn env σ) k where
+private abbrev evalNum (env : Cde.Dim.Env) {σ : Type} (k : Cde.Scalar) : Cde.Num (ExpIn env σ) k where
   lit x _ := .ok x
   neg x s := do return (scalarNum k).neg (← x s)
   add x y s := do return (scalarNum k).add (← x s) (← y s)
@@ -121,7 +121,7 @@ abbrev readElement (value : Option α) : Except Fault α :=
   value.elim (.error .outOfBounds) .ok
 
 /-- Evaluate aggregate initializer leaves in row-major order. -/
-def evalInitializer {env : Cde.Extent.Env} {u : Cde.Ty} (s : σ) :
+def evalInitializer {env : Cde.Dim.Env} {u : Cde.Ty} (s : σ) :
     Cde.Initializer (ExpIn env σ) u → Except Fault (u.denoteIn env)
   | @Cde.Initializer.value _ _ _ x => x s
   | .array elements => Vector.ofFnM fun i => evalInitializer s (elements i)
@@ -133,7 +133,7 @@ def elementLocation {n : Nat} (array : Location σ (Vector α n)) (i : Fin n) :
   set x s := array.set ((array.get s).set i x) s
 
 /-- Both evaluators use the same expression, binding, array, and state semantics. -/
-private abbrev evaluator (env : Cde.Extent.Env)
+private abbrev evaluator (env : Cde.Dim.Env)
     (runWhile : {τ : Type} → Exp τ .bool → Stm τ .unit → Stm τ .unit) : Cde where
   sizes := env
   Exp := ExpIn env
@@ -163,7 +163,7 @@ private abbrev evaluator (env : Cde.Extent.Env)
   indexMulAdd a b c limit := fun s => do
     let x := (← a s) * (← b s) + (← c s)
     if x ≤ (← limit s) then return x else throw .outOfBounds
-  extent n := fun _ => .ok (n.eval env)
+  dim n := fun _ => .ok (n.eval env)
   fin i := fun _ => .ok i
   checkFin n i := fun s => do
     let j ← i s
@@ -207,7 +207,7 @@ private abbrev evaluator (env : Cde.Extent.Env)
 
 /-- Unbounded interpretation used by the equivalence theorems. A successful result
 includes termination and valid reads. -/
-abbrev backendWith (env : Cde.Extent.Env) : Cde := evaluator env whileLoop
+abbrev backendWith (env : Cde.Dim.Env) : Cde := evaluator env whileLoop
 abbrev backend : Cde := backendWith (fun _ => 0)
 
 /-- Embed a native array as an expression with its exact size. -/
@@ -220,7 +220,7 @@ abbrev localOf [r : Cde.RegionOf backend.sizes σ] (x : Location σ t.denote) : 
 /-- A raw cursor checked against an input gives exactly Lean's ordinary optional lookup. -/
 @[simp] theorem getAtIndex_const (xs : Array t.denote) (i : Nat) (s : σ) :
     backend.getAtIndex (array (t := t) xs) (fun _ => .ok i) s = readElement xs[i]? := by
-  by_cases h : i < xs.size <;> simp [Cde.getAtIndex, array, Cde.Extent.eval, h, readElement] <;> rfl
+  by_cases h : i < xs.size <;> simp [Cde.getAtIndex, array, Cde.Dim.eval, h, readElement] <;> rfl
 
 @[simp] theorem getAtIndex_array (xs : Array t.denote) (idx : Exp σ .index) (s : σ) :
     backend.getAtIndex (array (t := t) xs) idx s = (do let i ← idx s; readElement xs[i]?) := by
@@ -286,7 +286,7 @@ abbrev checkedBackend (fuel : Nat) : Cde :=
 def execute (program : Stm Unit t) : Except Fault t.denote :=
   program () |> Functor.map Prod.fst
 
-def executeWith (env : Cde.Extent.Env) {u : Cde.Ty} (program : StmIn env Unit u) :
+def executeWith (env : Cde.Dim.Env) {u : Cde.Ty} (program : StmIn env Unit u) :
     Except Fault (u.denoteIn env) := (program ()).map Prod.fst
 
 /-- A reusable loop rule: a successful indexed body implements a pure fold.
@@ -320,7 +320,7 @@ theorem forArray_eq_foldl [Cde.ByValue t] (input : Array t.denote)
   intro i x state hx
   rw [Array.getElem?_toList] at hx
   obtain ⟨hi, he⟩ := Array.getElem?_eq_some_iff.mp hx
-  simp [Cde.Extent.eval, hi]
+  simp [Cde.Dim.eval, hi]
   change body (fun _ => .ok input[i]) state = _
   rw [he]
   exact hbody x state

@@ -31,14 +31,16 @@ def Spec.sumOfSquares (xs : List UInt64) : UInt64 :=
 
 ## The tagless-final kernel
 
-The array type carries its length `n`. The traversal supplies an index of object type `.fin n` for each element. Its backend argument `(C : Cde)` supplies the
-operations used by the `cde` block. In `C.Stm Unit .u64`, `Unit` is the initial
-local state and `.u64` is the result's object type. Its Lean denotation is
-`UInt64`, and the C backend emits `uint64_t`.
+Lean infers that `n` has type `Cde.Dim` from `.array n .u64`. At a call,
+Lean infers the value of `n` from the input array's type. The loop reads each
+element with an index of type `.fin n`. The backend argument `(C : Cde)`
+supplies the operations used by the `cde` block. In `C.Stm Unit .u64`,
+`Unit` is the initial local state and `.u64` is the result's object type.
+Its Lean denotation is `UInt64`, and the C backend emits `uint64_t`.
 [Object types](../../LeanGen/Cde/Ty.lean) · [Benchmark kernels](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean)
 
 ```lean
-def Kernel.sumOfSquares (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n .u64)) :
+def Kernel.sumOfSquares (C : Cde) {n} (input : C.Exp Unit (.array n .u64)) :
     C.Stm Unit .u64 :=
   cde {
     let mut sum : .u64 := 0
@@ -52,7 +54,7 @@ The block expands to calls on `C`. The two definitions are equal by `rfl` for
 every backend.
 
 ```lean
-def desugared (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n .u64)) :
+def desugared (C : Cde) {n} (input : C.Exp Unit (.array n .u64)) :
     C.Stm Unit .u64 :=
   C.withLocal (C.lit (k := .u64) 0) fun sum =>
     C.seq
@@ -60,7 +62,7 @@ def desugared (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n .u64)) :
         C.addAssign sum (C.mul x x))
       (C.ret (C.dref sum))
 
-example (C : Cde) {n : Cde.Extent} (xs : C.Exp Unit (.array n .u64)) :
+example (C : Cde) {n} (xs : C.Exp Unit (.array n .u64)) :
     Kernel.sumOfSquares C xs = desugared C xs := rfl
 ```
 
@@ -68,7 +70,7 @@ example (C : Cde) {n : Cde.Extent} (xs : C.Exp Unit (.array n .u64)) :
 <summary>Expand the loop and assignment into primitive operations</summary>
 
 ```lean
-def primitives (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n .u64)) :
+def primitives (C : Cde) {n} (input : C.Exp Unit (.array n .u64)) :
     C.Stm Unit .u64 :=
   C.newRef (C.lit (k := .u64) 0) fun p =>
     C.seq
@@ -77,7 +79,7 @@ def primitives (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n .u64)) :
           C.store p (C.add (C.load p) (C.mul x x)))
       (C.ret (C.load p))
 
-example (C : Cde) {n : Cde.Extent} (xs : C.Exp Unit (.array n .u64)) :
+example (C : Cde) {n} (xs : C.Exp Unit (.array n .u64)) :
     desugared C xs = primitives C xs := rfl
 ```
 

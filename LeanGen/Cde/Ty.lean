@@ -10,17 +10,17 @@ structure Location (σ α : Type) where
   set : α → σ → σ
 
 /-- An array dimension is fixed by the generator or bound by the procedure signature. -/
-inductive Extent where
+inductive Dim where
   | fixed (size : Nat)
   | param (slot : Nat)
   deriving DecidableEq, Repr
 
-@[reducible] instance (n : Nat) : OfNat Extent n := ⟨.fixed n⟩
-@[reducible] instance : Coe Nat Extent := ⟨.fixed⟩
+@[reducible] instance (n : Nat) : OfNat Dim n := ⟨.fixed n⟩
+@[reducible] instance : Coe Nat Dim := ⟨.fixed⟩
 
-abbrev Extent.Env := Nat → Nat
+abbrev Dim.Env := Nat → Nat
 
-abbrev Extent.eval (env : Extent.Env) : Extent → Nat
+abbrev Dim.eval (env : Dim.Env) : Dim → Nat
   | .fixed n => n
   | .param i => env i
 
@@ -32,8 +32,8 @@ mutual
     | bool
     | unit
     | ptr (element : Ty) (home : Region)
-    | fin (bound : Extent)
-    | array (length : Extent) (element : Ty)
+    | fin (bound : Dim)
+    | array (length : Dim) (element : Ty)
     deriving DecidableEq
 
   /-- The object locals available when taking an address. Regions erase on emission. -/
@@ -44,7 +44,7 @@ mutual
 end
 
 mutual
-  abbrev Ty.denoteIn (env : Extent.Env) : Ty → Type
+  abbrev Ty.denoteIn (env : Dim.Env) : Ty → Type
     | .scalar k => k.denote
     | .index => Nat
     | .bool => Bool
@@ -53,7 +53,7 @@ mutual
     | .ptr t r => Location (r.denoteIn env) (t.denoteIn env)
     | .array n t => Vector (t.denoteIn env) (n.eval env)
 
-  abbrev Region.denoteIn (env : Extent.Env) : Region → Type
+  abbrev Region.denoteIn (env : Dim.Env) : Region → Type
     | .root => Unit
     | .local t r => t.denoteIn env × r.denoteIn env
 end
@@ -82,8 +82,8 @@ inductive TBase : Ty → Type
   | index : TBase .index
   | bool : TBase .bool
   | ptr {t : Ty} {r : Region} : TBase t → TBase (.ptr t r)
-  | fin (n : Extent) : TBase (.fin n)
-  | array {t : Ty} {n : Extent} : TBase t → TBase (.array n t)
+  | fin (n : Dim) : TBase (.fin n)
+  | array {t : Ty} {n} : TBase t → TBase (.array n t)
 
 @[match_pattern] abbrev TBase.int (k : IntType) := scalar (.int k)
 @[match_pattern] abbrev TBase.word := scalar .u32
@@ -92,7 +92,7 @@ inductive TBase : Ty → Type
 /-- C scalar and pointer values admit whole-value reads and writes. -/
 class inductive ByValue : Ty → Prop
   | scalar (k : Scalar) : ByValue (.scalar k)
-  | fin (n : Extent) : ByValue (.fin n)
+  | fin (n : Dim) : ByValue (.fin n)
   | index : ByValue .index
   | bool : ByValue .bool
   | ptr {t : Ty} {r : Region} : ByValue (.ptr t r)
@@ -116,37 +116,37 @@ def Suffix.location {home σ α : Type} (path : Suffix home σ)
     ⟨fun s => outer.get s.2, fun v s => (s.1, outer.set v s.2)⟩
 
 /-- A result can cross a binder only when its borrowed addresses are live outside it. -/
-class inductive Live (σ : Type) (env : Extent.Env) : Ty → Prop
+class inductive Live (σ : Type) (env : Dim.Env) : Ty → Prop
   | scalar (k : Scalar) : Live σ env (.scalar k)
   | index : Live σ env .index
-  | fin (n : Extent) : Live σ env (.fin n)
+  | fin (n : Dim) : Live σ env (.fin n)
   | bool : Live σ env .bool
   | unit : Live σ env .unit
   | ptr {t : Ty} {r : Region} (p : Suffix (r.denoteIn env) σ) (h : Live σ env t) : Live σ env (.ptr t r)
-  | array {n : Extent} {t : Ty} (h : Live σ env t) : Live σ env (.array n t)
+  | array {n} {t : Ty} (h : Live σ env t) : Live σ env (.array n t)
 
 attribute [instance] Live.scalar Live.index Live.fin Live.bool Live.unit
-instance {env : Extent.Env} {σ : Type} {t : Ty} {r : Region}
+instance {env : Dim.Env} {σ : Type} {t : Ty} {r : Region}
     [p : Suffix (r.denoteIn env) σ] [h : Live σ env t] : Live σ env (.ptr t r) := .ptr p h
-instance {env : Extent.Env} {σ : Type} {t : Ty} {n : Extent} [h : Live σ env t] :
+instance {env : Dim.Env} {σ : Type} {t : Ty} {n} [h : Live σ env t] :
     Live σ env (.array n t) := .array h
 
-theorem Live.weaken {env : Extent.Env} {σ τ : Type} {t : Ty} [h : Live σ env t] : Live (τ × σ) env t := by
+theorem Live.weaken {env : Dim.Env} {σ τ : Type} {t : Ty} [h : Live σ env t] : Live (τ × σ) env t := by
   induction h with
   | scalar | index | fin | bool | unit => constructor
   | ptr p _ ih => exact .ptr (.under p) ih
   | array _ ih => exact .array ih
 
 /-- Identify the active local scope when borrowing an address. -/
-class RegionOf (env : Extent.Env) (σ : Type) where
+class RegionOf (env : Dim.Env) (σ : Type) where
   region : Region
   denotes : region.denoteIn env = σ
 
-class ObjectOf (env : Extent.Env) (α : Type) where
+class ObjectOf (env : Dim.Env) (α : Type) where
   ty : Ty
   denotes : ty.denoteIn env = α
 
-variable {env : Extent.Env}
+variable {env : Dim.Env}
 
 @[reducible] instance (r : Region) : RegionOf env (r.denoteIn env) := ⟨r, rfl⟩
 @[reducible] instance (t : Ty) : ObjectOf env (t.denoteIn env) := ⟨t, rfl⟩
@@ -169,7 +169,7 @@ variable {env : Extent.Env}
 @[reducible] instance : ObjectOf env Float := ⟨.f64, rfl⟩
 @[reducible] instance {n : Nat} : ObjectOf env (Fin n) := ⟨.fin (.fixed n), rfl⟩
 @[reducible] instance {α : Type} {n : Nat} [a : ObjectOf env α] : ObjectOf env (Vector α n) :=
-  ⟨.array (.fixed n) a.ty, by simp only [Ty.denoteIn, Extent.eval, a.denotes]⟩
+  ⟨.array (.fixed n) a.ty, by simp only [Ty.denoteIn, Dim.eval, a.denotes]⟩
 @[reducible] instance {σ α : Type} [r : RegionOf env σ] [a : ObjectOf env α] : ObjectOf env (Location σ α) :=
   ⟨.ptr a.ty r.region, by simp only [Ty.denoteIn, a.denotes, r.denotes]⟩
 

@@ -26,12 +26,12 @@ shorter of the two array lengths. The casts mark where arithmetic changes
 type. [Kernel](../../LeanGen/Examples/MixedScalars/Kernel.lean)
 
 ```lean
-def sumLevels (C : Cde) {n m : Cde.Extent}
+def sumLevels (C : Cde) {n m}
     (samples : C.Exp Unit (.array n .i16)) (gains : C.Exp Unit (.array m .f32)) :
     C.Stm Unit .u64 :=
   cde {
     let mut total : .u64 := 0
-    for i in [:C.indexMin (C.extent n) (C.extent m)] do
+    for i in [:C.indexMin (C.dim n) (C.dim m)] do
       let sample := C.cast .f32 (C.getAtIndex samples i)
       let level := C.cast .u8 (sample * C.getAtIndex gains i)
       total += C.cast .u64 level

@@ -39,7 +39,7 @@ private def observe (k : Cde.Scalar) : k.denote → Nat :=
   | .f32 => fun x => if x.isNaN then 0x7fc00000 else x.toBits.toNat
   | .f64 => fun x => if x.isNaN then 0x7ff8000000000000 else x.toBits.toNat
 
-private def lastValue {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
+private def lastValue {k : Cde.Scalar} (C : Cde) {n}
     (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
   cde {
     let mut last : .scalar k := 0
@@ -47,7 +47,7 @@ private def lastValue {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
     return last
   }
 
-private def arithmetic {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
+private def arithmetic {k : Cde.Scalar} (C : Cde) {n}
     (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
   cde {
     let mut acc : .scalar k := 0
@@ -58,7 +58,7 @@ private def arithmetic {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
     return acc
   }
 
-private def divide {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
+private def divide {k : Cde.Scalar} (C : Cde) {n}
     (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
   cde {
     let mut acc : .scalar k := 0
@@ -70,7 +70,7 @@ private def divide {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
 
 /-- With x equal to one ulp at 1, the product rounds to 1. Contracting the
 multiplication and subtraction would give a nonzero result. -/
-private def rounding {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
+private def rounding {k : Cde.Scalar} (C : Cde) {n}
     (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
   cde {
     let mut result : .scalar k := 0
@@ -79,7 +79,7 @@ private def rounding {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
   }
 
 private def convertLast (src dst : Cde.Scalar)
-    (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n (.scalar src))) : C.Stm Unit (.scalar dst) :=
+    (C : Cde) {n} (input : C.Exp Unit (.array n (.scalar src))) : C.Stm Unit (.scalar dst) :=
   cde {
     let mut last : .scalar dst := C.lit (dst.ofBits 0)
     for x in input do last := C.cast dst x

@@ -43,8 +43,8 @@ private theorem filterAt_correct (xs ys : List UInt32) (i j : Nat) (a : UInt32) 
   by_cases hi : i < xs.length
   · by_cases hj : j < ys.length
     · have hcond : backend.and
-          (backend.indexLt (backend.dref (outer (cursor 0))) (backend.extent (.fixed xs.length)))
-          (backend.indexLt (backend.dref (cursor 1)) (backend.extent (.fixed ys.length)))
+          (backend.indexLt (backend.dref (outer (cursor 0))) (backend.dim (.fixed xs.length)))
+          (backend.indexLt (backend.dref (cursor 1)) (backend.dim (.fixed ys.length)))
           (j, i, a, ()) = .ok true := by simp [hi, hj]
       have ni : min (i + 1) xs.length = i + 1 := Nat.min_eq_left hi
       have nj : min (j + 1) ys.length = j + 1 := Nat.min_eq_left hj

@@ -74,12 +74,12 @@ example : Semantics.execute (Kernel.raggedAt Semantics.backend (Semantics.array 
     (semIndex 1) (semIndex 0)) = .error .outOfBounds := rfl
 
 -- A runtime size parameter determines the bound in the semantic interpreter.
-example (env : Cde.Extent.Env) (k : Nat) :
+example (env : Cde.Dim.Env) (k : Nat) :
     (Semantics.backendWith env).checkFin (.param k) (fun _ : Unit => .ok (env k)) () =
       .error .outOfBounds := by simp; rfl
 
 /-- Exercise three subscripts through a stored pointer to an inline array. -/
-private def cubeEntry (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n .u64))
+private def cubeEntry (C : Cde) {n} (input : C.Exp Unit (.array n .u64))
     (_ : Vector (C.Exp Unit .index) 2) : C.Stm Unit .u64 :=
   let init := Cde.Initializer.array fun i : Fin 2 =>
     .array fun j : Fin 2 => .array fun k : Fin 2 =>
@@ -163,7 +163,7 @@ private def RaggedCase.lower (x : RaggedCase) : CCall.IndexedPairArgs UInt64 USi
   ⟨⟨0, rows.flatten, offsets⟩, #v[x.beforeRows.length.toUSize, x.beforeCell.length.toUSize]⟩
 
 /-- Observe a write through one element pointer by loading through a second one. -/
-private def writeElement (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n .u64)) (args : Vector (C.Exp Unit .index) 2) :
+private def writeElement (C : Cde) {n} (input : C.Exp Unit (.array n .u64)) (args : Vector (C.Exp Unit .index) 2) :
     C.Stm Unit .u64 :=
   let init := Cde.Initializer.array (n := 1) fun _ => .value (C.lit (k := .u64) 0)
   C.newArray (.scalar .u64) init fun cells =>

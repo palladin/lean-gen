@@ -19,7 +19,7 @@ example (C : Cde) (x : C.Exp Unit .u64) : C.Stm Unit .u64 := by
   exact C.ret x
 
 -- The same scalar family supplies the initial literal and the arithmetic inside the loop.
-example {k : Cde.Scalar} {length : Cde.Extent} (C : Cde) (input : C.Exp Unit (.array length (.scalar k))) :
+example {k : Cde.Scalar} {length} (C : Cde) (input : C.Exp Unit (.array length (.scalar k))) :
     let n := C.num k
     Examples.Strymonas.Benchmarks.Kernel.sumOfSquares C input =
       C.withLocal (n.lit (k.ofNat 0)) fun sum =>
