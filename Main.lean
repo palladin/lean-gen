@@ -8,7 +8,7 @@ def main (args : List String) : IO Unit := do
   let directory : System.FilePath := args.headD "build/example"
   IO.FS.createDirAll directory
   let source := LeanGen.CCde.preamble ++ LeanGen.CCde.render "sum_squares"
-    (LeanGen.Example.kernel LeanGen.CCde.backend { data := "input", size := "n" })
+    (LeanGen.Example.kernel LeanGen.CCde.backend LeanGen.CCde.input)
   let path := directory / "kernel.c"
   IO.FS.writeFile path source
   IO.println s!"Generated {path}"

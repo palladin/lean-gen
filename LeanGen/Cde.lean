@@ -19,7 +19,9 @@ structure Cde where
   Arr : Type → Type
   Stm : Type → Type → Type
   u32 : {σ : Type} → UInt32 → Exp σ UInt32
-  index : {σ : Type} → Nat → Exp σ Nat
+  /-- Embed a natural number that fits the generating platform's `size_t`. -/
+  index : {σ : Type} → (n : Nat) → (fits : n < USize.size := by
+    first | assumption | exact Nat.lt_of_lt_of_le (by decide) USize.le_size) → Exp σ Nat
   add : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
   mul : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
   logAnd : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
@@ -43,6 +45,10 @@ structure Cde where
 namespace Cde
 
 variable {σ α : Type}
+
+/-- Check a host-computed index before constructing the object expression. -/
+def index? (C : Cde) (n : Nat) : Option (C.Exp σ Nat) :=
+  if h : n < USize.size then some (C.index n h) else none
 
 /-- Like upstream `array_get`: bind a load before continuing. `arrayGet'` is
 the corresponding raw expression. The current fragment supports UInt32 arrays. -/

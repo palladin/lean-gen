@@ -87,12 +87,49 @@ structure Compiled where
   executable : System.FilePath
   invokeMany : Array U32ArrayArgs → IO (Array UInt32)
 
+/-- Exclusive creation decides ownership even when tasks or processes pick the same name. -/
+private def reserveUnique {α : Type} (create : Nat → IO α) : IO α := do
+  let mut id ← IO.monoNanosNow
+  repeat
+    try return ← create id
+    catch
+      | .alreadyExists .. => id := id + 1
+      | err => throw err
+
+private def invoke (directory executable : System.FilePath) (mode : CompilerMode)
+    (args : Array U32ArrayArgs) : IO (Array UInt32) := do
+  let request ← reserveUnique fun id => do
+    let path := directory / s!"call-{id}.txt"
+    IO.FS.withFile path .writeNew fun handle => do
+      handle.putStr (encode args)
+      handle.flush
+    return path
+  let results ← try
+    let output ← IO.Process.output { cmd := executable.toString, args := #[request.toString] }
+    unless output.exitCode == 0 do
+      throw (IO.userError s!"C execution failed ({mode.name}, exit {output.exitCode})\n{output.stderr}")
+    let results ← decode output.stdout
+    unless results.size == args.size do
+      throw (IO.userError s!"C returned {results.size} results for {args.size} inputs")
+    pure results
+  catch err =>
+    throw (IO.userError s!"{err}\nExecutable: {executable}\nRequest: {request}")
+  IO.FS.removeFile request
+  return results
+
+/-- Every handle owns a distinct source and executable under `directory`.
+Failed invocations retain the exact request beside that executable for replay. -/
 def compile (directory : System.FilePath) (mode : CompilerMode)
     (kernels : Array (String × CCde.backend.Stm Unit UInt32)) : IO Compiled := do
   if kernels.isEmpty then throw (IO.userError "Cannot compile an empty kernel set")
   IO.FS.createDirAll directory
-  let source := directory / s!"kernels-{mode.name}.c"
-  let executable := directory / s!"kernels-{mode.name}"
+  let root ← IO.FS.realPath directory
+  let runDir ← reserveUnique fun id => do
+    let path := root / s!"run-{id}"
+    IO.FS.createDir path
+    return path
+  let source := runDir / "kernels.c"
+  let executable := runDir / "kernels"
   let text := CCde.preamble ++ String.join
     (kernels.toList.map fun (name, body) => CCde.render name body ++ "\n") ++
     mainSource (kernels.map Prod.fst)
@@ -103,20 +140,7 @@ def compile (directory : System.FilePath) (mode : CompilerMode)
     args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"] ++
       mode.flags ++ #[source.toString, "-o", executable.toString] }
   unless output.exitCode == 0 do
-    throw (IO.userError s!"C compilation failed ({mode.name}):\n{output.stderr}")
-  let counter ← IO.mkRef 0
-  let invokeMany := fun (args : Array U32ArrayArgs) => do
-    let id ← counter.modifyGet fun n => (n, n + 1)
-    let inputFile := directory / s!"call-{mode.name}-{id}.txt"
-    IO.FS.writeFile inputFile (encode args)
-    try
-      let output ← IO.Process.output {
-        cmd := executable.toString, args := #[inputFile.toString] }
-      unless output.exitCode == 0 do
-        throw (IO.userError s!"C execution failed ({mode.name}, exit {output.exitCode}):\n{output.stderr}")
-      decode output.stdout
-    finally
-      IO.FS.removeFile inputFile
-  return { executable, invokeMany }
+    throw (IO.userError s!"C compilation failed ({mode.name}) for {source}\n{output.stderr}")
+  return { executable, invokeMany := invoke runDir executable mode }
 
 end LeanGen.Testing.CCall

@@ -1,6 +1,5 @@
 import LeanGen.Testing.Differential
-import LeanGen.Testing.CCall
-import LeanGen.Example
+import LeanGenTests.CCall
 
 set_option autoImplicit false
 
@@ -60,14 +59,27 @@ def naturalProperty (compiled : CCall.Compiled) :
     liftResult := fun raw => .ok raw.toNat }
   invokeMany := compiled.invokeMany
 
-private def checkNaturalAdapter (compiled : CCall.Compiled) (seed numTests : Nat) : IO Nat := do
+private def checkReport {Input Output : Type} [Repr Input] [Repr Output]
+    (compiled : CCall.Compiled) (mode : CCall.CompilerMode) (config : Configuration)
+    (test : Differential Input Output CCall.U32ArrayArgs UInt32)
+    (report : Report Input Output) : IO Nat := do
+  if let some failure := report.failure then
+    let request := compiled.executable.withFileName "failure.txt"
+    IO.FS.writeFile request (CCall.encode #[test.adapter.lower failure.input])
+    IO.FS.writeFile (compiled.executable.withFileName "failure-details.txt")
+      s!"seed={config.seed}, samples={config.numTests}, mode={mode.name}\n{repr failure}\n"
+    throw (IO.userError (s!"Compiled C disagrees with the Lean spec after {report.shrinks} shrinks" ++
+      s!"\n{repr failure}\nExecutable: {compiled.executable}\nRequest: {request}"))
+  return report.checked
+
+private def checkNaturalAdapter (compiled : CCall.Compiled) (mode : CCall.CompilerMode)
+    (config : Configuration) : IO Nat := do
   let _ : Plausible.Arbitrary (List Nat) := ⟨naturalInputGenerator⟩
-  let report ← (naturalProperty compiled).run { seed, numTests }
+  let test := naturalProperty compiled
+  let report ← test.run config
     #[[], [0], [1, 2, 3, 4], [UInt32.size, UInt32.size + 1, UInt32.size + 2],
       [2 * UInt32.size + 4, 3 * UInt32.size + 6]]
-  if let some failure := report.failure then
-    throw (IO.userError s!"Nat input/output adapter disagrees with Nat spec: {repr failure}")
-  return report.checked
+  checkReport compiled mode config test report
 
 /-- Exercise the new IO comparator and Plausible shrinking against real C using
 a deliberately false spec. An always-off-by-one oracle must fail even on []. -/
@@ -81,22 +93,18 @@ def checkFailureDetection (compiled : CCall.Compiled) : IO Unit := do
     throw (IO.userError "Differential checker did not shrink the mismatch to []")
 
 def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
-  let kernels := #[("sum_squares", kernel CCde.backend { data := "input", size := "n" })]
+  let kernels := #[("sum_squares", kernel CCde.backend CCde.input)]
   let directory : System.FilePath := "build/differential"
   let _ : Plausible.Arbitrary (List UInt32) := ⟨inputGenerator⟩
   for mode in CCall.compilerModes do
     let compiled ← CCall.compile directory mode kernels
+    checkCCall directory mode compiled
     checkFailureDetection compiled
-    let report ← (property compiled).run { seed, numTests } boundaryInputs
-    if let some failure := report.failure then
-      IO.FS.writeFile (directory / "failure.txt")
-        (CCall.encode #[CCall.U32ArrayArgs.ofList 0 failure.input])
-      IO.FS.writeFile (directory / "failure-details.txt")
-        s!"seed={seed}, samples={numTests}, mode={mode.name}\n{repr failure}\n"
-      throw (IO.userError
-        s!"Compiled C disagrees with Lean spec after {report.shrinks} shrinks: {repr failure}")
-    let naturalChecked ← checkNaturalAdapter compiled (seed + 1) numTests
-    IO.println (s!"{mode.name}: {report.checked} UInt32 + {naturalChecked} Nat adapter checks passed " ++
+    let config : Configuration := { seed, numTests }
+    let test := property compiled
+    let count ← checkReport compiled mode config test (← test.run config boundaryInputs)
+    let naturalChecked ← checkNaturalAdapter compiled mode { config with seed := seed + 1 }
+    IO.println (s!"{mode.name}: {count} UInt32 + {naturalChecked} Nat adapter checks passed " ++
       s!"(compiled C vs Lean specs, Plausible seed {seed})")
 
 end LeanGenTests

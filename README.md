@@ -45,14 +45,18 @@ for (size_t i = 0; i < n; ++i) {
 return sum;
 ```
 
-With `Semantics.backend`, the same kernel has a direct Lean interpretation.
-The [proof](LeanGen/Example/Correctness.lean) establishes, for every input:
+The semantic interpreter reads a Lean `Array UInt32`. The [proof](LeanGen/Example/Correctness.lean)
+relates the kernel on `input.toArray` to the spec on the original list.
 
 ```lean
-Semantics.execute (kernel Semantics.backend input) = some (spec input)
+Semantics.execute (kernel Semantics.backend input.toArray) = some (spec input)
 ```
 
-Arithmetic is modular UInt32. Separately, Lean tests use Plausible to generate
+Arithmetic is modular UInt32. `B.index n` takes a proof that `n < USize.size`.
+Lean supplies it for small literals. For a computed `Nat`, `B.index? n` returns
+`none` on overflow. Generated C checks that the target's `size_t` can represent every index literal.
+
+Lean tests use Plausible to generate
 and shrink inputs, execute the compiled C, and compare with the spec:
 
 ```text
@@ -69,6 +73,9 @@ lake exe lean-gen-demo  # writes build/example/kernel.c
 lake test              # compiled-C/spec differential tests
 lake test -- 42 160     # choose seed and random sample count
 ```
+
+For a failed C call or spec mismatch, the test prints the executable and request
+paths. Run that executable with the request path as its only argument to replay the inputs.
 
 Licensed under the [MIT License](LICENSE). Upstream attribution and license text
 are in [NOTICE](NOTICE).

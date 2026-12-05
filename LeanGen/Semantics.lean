@@ -26,15 +26,15 @@ return `none`; they are not silently assigned a default value. -/
 abbrev backend : Cde where
   Exp := Exp
   Mut := Location
-  Arr := List
+  Arr := Array
   Stm := Stm
   u32 x := fun _ => some x
-  index i := fun _ => some i
+  index i _ := fun _ => some i
   add x y := fun s => do return (← x s) + (← y s)
   mul x y := fun s => do return (← x s) * (← y s)
   logAnd x y := fun s => do return (← x s) &&& (← y s)
   equal x y := fun s => do return (← x s) == (← y s)
-  arrayLen xs := fun _ => some xs.length
+  arrayLen xs := fun _ => some xs.size
   arrayGet' xs i := fun s => do xs[← i s]?
   dref loc := fun s => some (loc.get s)
   assign loc value := fun s => do return ((), loc.set (← value s) s)
@@ -86,14 +86,16 @@ theorem loop_eq_foldl (input : List α) (body : Nat → Stm σ Unit)
 
 /-- An array traversal implements a pure fold when its element body implements
 the corresponding state update. Each value is bound before the body executes. -/
-theorem forArray_eq_foldl (input : List UInt32)
+theorem forArray_eq_foldl (input : Array UInt32)
     (body : backend.Exp σ UInt32 → Stm σ Unit) (update : σ → UInt32 → σ)
     (hbody : ∀ x s, body (fun _ => some x) s = some ((), update s x)) (s : σ) :
     backend.forArray input body s = some ((), input.foldl update s) := by
   change loop (fun i => backend.arrayGet input (fun _ => some i) body)
-    0 input.length s = _
-  apply loop_eq_foldl input _ update ?_ input 0 s (by simp)
+    0 input.size s = _
+  rw [← Array.foldl_toList]
+  apply loop_eq_foldl input.toList _ update ?_ input.toList 0 s (by simp)
   intro i x state hx
+  rw [Array.getElem?_toList] at hx
   simpa [Cde.arrayGet, hx] using hbody x state
 
 /-- A successful accumulator body returns its final local value and outer state. -/
