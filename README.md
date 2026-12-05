@@ -1,5 +1,9 @@
 # lean-gen
 
+[![CI](https://github.com/palladin/lean-gen/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/palladin/lean-gen/actions/workflows/ci.yml)
+[![Lean 4.36.0](https://img.shields.io/badge/Lean-4.36.0-blue)](lean-toolchain)
+[![MIT License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+
 Tagless-final low-level code generation in Lean, following
 [Oleg Kiselyov's approach](https://okmij.org/ftp/meta-programming/tutorial/genc.html#tf).
 Lean is the metalanguage. The semantic interpreter evaluates a kernel in Lean,
