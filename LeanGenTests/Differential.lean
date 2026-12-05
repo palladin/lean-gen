@@ -147,6 +147,25 @@ private def takeFixtures : Array (PairExample .u32) := Id.run do
       fun C => Benchmarks.Kernel.zipFlatFlatUpTo C (C.index limit.toNat limit.toNat_lt_size)⟩
   return cases
 
+/-- Exercise unsigned bitwise AND on pairs of full-width words from the existing generator. -/
+private def bitwiseAndFixture : PairExample .u32 where
+  name := "cart_bitwise_and"
+  spec := fun xs ys => xs |>.flatMap (fun x => ys.map (fun y => x &&& y)) |>.sum
+  program := fun C {_ _} xs ys => Benchmarks.Kernel.sumRows C xs ys C.logAnd
+
+example (x y : UInt32) :
+    (Semantics.backend.logAnd (Semantics.backend.u32 x) (Semantics.backend.u32 y)) () =
+      .ok (x &&& y) := rfl
+
+/-- An empty input makes its head read fail. Both orientations of `cond` must skip that read. -/
+private def firstAvailable : PairExample .u32 where
+  name := "first_available"
+  spec := fun xs ys => xs.headD (ys.headD 0)
+  program C {n m} xs ys :=
+    let zero := C.index 0
+    C.ret (C.cond (C.indexLt zero (C.dim n)) (C.getAtIndex xs zero)
+      (C.cond (C.indexEq (C.dim m) zero) (C.u32 0) (C.getAtIndex ys zero)))
+
 def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
   let directory : System.FilePath := "build/differential"
   let _ : Plausible.Arbitrary (List UInt32) := ⟨inputGenerator⟩
@@ -169,7 +188,8 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
         invokeMany := compiled.invokeMany }
       let report ← test.run closedConfig #[()]
       checkReport sample.name compiled CCall.encode mode closedConfig test report |> discard
-    let words ← checkPairs directory mode config .word inputGenerator (wordPairs ++ takeFixtures) wordPairInputs
+    let words ← checkPairs directory mode config .word inputGenerator
+      (wordPairs ++ takeFixtures ++ #[bitwiseAndFixture, firstAvailable]) wordPairInputs
     let bytes ← checkPairs directory mode config .byte (Plausible.Gen.listOf byte) bytePairs bytePairInputs
     let naturalChecked ← checkNaturalAdapter compiled mode { config with seed := seed + 1 }
     let scalarChecked ← checkScalars directory mode config
