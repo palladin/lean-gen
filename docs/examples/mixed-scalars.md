@@ -57,7 +57,7 @@ two original lists, including lists of different lengths.
 ```lean
 example (samples : List Int16) (gains : List Float32) :
     Semantics.execute (sumLevels Semantics.backend samples.toArray gains.toArray) =
-      some (Spec.sumLevels samples gains) :=
+      .ok (Spec.sumLevels samples gains) :=
   sumLevels_correct samples gains
 ```
 

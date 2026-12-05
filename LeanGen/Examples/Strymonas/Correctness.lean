@@ -12,11 +12,10 @@ theorem ex2_prefix (tail : List Nat) :
   unfold Spec.selectSquares
   rw [List.filter_append, List.take_append_of_le_length (by decide)]
 
-theorem ex2_correct : (Kernel.ex2 Semantics.backend |> Semantics.execute) = some Spec.ex2 := by
-  decide +kernel
+theorem ex2_correct : (Kernel.ex2 Semantics.backend |> Semantics.execute) = .ok Spec.ex2 := by cbv
 
 theorem sameSt_correct :
-    (Kernel.sameSt Semantics.backend |> Semantics.execute) = some Spec.sameSt := by decide +kernel
+    (Kernel.sameSt Semantics.backend |> Semantics.execute) = .ok Spec.sameSt := by cbv
 
 example : Spec.ex2 = 853 := by decide
 example : Spec.sameSt = 24 := by decide

@@ -7,9 +7,9 @@ namespace LeanGen.Tests
 open scoped LeanGen.Cde
 
 -- Object type codes determine the values seen by the semantic interpreter.
-example {t : Cde.Ty} {σ : Type} : Semantics.backend.Exp σ t = (σ → Option t.denote) := rfl
+example {t : Cde.Ty} {σ : Type} : Semantics.backend.Exp σ t = (σ → Except Semantics.Fault t.denote) := rfl
 example {t : Cde.Ty} {σ : Type} :
-    Semantics.backend.Stm σ t = (σ → Option (t.denote × σ)) := rfl
+    Semantics.backend.Stm σ t = (σ → Except Semantics.Fault (t.denote × σ)) := rfl
 
 example (C : Cde) (x : C.Exp Unit .u64) : C.Stm Unit .u64 := by
   fail_if_success have _ : Type := C.Exp Unit String
@@ -49,9 +49,9 @@ def weakened (C : Cde) : C.Stm Unit .u32 :=
     C.newRef (C.u32 100) fun _ =>
       outer |> C.dref |> C.weaken |> C.ret
 
-example : (snapshot Semantics.backend |> Semantics.execute) = some 3 := by decide
-example : (nested Semantics.backend |> Semantics.execute) = some 10 := by decide
-example : (weakened Semantics.backend |> Semantics.execute) = some 3 := by decide
+example : (snapshot Semantics.backend |> Semantics.execute) = .ok 3 := rfl
+example : (nested Semantics.backend |> Semantics.execute) = .ok 10 := rfl
+example : (weakened Semantics.backend |> Semantics.execute) = .ok 3 := rfl
 
 -- Helper arguments use the expected object type. Ordinary Lean arguments keep their host meaning.
 example (C : Cde) (xs : C.Arr .u8) (words : List UInt32)
@@ -101,7 +101,9 @@ private def mixedLocals (C : Cde) : C.Stm Unit .f64 :=
     return C.cast .f64 (C.cast .f32 saved * gain)
   }
 
-#guard (Semantics.execute (mixedLocals Semantics.backend)).map Float.toBits == some (-25.5 : Float).toBits
+#guard match Semantics.execute (mixedLocals Semantics.backend) with
+  | .ok value => value.toBits == (-25.5 : Float).toBits
+  | .error _ => false
 
 section
 open CCde (backend)
@@ -139,27 +141,42 @@ example (C : Cde) : C.index? (σ := Unit) (2 ^ 64) = none := by
   simp [Cde.index?, Nat.not_lt_of_ge USize.size_le]
 
 example (n : Nat) (fits : n < USize.size) :
-    (Semantics.backend.index n fits) () = some n := rfl
+    (Semantics.backend.index n fits) () = .ok n := rfl
 
 open Semantics (backend execute)
 
-example : (backend.index 0 |> backend.arrayGet' (t := .u32) #[] |> backend.ret |> execute) = none := rfl
+example : (backend.index 0 |> backend.arrayGet' (t := .u32) #[] |> backend.ret |> execute) =
+    .error .outOfBounds := rfl
 
 -- Binding a load evaluates it even when the continuation ignores its value.
 example : (backend.arrayGet (t := .u32) #[] (backend.index 0) (fun _ => backend.u32 42 |> backend.ret)
-    |> execute) = none := rfl
+    |> execute) = .error .outOfBounds := rfl
 
 /-- Reversed loop bounds skip the out-of-bounds array read. -/
 example :
     (backend.seq
       (backend.for_ (backend.index 3) (backend.index 1) fun i =>
         backend.arrayGet' (t := .u32) #[] i |> (backend.letL · (fun _ => backend.unit)))
-      (backend.u32 42 |> backend.ret) |> execute) = some 42 := by decide
+      (backend.u32 42 |> backend.ret) |> execute) = .ok 42 := rfl
 
 private abbrev checked : Cde := Semantics.checkedBackend 3
 
-example : checked.while_ (checked.indexLt (checked.index 0) (checked.index 1)) checked.unit () =
-    .error .timeout := rfl
+-- An invalid guard or body propagates its read fault through an unbounded while loop.
+example : (backend.while_ (backend.arrayGet' (t := .bool) #[] (backend.index 0)) backend.unit
+    |> execute) = .error .outOfBounds := by
+  change (Prod.fst <$> Semantics.whileLoop _ _ ()) = _
+  rw [Semantics.whileLoop.eq_1]
+  rfl
+
+example : (backend.while_ (backend.indexLt (backend.index 0) (backend.index 1))
+    (backend.arrayGet (t := .u8) #[] (backend.index 0) fun _ => backend.unit)
+    |> execute) = .error .outOfBounds := by
+  change (Prod.fst <$> Semantics.whileLoop _ _ ()) = _
+  rw [Semantics.whileLoop.eq_1]
+  rfl
+
+example : (checked.while_ (checked.indexLt (checked.index 0) (checked.index 1)) checked.unit
+    |> execute) = .error .timeout := rfl
 
 example : checked.while_ (checked.indexLt (checked.index 1) (checked.index 0)) checked.unit () =
     .ok ((), ()) := rfl

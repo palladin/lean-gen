@@ -29,13 +29,13 @@ private def filteredSum (xs ys : List UInt32) (a : UInt32) :=
 
 private theorem filterAt_correct (xs ys : List UInt32) (i j : Nat) (a : UInt32) :
     ∃ i' j', filterAt xs ys (j, i, a, ()) =
-      some ((), j', i', filteredSum (xs.drop i) (ys.drop j) a, ()) := by
+      .ok ((), j', i', filteredSum (xs.drop i) (ys.drop j) a, ()) := by
   by_cases hi : i < xs.length
   · by_cases hj : j < ys.length
     · have hcond : backend.and
           (backend.indexLt (backend.dref (outer here)) (backend.arrayLen (t := .u32) xs.toArray))
           (backend.indexLt (backend.dref here) (backend.arrayLen (t := .u32) ys.toArray))
-          (j, i, a, ()) = some true := by simp [hi, hj]
+          (j, i, a, ()) = .ok true := by simp [hi, hj]
       have ni : min (i + 1) xs.length = i + 1 := Nat.min_eq_left hi
       have nj : min (j + 1) ys.length = j + 1 := Nat.min_eq_left hj
       by_cases hx : xs[i] > 7
@@ -77,7 +77,7 @@ decreasing_by all_goals omega
 
 theorem zipFilterFilter_correct (xs ys : List UInt32) :
     Semantics.execute (Kernel.zipFilterFilter backend xs.toArray ys.toArray) =
-      some (Spec.zipFilterFilter xs ys) := by
+      .ok (Spec.zipFilterFilter xs ys) := by
   obtain ⟨i, j, h⟩ := filterAt_correct xs ys 0 0 0
   unfold filterAt at h
   simp [Semantics.execute, Kernel.zipFilterFilter, h, filteredSum,
@@ -177,7 +177,7 @@ private theorem decodeStep_correct (xs ys : List UInt8) (i j u v : Nat) (a : UIn
     let r := nextBit j v ys[j]
     let hit := (u == xs[i].toNat) || (v == ys[j].toNat)
     decodeStepAt xs ys (v, u, j, i, a, ()) =
-      some ((), r.2, l.2, r.1, l.1, a + (if hit then 1 else 0), ()) := by
+      .ok ((), r.2, l.2, r.1, l.1, a + (if hit then 1 else 0), ()) := by
   have lu : min (u+1) 255 = u+1 := Nat.min_eq_left (by unfold width at hu; omega)
   have rv : min (v+1) 255 = v+1 := Nat.min_eq_left (by unfold width at hv; omega)
   have ni : min (i+1) xs.length = i+1 := Nat.min_eq_left hi
@@ -192,7 +192,7 @@ private theorem decodeStep_correct (xs ys : List UInt8) (i j u v : Nat) (a : UIn
 private theorem decodeAt_correct (xs ys : List UInt8) (i j u v : Nat) (a : UInt32)
     (hu : validOffset xs i u) (hv : validOffset ys j v) :
     ∃ i' j' u' v', decodeAt xs ys (v, u, j, i, a, ()) =
-      some ((), v', u', j', i', a + orCount (bitsRemaining xs i u) (bitsRemaining ys j v), ()) := by
+      .ok ((), v', u', j', i', a + orCount (bitsRemaining xs i u) (bitsRemaining ys j v), ()) := by
   by_cases hi : i < xs.length
   · by_cases hj : j < ys.length
     · let l := nextBit i u xs[i]
@@ -226,7 +226,7 @@ termination_by (bitsRemaining xs i u).length
 decreasing_by rw [leftBits]; exact Nat.lt_succ_self _
 
 theorem decoding_correct (xs ys : List UInt8) :
-    Semantics.execute (Kernel.decoding backend xs.toArray ys.toArray) = some (Spec.decoding xs ys) := by
+    Semantics.execute (Kernel.decoding backend xs.toArray ys.toArray) = .ok (Spec.decoding xs ys) := by
   obtain ⟨i, j, u, v, h⟩ := decodeAt_correct xs ys 0 0 0 0 0
     (fun b _ => width_pos b) (fun b _ => width_pos b)
   unfold decodeAt at h

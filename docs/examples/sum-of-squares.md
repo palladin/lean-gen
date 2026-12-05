@@ -16,6 +16,7 @@ import LeanGen.Testing.CCall
 import LeanGen.Testing.Differential
 
 open LeanGen LeanGen.Testing
+open LeanGen.Semantics (Fault)
 open scoped LeanGen.Cde
 ```
 
@@ -90,16 +91,29 @@ final `return`. [Kernel notation](../../LeanGen/Cde/Notation.lean)
 
 ## Proving equivalence in Lean
 
-With `Semantics.backend`, the kernel reads a Lean `Array UInt64`. The theorem
-relates its result on `xs.toArray` to the ordinary spec on the original list
-`xs`. The `some` records successful execution. [Equivalence proof](../../LeanGen/Examples/Strymonas/Benchmarks/Correctness.lean)
+With `Semantics.backend`, the kernel reads a Lean `Array UInt64` and returns
+`Except Fault UInt64`. An out-of-bounds read yields `.error .outOfBounds`.
+The theorem proves that for every list `xs`, this kernel succeeds with the
+value computed by the spec. [Equivalence proof](../../LeanGen/Examples/Strymonas/Benchmarks/Correctness.lean)
 
 ```lean
-example (xs : List UInt64) :
-    (xs |>.toArray |> Kernel.sumOfSquares Semantics.backend
-      |> Semantics.execute) = some (Spec.sumOfSquares xs) :=
+def runLean (xs : List UInt64) : Except Fault UInt64 :=
+  xs
+    |>.toArray
+    |> Kernel.sumOfSquares Semantics.backend
+    |> Semantics.execute
+
+#eval runLean [1, 2, 3]  -- Except.ok 14
+
+example (xs : List UInt64) : runLean xs = .ok (Spec.sumOfSquares xs) :=
   Examples.Strymonas.Benchmarks.sumOfSquares64_correct xs
 ```
+
+For kernels with `while` loops, `Semantics.checkedBackend fuel` reports
+`.error .timeout` when a loop exhausts its iteration budget. The unbounded
+interpreter gives a nonterminating loop the mathematical denotation
+`.error .diverged`. Executing such a loop runs forever.
+[Semantic interpreter](../../LeanGen/Semantics.lean)
 
 ## Generating C
 
