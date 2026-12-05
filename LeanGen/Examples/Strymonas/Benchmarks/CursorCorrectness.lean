@@ -47,23 +47,21 @@ private theorem filterAt_correct (xs ys : List UInt32) (i j : Nat) (a : UInt32) 
             simpa only [List.drop_eq_getElem_cons hi, List.drop_eq_getElem_cons hj,
               filteredSum, List.filter_cons, decide_eq_true hx, decide_eq_true hy,
               List.zipWith_cons_cons, List.foldl_cons, ↓reduceIte] using h
-          · simp [Cde.arrayGet, Cde.addAssign, Kernel.advance, hi, hj, hx, hy]
-            change some ((), min (j+1) ys.length, min (i+1) xs.length, a + (xs[i]+ys[j]), ()) = _
-            rw [ni, nj]
+          · simp [Cde.addAssign, Kernel.advance, hi, hj, hx, hy, ni, nj]
         · obtain ⟨u, v, h⟩ := filterAt_correct xs ys i (j+1) a
           refine ⟨u, v, ?_⟩
           apply (Semantics.whileLoop_step _ _ _ (j+1, i, a, ()) hcond ?_).trans
           · change filterAt xs ys (j+1, i, a, ()) = _
             simpa only [List.drop_eq_getElem_cons hj, filteredSum, List.filter_cons,
               decide_eq_false hy, Bool.false_eq_true, ↓reduceIte] using h
-          · simp [Cde.arrayGet, Kernel.advance, hi, hj, hx, hy, nj]
+          · simp [Kernel.advance, hi, hj, hx, hy, nj]
       · obtain ⟨u, v, h⟩ := filterAt_correct xs ys (i+1) j a
         refine ⟨u, v, ?_⟩
         apply (Semantics.whileLoop_step _ _ _ (j, i+1, a, ()) hcond ?_).trans
         · change filterAt xs ys (j, i+1, a, ()) = _
           simpa only [List.drop_eq_getElem_cons hi, filteredSum, List.filter_cons,
             decide_eq_false hx, Bool.false_eq_true, ↓reduceIte] using h
-        · simp [Cde.arrayGet, Kernel.advance, hi, hx, ni]
+        · simp [Kernel.advance, hi, hx, ni]
     · refine ⟨i, j, ?_⟩
       simp only [List.drop_eq_nil_of_le (Nat.le_of_not_gt hj), filteredSum, List.filter_nil,
         List.zipWith_nil_right, List.foldl_nil]
@@ -82,7 +80,7 @@ theorem zipFilterFilter_correct (xs ys : List UInt32) :
       some (Spec.zipFilterFilter xs ys) := by
   obtain ⟨i, j, h⟩ := filterAt_correct xs ys 0 0 0
   unfold filterAt at h
-  simp [Semantics.execute, Kernel.zipFilterFilter, Cde.withAccumulator, Kernel.withIndices, h, filteredSum,
+  simp [Semantics.execute, Kernel.zipFilterFilter, h, filteredSum,
     Spec.zipFilterFilter, Spec.sum]
 
 private def block (b : UInt8) : List Bool :=
@@ -232,7 +230,7 @@ theorem decoding_correct (xs ys : List UInt8) :
   obtain ⟨i, j, u, v, h⟩ := decodeAt_correct xs ys 0 0 0 0 0
     (fun b _ => width_pos b) (fun b _ => width_pos b)
   unfold decodeAt at h
-  simp [Semantics.execute, Kernel.decoding, Cde.withAccumulator, Kernel.withIndices, h, bitsRemaining, orCount,
+  simp [Semantics.execute, Kernel.decoding, h, bitsRemaining, orCount,
     Spec.decoding]
 
 end LeanGen.Examples.Strymonas.Benchmarks

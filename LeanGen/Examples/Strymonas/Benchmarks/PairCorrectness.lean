@@ -55,7 +55,8 @@ private theorem sumIndices_correct (values : List UInt32) (count : backend.Exp A
     (hlen : ∀ s, count s = some values.length)
     (hget : ∀ i x s, values[i]? = some x → value (fun _ => some i) s = some x) :
     Semantics.execute (Kernel.sumIndices backend count value) = some (Spec.sum values) := by
-  unfold Kernel.sumIndices Semantics.execute
+  change Semantics.execute (backend.withAccumulator (backend.u32 0) _) = _
+  unfold Semantics.execute
   rw [Semantics.withAccumulator_eq_some 0 _ () () (Spec.sum values) ?_]
   · rfl
   let loc : Semantics.Location Acc UInt32 := ⟨Prod.fst, fun v s => (v, s.2)⟩
@@ -75,7 +76,7 @@ private theorem sumRows_correct (xs ys : List UInt32) (f : UInt32 → UInt32 →
     Semantics.execute (Kernel.sumRows backend xs.toArray ys.toArray op) =
       some (Spec.sum (rows f xs ys)) := by
   let row := fun a x => ys |>.foldl (fun z y => z + f x y) a
-  change Semantics.execute (backend.withAccumulator _ _) = _
+  change Semantics.execute (backend.withAccumulator (backend.u32 0) _) = _
   unfold Semantics.execute
   rw [Semantics.withAccumulator_eq_some 0 _ () () (xs |>.foldl row 0) ?_]
   · simp [row, rows, Spec.sum, List.foldl_flatMap, List.foldl_map]
@@ -112,7 +113,7 @@ theorem dotProduct_correct (xs ys : List UInt32) :
   apply sumIndices_correct (xs.zipWith (· * ·) ys)
   · simp [List.length_zipWith]
   · intro i x s h
-    simpa [get_zip, combine, HMul.hMul, Mul.mul] using h
+    simpa [get_zip, combine] using h
 
 theorem zipWithAfterFlatMap_correct (xs ys : List UInt32) :
     Semantics.execute (Kernel.zipWithAfterFlatMap backend xs.toArray ys.toArray) =
