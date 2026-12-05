@@ -39,16 +39,16 @@ private def observe {α : Type} (k : Cde.Scalar α) : α → Nat :=
   | .f32 => fun x => if x.isNaN then 0x7fc00000 else x.toBits.toNat
   | .f64 => fun x => if x.isNaN then 0x7ff8000000000000 else x.toBits.toNat
 
-private def lastValue {α : Type} [OfNat α 0] (B : Cde) [CdeEx.Num B α]
-    (input : B.Arr α) : B.Stm Unit α :=
+private def lastValue {α : Type} [OfNat α 0] [Cde.HasScalar α] (C : Cde)
+    (input : C.Arr α) : C.Stm Unit α :=
   cde {
     let mut last : α := 0
     for x in input do last := x
     return last
   }
 
-private def arithmetic {α : Type} [OfNat α 0] (B : Cde) [CdeEx.Num B α]
-    (input : B.Arr α) : B.Stm Unit α :=
+private def arithmetic {α : Type} [OfNat α 0] [Cde.HasScalar α] (C : Cde)
+    (input : C.Arr α) : C.Stm Unit α :=
   cde {
     let mut acc : α := 0
     for x in input do
@@ -58,11 +58,11 @@ private def arithmetic {α : Type} [OfNat α 0] (B : Cde) [CdeEx.Num B α]
     return acc
   }
 
-private def divide {α : Type} [OfNat α 0] [Cde.HasScalar α] (B : Cde) [CdeEx B]
-    (input : B.Arr α) : B.Stm Unit α :=
+private def divide {α : Type} [OfNat α 0] [Cde.HasScalar α] (C : Cde)
+    (input : C.Arr α) : C.Stm Unit α :=
   cde {
     let mut acc : α := 0
-    for i in [:B.arrayLen input] do
+    for i in [:C.arrayLen input] do
       if i == 0 then acc := input[i]
       else acc := acc / input[i]
     return acc
@@ -70,8 +70,8 @@ private def divide {α : Type} [OfNat α 0] [Cde.HasScalar α] (B : Cde) [CdeEx 
 
 /-- With x equal to one ulp at 1, the product rounds to 1. Contracting the
 multiplication and subtraction would give a nonzero result. -/
-private def rounding {α : Type} [OfNat α 0] [OfNat α 1] (B : Cde) [CdeEx.Num B α]
-    (input : B.Arr α) : B.Stm Unit α :=
+private def rounding {α : Type} [OfNat α 0] [OfNat α 1] [Cde.HasScalar α] (C : Cde)
+    (input : C.Arr α) : C.Stm Unit α :=
   cde {
     let mut result : α := 0
     for x in input do result := (1 + x) * (1 - x) - 1
@@ -79,12 +79,12 @@ private def rounding {α : Type} [OfNat α 0] [OfNat α 1] (B : Cde) [CdeEx.Num 
   }
 
 private def convertLast {α β : Type} (src : Cde.Scalar α) (dst : Cde.Scalar β)
-    (B : Cde) [CdeEx B] (input : B.Arr α) : B.Stm Unit β :=
+    (C : Cde) (input : C.Arr α) : C.Stm Unit β :=
   letI : Cde.HasScalar α := ⟨src⟩
   letI : Cde.HasScalar β := ⟨dst⟩
   cde {
-    let mut last : β := CdeEx.Num.lit (B := B) (dst.ofBits 0)
-    for x in input do last := CdeEx.cast B β x
+    let mut last : β := C.lit (dst.ofBits 0)
+    for x in input do last := C.cast β x
     return last
   }
 
@@ -120,20 +120,20 @@ private def checkFamily {α : Type} [OfNat α 0] [OfNat α 1] [Neg α] [Add α] 
     (k : Cde.Scalar α) : IO Nat := do
   let _ : Plausible.Arbitrary (List α) := ⟨Plausible.Gen.listOf (scalarGen k)⟩
   let _ : Plausible.Shrinkable α := shrinkScalar k
-  let B := CCde.backend
+  let C := CCde.backend
   let cases : Array (Case α) := #[
-    ⟨"identity_bits", lastValue B, (·.getLast?.getD 0), k.toBits⟩,
-    ⟨"squares", Examples.Strymonas.Benchmarks.Kernel.sumOfSquares B,
+    ⟨"identity_bits", lastValue C, (·.getLast?.getD 0), k.toBits⟩,
+    ⟨"squares", Examples.Strymonas.Benchmarks.Kernel.sumOfSquares C,
       Examples.Strymonas.Benchmarks.Spec.sumOfSquares, observe k⟩,
-    ⟨"arithmetic", arithmetic B, fun xs => xs |>.foldl (fun a x =>
+    ⟨"arithmetic", arithmetic C, fun xs => xs |>.foldl (fun a x =>
       if x < a then a - x else if x == a then -x else a + x * x) 0, observe k⟩,
-    ⟨"quotient", divide B, fun xs => xs.tail |>.foldl (· / ·) (xs.head?.getD 0), observe k⟩]
+    ⟨"quotient", divide C, fun xs => xs.tail |>.foldl (· / ·) (xs.head?.getD 0), observe k⟩]
   let cases := if k.intType?.isSome then cases else cases.push
-    ⟨"rounded_product", rounding B,
+    ⟨"rounded_product", rounding C,
       fun xs => xs.getLast? |>.map (fun x => (1 + x) * (1 - x) - 1) |>.getD 0, observe k⟩
   let sample := edges k
   let constants := sample.toArray.zipIdx |>.map fun (x, i) =>
-    (s!"literal_{i}", fun _ : B.Arr α => B.ret (CdeEx.Num.lit (B := B) x))
+    (s!"literal_{i}", fun _ : C.Arr α => C.ret (C.lit x))
   let kernels := cases |>.map fun c => (c.name, c.kernel)
   let compiled ← CCall.compileArray directory mode k k (kernels ++ constants)
   let args := constants.zipIdx |>.map fun (_, i) => CCall.ArrayArgs.ofList (cases.size + i) []

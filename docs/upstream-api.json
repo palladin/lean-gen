@@ -947,7 +947,7 @@
   ],
   "lean_module_map": {
     "Cde": "Cde",
-    "Cde_ex": "CdeEx",
+    "Cde_ex": "Cde",
     "Cde_top": "CdeTop",
     "C_cde": "CCde",
     "Pk_cde": "PkCde"
@@ -961,5 +961,5 @@
     "proc_t": "Proc",
     "ff": "FF"
   },
-  "naming_note": "Lean names are conventional translations, not parity claims. Operators may also receive scoped notation. Numeric-family signatures and primitive int operations are not implemented by the UInt32 prototype."
+  "naming_note": "Lean names record the port targets. Cde.Num and Cde.cast expose the implemented scalar operations from Cde_ex. The inventory includes upstream operations still awaiting a port."
 }

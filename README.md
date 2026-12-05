@@ -40,12 +40,13 @@ def Spec.sumOfSquares (xs : List UInt64) : UInt64 :=
 #eval Spec.sumOfSquares [1, 2, 3]  -- 14
 ```
 
-The kernel traverses an array. Its result type tells `cde` which backend to use.
+The kernel takes its backend explicitly as `(C : Cde)` and traverses an array.
+Its return type `C.Stm Unit UInt64` tells the `cde` block to use that same `C`.
 [Strymonas kernel](LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean)
 
 ```lean
-def Kernel.sumOfSquares (B : Cde) [CdeEx B] (input : B.Arr UInt64) :
-    B.Stm Unit UInt64 :=
+def Kernel.sumOfSquares (C : Cde) (input : C.Arr UInt64) :
+    C.Stm Unit UInt64 :=
   cde {
     let mut sum : UInt64 := 0
     for x in input do
@@ -54,38 +55,36 @@ def Kernel.sumOfSquares (B : Cde) [CdeEx B] (input : B.Arr UInt64) :
   }
 ```
 
-The block desugars to calls on `B`. Lean checks this with `rfl` for every backend.
+The block desugars to calls on `C`. Lean checks this with `rfl` for every backend.
 
 ```lean
-def desugared (B : Cde) [CdeEx B] (input : B.Arr UInt64) :
-    B.Stm Unit UInt64 :=
-  let u := CdeEx.num (B := B) .u64
-  B.newRef (u.lit 0) fun sum =>
-    B.seq
-      (B.forArray input fun x =>
-        u.addAssign sum (u.mul x x))
-      (B.ret (B.dref sum))
+def desugared (C : Cde) (input : C.Arr UInt64) :
+    C.Stm Unit UInt64 :=
+  C.newRef (C.lit (0 : UInt64)) fun sum =>
+    C.seq
+      (C.forArray input fun x =>
+        C.addAssign sum (C.mul x x))
+      (C.ret (C.dref sum))
 
-example (B : Cde) [CdeEx B] (xs : B.Arr UInt64) :
-    Kernel.sumOfSquares B xs = desugared B xs := rfl
+example (C : Cde) (xs : C.Arr UInt64) :
+    Kernel.sumOfSquares C xs = desugared C xs := rfl
 ```
 
 <details>
 <summary>Unfold forArray and addAssign to the primitive operations</summary>
 
 ```lean
-def primitives (B : Cde) [CdeEx B] (input : B.Arr UInt64) :
-    B.Stm Unit UInt64 :=
-  let u := CdeEx.num (B := B) .u64
-  B.newRef (u.lit 0) fun sum =>
-    B.seq
-      (B.for_ (B.index 0) (B.arrayLen input) fun i =>
-        B.letL (B.arrayGet' input i) fun x =>
-          B.assign sum (u.add (B.dref sum) (u.mul x x)))
-      (B.ret (B.dref sum))
+def primitives (C : Cde) (input : C.Arr UInt64) :
+    C.Stm Unit UInt64 :=
+  C.newRef (C.lit (0 : UInt64)) fun sum =>
+    C.seq
+      (C.for_ (C.index 0) (C.arrayLen input) fun i =>
+        C.letL (C.arrayGet' input i) fun x =>
+          C.assign sum (C.add (C.dref sum) (C.mul x x)))
+      (C.ret (C.dref sum))
 
-example (B : Cde) [CdeEx B] (xs : B.Arr UInt64) :
-    desugared B xs = primitives B xs := rfl
+example (C : Cde) (xs : C.Arr UInt64) :
+    desugared C xs = primitives C xs := rfl
 ```
 
 </details>
@@ -130,8 +129,8 @@ example (xs : List UInt64) :
 The C loop loads each element into `uintmax_t` for unsigned multiplication. Storing
 the sum in `uint64_t` keeps the low 64 bits, matching Lean's `UInt64`.
 In an index position, `cde` accepts literals below
-`2^32`. Use `B.index n fits` for a larger index with a proof of `n < USize.size`.
-For a computed `Nat`, `B.index? n` returns
+`2^32`. Use `C.index n fits` for a larger index with a proof of `n < USize.size`.
+For a computed `Nat`, `C.index? n` returns
 `none` on overflow. Generated C checks that the target's `size_t` can represent every index literal.
 
 Plausible generates and shrinks Lean inputs. The differential test lowers the inputs to C
@@ -154,10 +153,10 @@ def checkC (dir : System.FilePath) : IO Bool := do
 
 ## Mixing scalar types
 
-`CdeEx` provides signed and unsigned 8-, 16-, 32-, and 64-bit integers, Lean
-`Float32` (C `float`), and Lean `Float` (C `double`). Each input, literal, local,
-and result has its own type. Arithmetic uses the operand type. Use `CdeEx.cast`
-where the type changes.
+`Cde` supports signed and unsigned 8-, 16-, 32-, and 64-bit integers, Lean
+`Float32` (C `float`), and Lean `Float` (C `double`). Each input, local, and
+result has its own type. For `x * x`, Lean uses the `Cde.Num` record that `C`
+provides for the type of `x`. Write `C.cast UInt8 x` to convert that value to a byte.
 
 This kernel scales signed samples by per-sample gains and sums the resulting byte
 levels. With samples `[-10, 7, 300]` and gains `[1.0, 0.5, 1.0]`, it adds
@@ -167,14 +166,14 @@ levels. With samples `[-10, 7, 300]` and gains `[1.0, 0.5, 1.0]`, it adds
 [Equivalence proof](LeanGen/Examples/MixedScalars/Correctness.lean)
 
 ```lean
-def sumLevels (B : Cde) [CdeEx B] (samples : B.Arr Int16) (gains : B.Arr Float32) :
-    B.Stm Unit UInt64 :=
+def sumLevels (C : Cde) (samples : C.Arr Int16) (gains : C.Arr Float32) :
+    C.Stm Unit UInt64 :=
   cde {
     let mut total : UInt64 := 0
-    for i in [:B.indexMin (B.arrayLen samples) (B.arrayLen gains)] do
-      let sample := CdeEx.cast B Float32 samples[i]
-      let level := CdeEx.cast B UInt8 (sample * gains[i])
-      total += CdeEx.cast B UInt64 level
+    for i in [:C.indexMin (C.arrayLen samples) (C.arrayLen gains)] do
+      let sample := C.cast Float32 samples[i]
+      let level := C.cast UInt8 (sample * gains[i])
+      total += C.cast UInt64 level
     return total
   }
 ```

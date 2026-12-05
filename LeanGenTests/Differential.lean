@@ -139,9 +139,9 @@ private def takeFixtures : Array (PairExample UInt32) := Id.run do
   let mut cases := #[]
   for limit in ([0, 5] : List USize) do
     cases := cases.push ⟨s!"flat_map_take_{limit}", Benchmarks.Spec.flatMapTakeUpTo limit.toNat,
-      fun B => Benchmarks.Kernel.flatMapTakeUpTo B (B.index limit.toNat limit.toNat_lt_size)⟩
+      fun C => Benchmarks.Kernel.flatMapTakeUpTo C (C.index limit.toNat limit.toNat_lt_size)⟩
     cases := cases.push ⟨s!"zip_flat_flat_{limit}", Benchmarks.Spec.zipFlatFlatUpTo limit.toNat,
-      fun B => Benchmarks.Kernel.zipFlatFlatUpTo B (B.index limit.toNat limit.toNat_lt_size)⟩
+      fun C => Benchmarks.Kernel.zipFlatFlatUpTo C (C.index limit.toNat limit.toNat_lt_size)⟩
   return cases
 
 def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do

@@ -1,4 +1,4 @@
-import LeanGen.CdeEx
+import LeanGen.Cde
 
 set_option autoImplicit false
 
@@ -42,6 +42,35 @@ theorem whileLoop_stop (condition : Exp σ Bool) (body : Stm σ Unit) (s : σ)
   rw [whileLoop.eq_1]
   simp [hcond]
 
+private abbrev nativeNum {β : Type} [Neg β] [Add β] [Sub β] [Mul β] [Div β] [BEq β] [LT β]
+    [DecidableLT β] : Cde.Num (fun τ => τ) β where
+  lit := id
+  neg := (- ·)
+  add := (· + ·)
+  sub := (· - ·)
+  mul := (· * ·)
+  div := (· / ·)
+  equal := (· == ·)
+  lt x y := decide (x < y)
+
+/-- The native Lean arithmetic selected by a scalar witness. -/
+abbrev scalarNum {α : Type} (k : Cde.Scalar α) : Cde.Num (fun τ => τ) α :=
+  match k with
+  | .int .u8 | .int .u16 | .int .u32 | .int .u64
+  | .int .i8 | .int .i16 | .int .i32 | .int .i64
+  | .f32 | .f64 => nativeNum
+
+private abbrev evalNum {α σ : Type} (k : Cde.Scalar α) : Cde.Num (Exp σ) α where
+  lit x _ := some x
+  neg x s := do return (scalarNum k).neg (← x s)
+  add x y s := do return (scalarNum k).add (← x s) (← y s)
+  sub x y s := do return (scalarNum k).sub (← x s) (← y s)
+  mul x y s := do return (scalarNum k).mul (← x s) (← y s)
+  div x y s := do return (scalarNum k).div (← x s) (← y s)
+  equal x y s := do return (scalarNum k).equal (← x s) (← y s)
+  lt x y s := do return (scalarNum k).lt (← x s) (← y s)
+  gt x y s := do return (scalarNum k).gt (← x s) (← y s)
+
 /-- Both evaluators use the same expression, binding, array, and state semantics. -/
 private abbrev evaluator (m : Type → Type) [Monad m] (read : {β : Type} → Option β → m β)
     (runWhile : {τ : Type} → Exp τ Bool → (τ → m (Unit × τ)) → τ → m (Unit × τ)) : Cde where
@@ -49,15 +78,11 @@ private abbrev evaluator (m : Type → Type) [Monad m] (read : {β : Type} → O
   Mut := Location
   Arr := Array
   Stm := fun σ α => σ → m (α × σ)
-  u32 x := fun _ => some x
+  num {_} k {_} := evalNum k
+  convert src dst x s := (x s).map (src.convert dst)
   index i _ := fun _ => some i
-  add x y := fun s => do return (← x s) + (← y s)
-  sub x y := fun s => do return (← x s) - (← y s)
-  mul x y := fun s => do return (← x s) * (← y s)
   modConst x n _ := fun s => do return (← x s) % n
-  gt x y := fun s => do return decide ((← x s) > (← y s))
   logAnd x y := fun s => do return (← x s) &&& (← y s)
-  equal x y := fun s => do return (← x s) == (← y s)
   indexMin x y := fun s => do return min (← x s) (← y s)
   indexProductUpTo x y k := fun s => do return min ((← x s) * (← y s)) (← k s)
   indexDiv x y := fun s => do return (← x s) / (← y s)
@@ -101,6 +126,40 @@ private abbrev evaluator (m : Type → Type) [Monad m] (read : {β : Type} → O
 includes termination and valid reads. Use `checkedBackend` for diagnostic execution. -/
 abbrev backend : Cde := evaluator Option id whileLoop
 
+section
+variable {σ α : Type} [k : Cde.HasScalar α]
+
+@[simp] theorem lit_apply (x : α) (s : σ) : backend.lit x s = some x := rfl
+
+@[simp] theorem neg_apply (x : Exp σ α) (s : σ) :
+    backend.neg x s = (do return (scalarNum k.type).neg (← x s)) := rfl
+
+@[simp] theorem add_apply (x y : Exp σ α) (s : σ) :
+    backend.add x y s = (do return (scalarNum k.type).add (← x s) (← y s)) := rfl
+
+@[simp] theorem sub_apply (x y : Exp σ α) (s : σ) :
+    backend.sub x y s = (do return (scalarNum k.type).sub (← x s) (← y s)) := rfl
+
+@[simp] theorem mul_apply (x y : Exp σ α) (s : σ) :
+    backend.mul x y s = (do return (scalarNum k.type).mul (← x s) (← y s)) := rfl
+
+@[simp] theorem div_apply (x y : Exp σ α) (s : σ) :
+    backend.div x y s = (do return (scalarNum k.type).div (← x s) (← y s)) := rfl
+
+@[simp] theorem equal_apply (x y : Exp σ α) (s : σ) :
+    backend.equal x y s = (do return (scalarNum k.type).equal (← x s) (← y s)) := rfl
+
+@[simp] theorem lt_apply (x y : Exp σ α) (s : σ) :
+    backend.lt x y s = (do return (scalarNum k.type).lt (← x s) (← y s)) := rfl
+
+@[simp] theorem gt_apply (x y : Exp σ α) (s : σ) :
+    backend.gt x y s = (do return (scalarNum k.type).gt (← x s) (← y s)) := rfl
+
+@[simp] theorem cast_apply {β : Type} [dst : Cde.HasScalar β] (x : Exp σ α) (s : σ) :
+    backend.cast β x s = (x s).map (k.type.convert dst.type) := rfl
+
+end
+
 inductive Fault where
   | outOfBounds
   | timeout
@@ -125,40 +184,6 @@ private def checkedWhile (condition : Exp σ Bool) (body : σ → Except Fault (
 `fuel` times. Bounds errors propagate through nested statements independently of timeout. -/
 abbrev checkedBackend (fuel : Nat) : Cde :=
   evaluator (Except Fault) checkedRead (fun condition body => checkedWhile condition body fuel)
-
-section
-variable (m : Type → Type) [Monad m] (read : {β : Type} → Option β → m β)
-  (runWhile : {τ : Type} → Exp τ Bool → (τ → m (Unit × τ)) → τ → m (Unit × τ))
-
-private abbrev numeric {β : Type} [Neg β] [Add β] [Sub β] [Mul β] [BEq β] [LT β] [DecidableLT β] :
-    CdeEx.Num (evaluator m read runWhile) β where
-  lit x _ := some x
-  neg x s := do return -(← x s)
-  add x y s := do return (← x s) + (← y s)
-  sub x y s := do return (← x s) - (← y s)
-  mul x y s := do return (← x s) * (← y s)
-  equal x y s := do return (← x s) == (← y s)
-  lt x y s := do return decide ((← x s) < (← y s))
-
-private abbrev numericExtension : CdeEx (evaluator m read runWhile) where
-  num k := match k with
-    | .int .u8 | .int .u16 | .int .u32 | .int .u64
-    | .int .i8 | .int .i16 | .int .i32 | .int .i64
-    | .f32 | .f64 => numeric m read runWhile
-  quotient k := match k with
-    | .int .u8 | .int .u16 | .int .u32 | .int .u64
-    | .int .i8 | .int .i16 | .int .i32 | .int .i64
-    | .f32 | .f64 => fun x y s => do return (← x s) / (← y s)
-  convert src dst x s := (x s).map (src.convert dst)
-end
-
-/-- Interpret the final arithmetic operations using the corresponding Lean operations. -/
-abbrev num {α : Type} [Neg α] [Add α] [Sub α] [Mul α] [BEq α] [LT α] [DecidableLT α] :
-    CdeEx.Num backend α := numeric Option id whileLoop
-
-instance : CdeEx backend := numericExtension Option id whileLoop
-instance (fuel : Nat) : CdeEx (checkedBackend fuel) :=
-  numericExtension (Except Fault) checkedRead (fun condition body => checkedWhile condition body fuel)
 
 def execute (program : backend.Stm Unit α) : Option α :=
   program () |>.map Prod.fst

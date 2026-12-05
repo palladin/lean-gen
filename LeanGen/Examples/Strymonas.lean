@@ -18,10 +18,10 @@ structure Example (Input : Type) where
   program : CCde.backend.Stm Unit UInt32
 
 def arrayExamples : Array (Example (List UInt32)) :=
-  let B := CCde.backend
-  #[⟨"sum_squares", Benchmarks.Spec.sumOfSquares, Benchmarks.Kernel.sumOfSquares B CCde.input⟩,
-    ⟨"sum", Benchmarks.Spec.sum, Benchmarks.Kernel.sum B CCde.input⟩,
-    ⟨"sum_squares_even", Benchmarks.Spec.sumOfSquaresEven, Benchmarks.Kernel.sumOfSquaresEven B CCde.input⟩]
+  let C := CCde.backend
+  #[⟨"sum_squares", Benchmarks.Spec.sumOfSquares, Benchmarks.Kernel.sumOfSquares C CCde.input⟩,
+    ⟨"sum", Benchmarks.Spec.sum, Benchmarks.Kernel.sum C CCde.input⟩,
+    ⟨"sum_squares_even", Benchmarks.Spec.sumOfSquaresEven, Benchmarks.Kernel.sumOfSquaresEven C CCde.input⟩]
 
 def closedExamples : Array (Example Unit) := #[
   ⟨"ex2", fun _ => Spec.ex2, Kernel.ex2 CCde.backend⟩,

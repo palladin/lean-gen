@@ -1,113 +1,91 @@
 import Lean.Parser.Do
 import Lean.Elab.SyntheticMVars
 import Lean.Meta.Transform
-import LeanGen.CdeEx
+import LeanGen.Cde
 
 /-! Scoped notation for tagless-final kernels. Enable with `open scoped LeanGen.Cde`.
-The expected `B.Stm` selects the backend for a `cde { … }` block. -/
+The expected `C.Stm` selects the backend for a `cde { … }` block. -/
 
 set_option autoImplicit false
 
 namespace LeanGen.Cde
 
-scoped instance (B : Cde) {σ α : Type} [n : CdeEx.Num B α] : Add (B.Exp σ α) where
-  add := n.add
+scoped instance (C : Cde) {σ α : Type} [HasScalar α] : Add (C.Exp σ α) := ⟨C.add⟩
+scoped instance (C : Cde) {σ α : Type} [HasScalar α] : Mul (C.Exp σ α) := ⟨C.mul⟩
+scoped instance (C : Cde) {σ α : Type} [HasScalar α] : Sub (C.Exp σ α) := ⟨C.sub⟩
+scoped instance (C : Cde) {σ α : Type} [HasScalar α] : Neg (C.Exp σ α) := ⟨C.neg⟩
+scoped instance (C : Cde) {σ α : Type} [HasScalar α] : Div (C.Exp σ α) := ⟨C.div⟩
 
-scoped instance (B : Cde) {σ α : Type} [n : CdeEx.Num B α] : Mul (B.Exp σ α) where
-  mul := n.mul
-
-scoped instance (B : Cde) {σ α : Type} [n : CdeEx.Num B α] : Sub (B.Exp σ α) where
-  sub := n.sub
-
-scoped instance (B : Cde) {σ α : Type} [n : CdeEx.Num B α] : Neg (B.Exp σ α) := ⟨n.neg⟩
-
-scoped instance (B : Cde) [CdeEx B] {σ α : Type} [HasScalar α] : Div (B.Exp σ α) :=
-  ⟨CdeEx.div B⟩
-
--- Base-only kernels reduce directly to the original word combinators.
-scoped instance (B : Cde) {σ : Type} : Add (B.Exp σ UInt32) := ⟨B.add⟩
-scoped instance (B : Cde) {σ : Type} : Sub (B.Exp σ UInt32) := ⟨B.sub⟩
-scoped instance (B : Cde) {σ : Type} : Mul (B.Exp σ UInt32) := ⟨B.mul⟩
-
-scoped infix:25 " += " => CdeEx.Num.addAssign inferInstance
+scoped infix:25 " += " => Cde.addAssign _
 
 namespace Block
 
 /-- A path from a local's defining scope to the scope in which it is used. -/
 private class Scope (outer inner : Type) where
-  exp (B : Cde) {α : Type} : B.Exp outer α → B.Exp inner α
-  loc (B : Cde) {α : Type} : B.Mut outer α → B.Mut inner α
+  exp (C : Cde) {α : Type} : C.Exp outer α → C.Exp inner α
+  loc (C : Cde) {α : Type} : C.Mut outer α → C.Mut inner α
 
 private instance {σ : Type} : Scope σ σ := ⟨fun _ => id, fun _ => id⟩
 
 private instance (priority := low) {σ τ β : Type} [s : Scope σ τ] : Scope σ (β × τ) :=
-  ⟨fun B {_} x => B.weaken (s.exp B x), fun B {_} x => B.weakenMut (s.loc B x)⟩
+  ⟨fun C {_} x => C.weaken (s.exp C x), fun C {_} x => C.weakenMut (s.loc C x)⟩
 
 -- Both endpoint types are known at each use. These coercions apply only inside a block.
-scoped instance (B : Cde) {σ τ α : Type} [s : Scope σ τ] (x : B.Mut σ α) :
-    CoeDep (B.Mut σ α) x (B.Exp τ α) := ⟨B.dref (s.loc B x)⟩
+scoped instance (C : Cde) {σ τ α : Type} [s : Scope σ τ] (x : C.Mut σ α) :
+    CoeDep (C.Mut σ α) x (C.Exp τ α) := ⟨C.dref (s.loc C x)⟩
 
-scoped instance (B : Cde) {σ τ β α : Type} [s : Scope σ τ] (x : B.Mut σ α) :
-    CoeDep (B.Mut σ α) x (B.Mut (β × τ) α) := ⟨B.weakenMut (s.loc B x)⟩
+scoped instance (C : Cde) {σ τ β α : Type} [s : Scope σ τ] (x : C.Mut σ α) :
+    CoeDep (C.Mut σ α) x (C.Mut (β × τ) α) := ⟨C.weakenMut (s.loc C x)⟩
 
-scoped instance (B : Cde) {σ τ β α : Type} [s : Scope σ τ] (x : B.Exp σ α) :
-    CoeDep (B.Exp σ α) x (B.Exp (β × τ) α) := ⟨B.weaken (s.exp B x)⟩
+scoped instance (C : Cde) {σ τ β α : Type} [s : Scope σ τ] (x : C.Exp σ α) :
+    CoeDep (C.Exp σ α) x (C.Exp (β × τ) α) := ⟨C.weaken (s.exp C x)⟩
 
 /-- The source determines the element type even for an unannotated local binding. -/
-private class Value (B : Cde) (σ source : Type) (α : outParam Type) where
-  read : source → B.Exp σ α
+private class Value (C : Cde) (σ source : Type) (α : outParam Type) where
+  read : source → C.Exp σ α
 
-private instance (B : Cde) {σ τ α : Type} [s : Scope σ τ] : Value B τ (B.Mut σ α) α :=
-  ⟨fun x => B.dref (s.loc B x)⟩
+private instance (C : Cde) {σ τ α : Type} [s : Scope σ τ] : Value C τ (C.Mut σ α) α :=
+  ⟨fun x => C.dref (s.loc C x)⟩
 
-private instance (B : Cde) {σ τ α : Type} [s : Scope σ τ] : Value B τ (B.Exp σ α) α :=
-  ⟨s.exp B⟩
+private instance (C : Cde) {σ τ α : Type} [s : Scope σ τ] : Value C τ (C.Exp σ α) α :=
+  ⟨s.exp C⟩
 
-private abbrev read (B : Cde) {σ source α : Type} [v : Value B σ source α] (x : source) : B.Exp σ α :=
+private abbrev read (C : Cde) {σ source α : Type} [v : Value C σ source α] (x : source) : C.Exp σ α :=
   v.read x
 
-private abbrev target (B : Cde) {σ τ α : Type} [s : Scope σ τ] (x : B.Mut σ α) : B.Mut τ α :=
-  s.loc B x
+private abbrev target (C : Cde) {σ τ α : Type} [s : Scope σ τ] (x : C.Mut σ α) : C.Mut τ α :=
+  s.loc C x
 
-scoped instance (B : Cde) {σ α : Type} [ops : CdeEx.Num B α] (n : Nat) [OfNat α n] :
-    OfNat (B.Exp σ α) n := ⟨ops.lit (OfNat.ofNat n)⟩
+scoped instance (C : Cde) {σ α : Type} [HasScalar α] (n : Nat) [OfNat α n] :
+    OfNat (C.Exp σ α) n := ⟨C.lit (OfNat.ofNat n)⟩
 
-scoped instance (B : Cde) {σ α : Type} [ops : CdeEx.Num B α] [OfScientific α] :
-    OfScientific (B.Exp σ α) := ⟨fun m s e => ops.lit (OfScientific.ofScientific m s e)⟩
+scoped instance (C : Cde) {σ α : Type} [HasScalar α] [OfScientific α] :
+    OfScientific (C.Exp σ α) := ⟨fun m s e => C.lit (OfScientific.ofScientific m s e)⟩
 
--- Every supported target can represent these index literals. Larger indices use B.index with a proof.
-scoped instance (B : Cde) {σ : Type} (n : Nat) [NeZero (2^32 - n)] : OfNat (B.Exp σ Nat) n :=
-  ⟨B.index n (Nat.lt_of_lt_of_le (Nat.sub_pos_iff_lt.mp (Nat.pos_of_ne_zero (NeZero.ne _)))
+-- Every supported target can represent these index literals. Larger indices use C.index with a proof.
+scoped instance (C : Cde) {σ : Type} (n : Nat) [NeZero (2^32 - n)] : OfNat (C.Exp σ Nat) n :=
+  ⟨C.index n (Nat.lt_of_lt_of_le (Nat.sub_pos_iff_lt.mp (Nat.pos_of_ne_zero (NeZero.ne _)))
     USize.le_size)⟩
 
-private class Accumulate (B : Cde) (α : Type) where
-  update {σ : Type} : B.Mut σ α → B.Exp σ α → B.Stm σ Unit
+private class Comparison (C : Cde) (α : Type) where
+  equal {σ : Type} : C.Exp σ α → C.Exp σ α → C.Exp σ Bool
+  lt {σ : Type} : C.Exp σ α → C.Exp σ α → C.Exp σ Bool
+  gt {σ : Type} : C.Exp σ α → C.Exp σ α → C.Exp σ Bool
 
-private instance (priority := low) (B : Cde) {α : Type} [n : CdeEx.Num B α] : Accumulate B α :=
-  ⟨n.addAssign⟩
-private instance (B : Cde) : Accumulate B UInt32 := ⟨B.addAssign⟩
-
-private class Comparison (B : Cde) (α : Type) where
-  equal {σ : Type} : B.Exp σ α → B.Exp σ α → B.Exp σ Bool
-  lt {σ : Type} : B.Exp σ α → B.Exp σ α → B.Exp σ Bool
-
-private instance (B : Cde) {α : Type} [n : CdeEx.Num B α] : Comparison B α := ⟨n.equal, n.lt⟩
-private instance (B : Cde) : Comparison B Nat := ⟨B.indexEq, B.indexLt⟩
+private instance (C : Cde) {α : Type} [HasScalar α] : Comparison C α := ⟨C.equal, C.lt, C.gt⟩
+private instance (C : Cde) : Comparison C Nat := ⟨C.indexEq, C.indexLt, fun x y => C.indexLt y x⟩
 
 open Lean Parser.Term
 
 /-- Erase the notation's typeclass plumbing so ordinary proofs see the final combinators. -/
 private def eraseHelpers (code : Expr) : MetaM Expr :=
   let helper := fun n => (`LeanGen.Cde.Block).isPrefixOf (privateToUserName n)
-  let numeric := fun n => `LeanGen.CdeEx.Num |>.isPrefixOf n
-  let transparent := fun n => helper n || numeric n || n == ``CdeEx.instNumUInt32 ||
-    n == ``OfNat.ofNat || n == ``id
+  let transparent := fun n => helper n || n == ``OfNat.ofNat || n == ``id
   Meta.withCanUnfoldPred (fun _ d => pure (transparent d.name)) <|
     Meta.transform code (pre := fun e => do
       let .const n _ := e.getAppFn | return .continue
       let literal := e.isAppOfArity ``OfNat.ofNat 3 && e.appArg!.getAppFn.constName?.any helper
-      let word := numeric n && e.getAppArgs[2]?.any (·.isAppOf ``CdeEx.instNumUInt32)
-      if helper n || literal || word then
+      if helper n || literal then
         let v ← Meta.whnf e
         if v != e then return .visit v
       return .continue) (skipConstInApp := true)
@@ -132,15 +110,15 @@ private def arguments (e : Term) : MacroM Term := do
 private partial def value (e : Term) : MacroM Term := withRef e do
   match e with
   | `(($x)) => value x
-  | `($x + $y) => `(CdeEx.Num.add (B := _) $(← value x) $(← value y))
-  | `($x - $y) => `(CdeEx.Num.sub (B := _) $(← value x) $(← value y))
-  | `($x * $y) => `(CdeEx.Num.mul (B := _) $(← value x) $(← value y))
-  | `($x / $y) => `(CdeEx.div _ $(← value x) $(← value y))
-  | `(- $x) => `(CdeEx.Num.neg (B := _) $(← value x))
+  | `($x + $y) => `(Cde.add _ $(← value x) $(← value y))
+  | `($x - $y) => `(Cde.sub _ $(← value x) $(← value y))
+  | `($x * $y) => `(Cde.mul _ $(← value x) $(← value y))
+  | `($x / $y) => `(Cde.div _ $(← value x) $(← value y))
+  | `(- $x) => `(Cde.neg _ $(← value x))
   | `($x % $n:num) => `(Cde.modConst _ $(← value x) $n)
-  | `($x == $y) => `(Comparison.equal (B := _) $(← value x) $(← value y))
-  | `($x < $y) => `(Comparison.lt (B := _) $(← value x) $(← value y))
-  | `($x > $y) => `(Comparison.lt (B := _) $(← value y) $(← value x))
+  | `($x == $y) => `(Comparison.equal (C := _) $(← value x) $(← value y))
+  | `($x < $y) => `(Comparison.lt (C := _) $(← value x) $(← value y))
+  | `($x > $y) => `(Comparison.gt (C := _) $(← value x) $(← value y))
   | `($x && $y) => `(Cde.and _ $(← value x) $(← value y))
   | `($x || $y) => `(Cde.or _ $(← value x) $(← value y))
   | `($xs[$i]) => `(Cde.arrayGet' _ $xs $(← value i))
@@ -174,7 +152,7 @@ private partial def sequence (statements : List DoElem) (mayReturn : Bool) : Mac
     | `(doElem| let $x:ident $[: $ty]? := $v) =>
       `(Cde.letL _ $(← initializer ty v) fun $x => $(← sequence rest mayReturn))
     | `(doElem| $x:ident := $v) => next (← `(Cde.assign _ (target _ $x) $(← value v)))
-    | `(doElem| $x:ident += $v) => next (← `(Accumulate.update (target _ $x) $(← value v)))
+    | `(doElem| $x:ident += $v) => next (← `(Cde.addAssign _ (target _ $x) $(← value v)))
     | `(doElem| for $x in $input do $loopBody) =>
       let loopBody ← body loopBody
       match input with

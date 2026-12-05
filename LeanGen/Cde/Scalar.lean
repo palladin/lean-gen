@@ -153,6 +153,9 @@ end Scalar
 class HasScalar (α : Type) where
   type : Scalar α
 
+-- Let proofs reduce a known Lean scalar to its object type.
+attribute [reducible] HasScalar.type
+
 instance : HasScalar UInt8 := ⟨.u8⟩
 instance : HasScalar UInt16 := ⟨.u16⟩
 instance : HasScalar UInt32 := ⟨.u32⟩

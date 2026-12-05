@@ -35,9 +35,9 @@ theorem sum_correct (xs : List UInt32) :
 
 /-- The reduction uses only literal zero, multiplication and addition. Each built-in
 scalar's semantic family specializes this theorem to its ordinary Lean arithmetic. -/
-theorem sumOfSquares_correct {α : Type} [OfNat α 0] [Neg α] [Add α] [Sub α] [Mul α]
-    [BEq α] [LT α] [DecidableLT α] (xs : List α) :
-    letI : CdeEx.Num backend α := Semantics.num
+theorem sumOfSquares_correct {α : Type} [k : Cde.HasScalar α] [OfNat α 0] (xs : List α) :
+    letI : Add α := ⟨(Semantics.scalarNum k.type).add⟩
+    letI : Mul α := ⟨(Semantics.scalarNum k.type).mul⟩
     (xs |>.toArray |> Kernel.sumOfSquares backend |> Semantics.execute) =
       some (Spec.sumOfSquares xs) := by
   simp only [Spec.sumOfSquares, List.foldl_map]

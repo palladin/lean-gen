@@ -1,4 +1,4 @@
-import LeanGen.CdeEx
+import LeanGen.Cde
 import Std.Data.HashMap.Basic
 import Std.Data.HashSet.Basic
 
@@ -90,9 +90,6 @@ private def Exp.code {σ α : Type} (x : Exp σ α) : Code := do
 private def rawExp {σ α : Type} (base : Cde.TBase α) (src : Code) : Exp σ α :=
   ⟨base, do return .raw (← src)⟩
 
-private def wordOp {σ : Type} (op : WordOp) (x y : Exp σ UInt32) : Exp σ UInt32 :=
-  ⟨.word, do return .arith .u32 op (← x.value) (← y.value)⟩
-
 /-- An assignable C local in scope `σ`. -/
 structure Mut (σ α : Type) where
   private mk ::
@@ -146,107 +143,6 @@ private def indent (s : String) : String :=
 private def localDecl (decl name value body : String) : Code := do
   let unused := (← get) |>.discardUnused name
   return lines [s!"{decl} {name} = {value};", unused, body]
-
-/-- Direct C interpretation with modular word arithmetic and once-only loop bounds. -/
-abbrev backend : Cde where
-  Exp := Exp
-  Mut := Mut
-  Arr := ArrayView
-  Stm := Stm
-  u32 x := ⟨.word, pure (.uint .u32 x.toNat)⟩
-  index i _ := ⟨.index, do
-    modify fun s => { s with largestIndex := max i s.largestIndex }
-    return .index i⟩
-  add := wordOp .add
-  sub := wordOp .sub
-  mul := wordOp .mul
-  modConst x n _ := rawExp .word do return s!"({← x.code} % {n.toNat})"
-  gt x y := rawExp .bool do return s!"{← x.code} > {← y.code}"
-  logAnd x y := rawExp .word do return s!"({← x.code} & {← y.code})"
-  equal x y := rawExp .bool do return s!"{← x.code} == {← y.code}"
-  indexMin x y := rawExp .index do
-    let a ← x.code
-    let b ← y.code
-    return s!"(({a}) < ({b}) ? ({a}) : ({b}))"
-  indexProductUpTo x y k := rawExp .index do
-    let a ← x.code
-    let b ← y.code
-    let cap ← k.code
-    return s!"(({b}) && ({a}) > ({cap}) / ({b}) ? ({cap}) : ({a}) * ({b}))"
-  indexDiv x y := rawExp .index do
-    let a ← x.code
-    let b ← y.code
-    return s!"(({b}) ? ({a}) / ({b}) : (size_t)0)"
-  indexMod x y := rawExp .index do
-    let a ← x.code
-    let b ← y.code
-    return s!"(({b}) ? ({a}) % ({b}) : ({a}))"
-  indexLt x y := rawExp .bool do return s!"{← x.code} < {← y.code}"
-  and x y := rawExp .bool do return s!"({← x.code} && {← y.code})"
-  or x y := rawExp .bool do return s!"({← x.code} || {← y.code})"
-  indexEq x y := rawExp .bool do return s!"{← x.code} == {← y.code}"
-  indexNext x k := rawExp .index do
-    let a ← x.code
-    let cap ← k.code
-    return s!"(({a}) < ({cap}) ? ({a}) + (size_t)1 : ({cap}))"
-  byteIndex x := rawExp .index do return s!"((size_t)({← x.code}))"
-  arrayLen array := ⟨.index, do return .bound (← readName array.size)⟩
-  arrayGet' array i := rawExp array.base do return s!"{← readName array.data}[{(← i.value).stored}]"
-  dref loc := ⟨loc.base, do return .mutableVar (← readName loc.name)⟩
-  assign loc value := ⟨do return (← value.value).assignment loc.name⟩
-  unit := ⟨pure ""⟩
-  seq p q := ⟨do return lines [← p.code, ← q.code]⟩
-  if_ p yes no := ⟨do
-    let condition ← p.code
-    let ys ← yes.code
-    let ns ← no.code
-    if ns.isEmpty then
-      return s!"if ({condition}) \{\n{indent ys}\n}"
-    else if ys.isEmpty then
-      return s!"if (!({condition})) \{\n{indent ns}\n}"
-    else
-      return s!"if ({condition}) \{\n{indent ys}\n} else \{\n{indent ns}\n}"⟩
-  letL x body := ⟨do
-    let value ← x.value
-    let name ← fresh "x"
-    -- Narrow arithmetic results at the declaration. Other word values already fit
-    -- and can become unsigned operands for later arithmetic.
-    let (typeName, wide) := match x.base, value with
-      | .int k, .arith .. => (scalarName (.int k), false)
-      | .int k, _ =>
-        if k.isSigned then (scalarName (.int k), false)
-        else (if k == .u64 then "uintmax_t" else "unsigned long", true)
-      | base, _ => (scalarName base, false)
-    let b ← body ⟨x.base, do return .bound (← readName name) wide⟩ |>.code
-    localDecl ("const " ++ typeName) name value.stored b⟩
-  newRef initial body := ⟨do
-    let value ← initial.value
-    let name ← fresh (match initial.base with | .index => "idx" | _ => "acc")
-    let b ← body ⟨initial.base, name⟩ |>.code
-    localDecl (scalarName initial.base) name value.stored b⟩
-  weaken x := ⟨x.base, x.value⟩
-  weakenMut x := ⟨x.base, x.name⟩
-  for_ lower upper body := ⟨do
-    let lowerBound ← lower.value
-    let upperBound ← upper.value
-    -- Stable bounds can appear in the loop test. Bind zero as well to avoid
-    -- warnings from a literal unsigned comparison against zero.
-    let (decls, lo, hi) ← match upperBound with
-      | .bound .. | .index (_ + 1) => pure ("", lowerBound.stored, upperBound.stored)
-      | _ => do
-        let lo ← fresh "lo"
-        let hi ← fresh "hi"
-        let bounds := lines [s!"const size_t {lo} = {lowerBound.stored};",
-          s!"const size_t {hi} = {upperBound.stored};"]
-        pure (bounds, lo, hi)
-    let i ← fresh "i"
-    let b ← body ⟨.index, pure (.bound i)⟩ |>.code
-    return lines [decls, s!"for (size_t {i} = {lo}; {i} < {hi}; ++{i}) \{\n{indent b}\n}"]⟩
-  while_ condition body := ⟨do
-    let test ← condition.code
-    let statements ← body.code
-    return s!"while ({test}) \{\n{indent statements}\n}"⟩
-  ret value := ⟨do return s!"return {(← value.value).stored};"⟩
 
 /-- A translation unit can contain several generated functions sharing the same helpers. -/
 private def definition (name body : String) : Code := do
@@ -344,17 +240,111 @@ private def convert {σ α β : Type} (src : Cde.Scalar α) (dst : Cde.Scalar β
   | none, some i => floatToInt i a
   | _, none => rounded t s!"({t})({a})"
 
-instance : CdeEx backend where
-  num k := {
+/-- Direct C interpretation with modular word arithmetic and once-only loop bounds. -/
+abbrev backend : Cde where
+  Exp := Exp
+  Mut := Mut
+  Arr := ArrayView
+  Stm := Stm
+  num {_} k {_} := {
     lit := literal k
     neg := negate k
     add := arithmetic k .add
     sub := arithmetic k .sub
     mul := arithmetic k .mul
-    equal := fun x y => rawExp .bool do return s!"(({← x.code}) == ({← y.code}))"
-    lt := fun x y => rawExp .bool do return s!"(({← x.code}) < ({← y.code}))" }
-  quotient := quotient
+    div := quotient k
+    equal := fun x y => rawExp .bool do return s!"{← x.code} == {← y.code}"
+    lt := fun x y => rawExp .bool do return s!"{← x.code} < {← y.code}"
+    gt := fun x y => rawExp .bool do return s!"{← x.code} > {← y.code}" }
   convert := convert
+  index i _ := ⟨.index, do
+    modify fun s => { s with largestIndex := max i s.largestIndex }
+    return .index i⟩
+  modConst x n _ := rawExp .word do return s!"({← x.code} % {n.toNat})"
+  logAnd x y := rawExp .word do return s!"({← x.code} & {← y.code})"
+  indexMin x y := rawExp .index do
+    let a ← x.code
+    let b ← y.code
+    return s!"(({a}) < ({b}) ? ({a}) : ({b}))"
+  indexProductUpTo x y k := rawExp .index do
+    let a ← x.code
+    let b ← y.code
+    let cap ← k.code
+    return s!"(({b}) && ({a}) > ({cap}) / ({b}) ? ({cap}) : ({a}) * ({b}))"
+  indexDiv x y := rawExp .index do
+    let a ← x.code
+    let b ← y.code
+    return s!"(({b}) ? ({a}) / ({b}) : (size_t)0)"
+  indexMod x y := rawExp .index do
+    let a ← x.code
+    let b ← y.code
+    return s!"(({b}) ? ({a}) % ({b}) : ({a}))"
+  indexLt x y := rawExp .bool do return s!"{← x.code} < {← y.code}"
+  and x y := rawExp .bool do return s!"({← x.code} && {← y.code})"
+  or x y := rawExp .bool do return s!"({← x.code} || {← y.code})"
+  indexEq x y := rawExp .bool do return s!"{← x.code} == {← y.code}"
+  indexNext x k := rawExp .index do
+    let a ← x.code
+    let cap ← k.code
+    return s!"(({a}) < ({cap}) ? ({a}) + (size_t)1 : ({cap}))"
+  byteIndex x := rawExp .index do return s!"((size_t)({← x.code}))"
+  arrayLen array := ⟨.index, do return .bound (← readName array.size)⟩
+  arrayGet' array i := rawExp array.base do return s!"{← readName array.data}[{(← i.value).stored}]"
+  dref loc := ⟨loc.base, do return .mutableVar (← readName loc.name)⟩
+  assign loc value := ⟨do return (← value.value).assignment loc.name⟩
+  unit := ⟨pure ""⟩
+  seq p q := ⟨do return lines [← p.code, ← q.code]⟩
+  if_ p yes no := ⟨do
+    let condition ← p.code
+    let ys ← yes.code
+    let ns ← no.code
+    if ns.isEmpty then
+      return s!"if ({condition}) \{\n{indent ys}\n}"
+    else if ys.isEmpty then
+      return s!"if (!({condition})) \{\n{indent ns}\n}"
+    else
+      return s!"if ({condition}) \{\n{indent ys}\n} else \{\n{indent ns}\n}"⟩
+  letL x body := ⟨do
+    let value ← x.value
+    let name ← fresh "x"
+    -- Narrow arithmetic results at the declaration. Other word values already fit
+    -- and can become unsigned operands for later arithmetic.
+    let (typeName, wide) := match x.base, value with
+      | .int k, .arith .. => (scalarName (.int k), false)
+      | .int k, _ =>
+        if k.isSigned then (scalarName (.int k), false)
+        else (if k == .u64 then "uintmax_t" else "unsigned long", true)
+      | base, _ => (scalarName base, false)
+    let b ← body ⟨x.base, do return .bound (← readName name) wide⟩ |>.code
+    localDecl ("const " ++ typeName) name value.stored b⟩
+  newRef initial body := ⟨do
+    let value ← initial.value
+    let name ← fresh (match initial.base with | .index => "idx" | _ => "acc")
+    let b ← body ⟨initial.base, name⟩ |>.code
+    localDecl (scalarName initial.base) name value.stored b⟩
+  weaken x := ⟨x.base, x.value⟩
+  weakenMut x := ⟨x.base, x.name⟩
+  for_ lower upper body := ⟨do
+    let lowerBound ← lower.value
+    let upperBound ← upper.value
+    -- Stable bounds can appear in the loop test. Bind zero as well to avoid
+    -- warnings from a literal unsigned comparison against zero.
+    let (decls, lo, hi) ← match upperBound with
+      | .bound .. | .index (_ + 1) => pure ("", lowerBound.stored, upperBound.stored)
+      | _ => do
+        let lo ← fresh "lo"
+        let hi ← fresh "hi"
+        let bounds := lines [s!"const size_t {lo} = {lowerBound.stored};",
+          s!"const size_t {hi} = {upperBound.stored};"]
+        pure (bounds, lo, hi)
+    let i ← fresh "i"
+    let b ← body ⟨.index, pure (.bound i)⟩ |>.code
+    return lines [decls, s!"for (size_t {i} = {lo}; {i} < {hi}; ++{i}) \{\n{indent b}\n}"]⟩
+  while_ condition body := ⟨do
+    let test ← condition.code
+    let statements ← body.code
+    return s!"while ({test}) \{\n{indent statements}\n}"⟩
+  ret value := ⟨do return s!"return {(← value.value).stored};"⟩
 
 private def isFloat {α : Type} : Cde.TBase α → Bool
   | .f32 | .f64 => true

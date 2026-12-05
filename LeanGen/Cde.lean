@@ -31,25 +31,35 @@ def Cde.TBase.scalar {α : Type} : Cde.Scalar α → TBase α
 @[match_pattern] abbrev Cde.TBase.word := int .u32
 @[match_pattern] abbrev Cde.TBase.byte := int .u8
 
+/-- Literal, arithmetic, and comparison operations for one object scalar type. -/
+structure Cde.Num (Exp : Type → Type) (α : Type) where
+  lit : α → Exp α
+  neg : Exp α → Exp α
+  add : Exp α → Exp α → Exp α
+  sub : Exp α → Exp α → Exp α
+  mul : Exp α → Exp α → Exp α
+  /-- Integer division truncates toward zero and gives zero for a zero divisor.
+  Floating-point division uses IEEE arithmetic. -/
+  div : Exp α → Exp α → Exp α
+  equal : Exp α → Exp α → Exp Bool
+  lt : Exp α → Exp α → Exp Bool
+  gt (x y : Exp α) : Exp Bool := lt y x
+
 structure Cde where
   Exp : Type → Type → Type
   Mut : Type → Type → Type
   Arr : Type → Type
   Stm : Type → Type → Type
-  u32 : {σ : Type} → UInt32 → Exp σ UInt32
+  /-- Select a scalar's operations, usable at each local scope of the kernel. -/
+  num : {α : Type} → Cde.Scalar α → ⦃σ : Type⦄ → Cde.Num (Exp σ) α
+  convert : {σ α β : Type} → Cde.Scalar α → Cde.Scalar β → Exp σ α → Exp σ β
   /-- Embed a natural number that fits the generating platform's `size_t`. -/
   index : {σ : Type} → (n : Nat) → (fits : n < USize.size := by
     first | assumption | exact Nat.lt_of_lt_of_le (by decide) USize.le_size) → Exp σ Nat
-  add : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
-  sub : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
-  mul : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
   /-- Unsigned remainder by a nonzero literal, as used in the Strymonas filters. -/
   modConst : {σ : Type} → Exp σ UInt32 → (divisor : UInt32) →
     (nonzero : divisor ≠ 0 := by decide) → Exp σ UInt32
-  /-- Unsigned comparison of two words. -/
-  gt : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ Bool
   logAnd : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
-  equal : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ Bool
   indexMin : {σ : Type} → Exp σ Nat → Exp σ Nat → Exp σ Nat
   /-- Return `min (rows * cols) limit` without overflowing the target index type. -/
   indexProductUpTo : {σ : Type} → Exp σ Nat → Exp σ Nat → Exp σ Nat → Exp σ Nat
@@ -85,9 +95,31 @@ structure Cde where
 namespace Cde
 
 /-- A word-returning final kernel over two read-only arrays of the same element type. -/
-abbrev PairKernel (α : Type) := (B : Cde) → B.Arr α → B.Arr α → B.Stm Unit UInt32
+abbrev PairKernel (α : Type) := (C : Cde) → C.Arr α → C.Arr α → C.Stm Unit UInt32
 
 variable {σ α β : Type}
+
+section
+variable (C : Cde) [k : HasScalar α]
+
+def lit (x : α) : C.Exp σ α := (C.num k.type).lit x
+def neg (x : C.Exp σ α) : C.Exp σ α := (C.num k.type).neg x
+def add (x y : C.Exp σ α) : C.Exp σ α := (C.num k.type).add x y
+def sub (x y : C.Exp σ α) : C.Exp σ α := (C.num k.type).sub x y
+def mul (x y : C.Exp σ α) : C.Exp σ α := (C.num k.type).mul x y
+def div (x y : C.Exp σ α) : C.Exp σ α := (C.num k.type).div x y
+def equal (x y : C.Exp σ α) : C.Exp σ Bool := (C.num k.type).equal x y
+def lt (x y : C.Exp σ α) : C.Exp σ Bool := (C.num k.type).lt x y
+def gt (x y : C.Exp σ α) : C.Exp σ Bool := (C.num k.type).gt x y
+
+end
+
+abbrev u32 (C : Cde) (x : UInt32) : C.Exp σ UInt32 := (C.num .u32).lit x
+
+/-- Convert between two object scalar types, inferring the source from the expression. -/
+def cast (C : Cde) (β : Type) [src : HasScalar α] [dst : HasScalar β] (x : C.Exp σ α) :
+    C.Exp σ β :=
+  C.convert src.type dst.type x
 
 /-- Check a host-computed index before constructing the object expression. -/
 def index? (C : Cde) (n : Nat) : Option (C.Exp σ Nat) :=
@@ -104,8 +136,7 @@ def forArray (C : Cde) (input : C.Arr α)
   C.for_ (C.index 0) (C.arrayLen input) fun i => C.arrayGet input i body
 
 /-- Add to a mutable variable, evaluating both operands before the assignment. -/
-def addAssign (C : Cde) (target : C.Mut σ UInt32)
-    (value : C.Exp σ UInt32) : C.Stm σ Unit :=
+def addAssign (C : Cde) [HasScalar α] (target : C.Mut σ α) (value : C.Exp σ α) : C.Stm σ Unit :=
   target
     |> C.dref
     |> (C.add · value)

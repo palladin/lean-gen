@@ -23,20 +23,20 @@ def checkReport {Input Output Args Result : Type} [Repr Input] [Repr Output]
       s!"\n{repr failure}\nExecutable: {compiled.executable}\nRequest: {request}"))
   return report.checked
 
-private def count (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
-  B.withAccumulator (B.u32 0) fun acc =>
-    B.forArray input fun _ => B.addAssign acc (B.u32 1)
+private def count (C : Cde) (input : C.Arr UInt32) : C.Stm Unit UInt32 :=
+  C.withAccumulator (C.u32 0) fun acc =>
+    C.forArray input fun _ => C.addAssign acc (C.u32 1)
 
-private def writeOnly (B : Cde) : B.Stm Unit UInt32 :=
-  B.newRef (B.u32 0) fun x => B.seq (B.assign x (B.u32 7)) (B.ret (B.u32 42))
+private def writeOnly (C : Cde) : C.Stm Unit UInt32 :=
+  C.newRef (C.u32 0) fun x => C.seq (C.assign x (C.u32 7)) (C.ret (C.u32 42))
 
-private def lastIteration (B : Cde) (hi : Nat) (fits : hi < USize.size) : B.Stm Unit UInt32 :=
-  let lo := B.index (hi - 1) (Nat.lt_of_le_of_lt (Nat.sub_le hi 1) fits)
-  B.withAccumulator (B.u32 0) fun acc =>
-    B.for_ lo (B.index hi fits) fun _ => B.addAssign acc (B.u32 1)
+private def lastIteration (C : Cde) (hi : Nat) (fits : hi < USize.size) : C.Stm Unit UInt32 :=
+  let lo := C.index (hi - 1) (Nat.lt_of_le_of_lt (Nat.sub_le hi 1) fits)
+  C.withAccumulator (C.u32 0) fun acc =>
+    C.for_ lo (C.index hi fits) fun _ => C.addAssign acc (C.u32 1)
 
 /-- Comparisons, remainder and bound locals must observe wrapped UInt32 values. -/
-private def wordArithmetic (B : Cde) : B.Stm Unit UInt32 :=
+private def wordArithmetic (C : Cde) : C.Stm Unit UInt32 :=
   cde {
     let mut x : UInt32 := 0xffffffff
     let mut passed : UInt32 := 0
@@ -52,9 +52,9 @@ private def wordArithmetic (B : Cde) : B.Stm Unit UInt32 :=
   }
 
 /-- The loop keeps its original bound when its body changes the source local. -/
-private def boundSnapshot (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
+private def boundSnapshot (C : Cde) (input : C.Arr UInt32) : C.Stm Unit UInt32 :=
   cde {
-    let mut upper : Nat := B.arrayLen input
+    let mut upper : Nat := C.arrayLen input
     let mut count : UInt32 := 0
     for _ in [:upper] do
       upper := 0
@@ -63,16 +63,16 @@ private def boundSnapshot (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :
   }
 
 /-- Exercise index arithmetic at SIZE_MAX without allocating a large input. -/
-private def indexBoundaries (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
-  B.withAccumulator (B.u32 0) fun passed =>
-    let largest := B.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
-    let n := B.arrayLen input
-    let zero := B.index 0
-    let check := fun x y => B.if_ (B.indexEq x y) (B.addAssign passed (B.u32 1)) B.unit
-    B.seq (check (B.indexProductUpTo largest n largest) largest) <|
-    B.seq (check (B.indexProductUpTo largest zero largest) zero) <|
-    B.seq (check (B.indexNext largest largest) largest) <|
-    B.seq (check (B.indexDiv n zero) zero) (check (B.indexMod n zero) n)
+private def indexBoundaries (C : Cde) (input : C.Arr UInt32) : C.Stm Unit UInt32 :=
+  C.withAccumulator (C.u32 0) fun passed =>
+    let largest := C.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
+    let n := C.arrayLen input
+    let zero := C.index 0
+    let check := fun x y => C.if_ (C.indexEq x y) (C.addAssign passed (C.u32 1)) C.unit
+    C.seq (check (C.indexProductUpTo largest n largest) largest) <|
+    C.seq (check (C.indexProductUpTo largest zero largest) zero) <|
+    C.seq (check (C.indexNext largest largest) largest) <|
+    C.seq (check (C.indexDiv n zero) zero) (check (C.indexMod n zero) n)
 
 private def requests (directory : System.FilePath) : IO (Array System.FilePath) := do
   return (← directory.readDir) |>.filterMap fun entry =>
