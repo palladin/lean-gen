@@ -67,6 +67,28 @@ example (B : Cde) (_xs : B.Arr UInt32) (_done : B.Exp Unit Unit) : True := by
   fail_if_success have _ : B.Stm Unit Nat := cde { return 4294967296 }
   trivial
 
+-- Mixed precision is explicit at the assignment and argument boundaries.
+example (B : Cde) [CdeEx B] (_signed : B.Arr Int16) (_gains : B.Arr Float32) : True := by
+  fail_if_success have _ : B.Stm Unit Int16 := cde { return _gains[0] + _signed[0] }
+  fail_if_success have _ : B.Stm Unit UInt64 := cde {
+    let mut acc : UInt64 := 0
+    acc := _signed[0]
+    return acc
+  }
+  trivial
+
+private def mixedLocals (B : Cde) [CdeEx B] : B.Stm Unit Float :=
+  cde {
+    let mut count : Int16 := -3
+    let mut gain : Float32 := 1.5
+    let saved := count
+    count := 7
+    gain += CdeEx.cast B Float32 count
+    return CdeEx.cast B Float (CdeEx.cast B Float32 saved * gain)
+  }
+
+#guard (Semantics.execute (mixedLocals Semantics.backend)).map Float.toBits == some (-25.5 : Float).toBits
+
 section
 open CCde (backend)
 

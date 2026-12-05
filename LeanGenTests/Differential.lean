@@ -1,5 +1,5 @@
 import LeanGen.Testing.Differential
-import LeanGenTests.CCall
+import LeanGenTests.Scalars
 
 set_option autoImplicit false
 
@@ -38,7 +38,7 @@ private def arrayProperty (compiled : CCall.Compiled) (index : Nat) (spec : List
   adapter := { lower := CCall.U32ArrayArgs.ofList index, liftResult := Except.ok }
   invokeMany := compiled.invokeMany
 
-/-- The first entry in the demo's ABI is the original sum-of-squares example. -/
+/-- The first entry in the word-array batch is the original UInt32 sum of squares. -/
 def property (compiled : CCall.Compiled) :
     Differential (List UInt32) UInt32 CCall.U32ArrayArgs UInt32 :=
   arrayProperty compiled 0 Benchmarks.Spec.sumOfSquares
@@ -64,20 +64,6 @@ def naturalProperty (compiled : CCall.Compiled) :
     lower := fun xs => xs |>.map UInt32.ofNat |> CCall.U32ArrayArgs.ofList 0
     liftResult := fun raw => raw |>.toNat |> Except.ok }
   invokeMany := compiled.invokeMany
-
-private def checkReport {Input Output Args : Type} [Repr Input] [Repr Output]
-    (name : String) (compiled : CCall.Compiled Args) (encodeRequest : Array Args → String)
-    (mode : CCall.CompilerMode) (config : Configuration)
-    (test : Differential Input Output Args UInt32)
-    (report : Report Input Output) : IO Nat := do
-  if let some failure := report.failure then
-    let request := compiled.executable.withFileName "failure.txt"
-    #[failure.input |> test.adapter.lower] |> encodeRequest |> IO.FS.writeFile request
-    IO.FS.writeFile (compiled.executable.withFileName "failure-details.txt")
-      s!"kernel={name}, seed={config.seed}, samples={config.numTests}, mode={mode.name}\n{repr failure}\n"
-    throw (IO.userError (s!"{name} disagrees with the Lean spec after {report.shrinks} shrinks" ++
-      s!"\n{repr failure}\nExecutable: {compiled.executable}\nRequest: {request}"))
-  return report.checked
 
 private def checkNaturalAdapter (compiled : CCall.Compiled) (mode : CCall.CompilerMode)
     (config : Configuration) : IO Nat := do
@@ -183,7 +169,8 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
     let words ← checkPairs directory mode config .word inputGenerator (wordPairs ++ takeFixtures) wordPairInputs
     let bytes ← checkPairs directory mode config .byte (Plausible.Gen.listOf byte) bytePairs bytePairInputs
     let naturalChecked ← checkNaturalAdapter compiled mode { config with seed := seed + 1 }
+    let scalarChecked ← checkScalars directory mode config
     IO.println (s!"{mode.name}: {count} unary + {words} word-pair + {bytes} byte-pair + {closedExamples.size} closed + " ++
-      s!"{naturalChecked} Nat adapter checks passed (compiled C vs Lean specs, Plausible seed {seed})")
+      s!"{naturalChecked} Nat adapter + {scalarChecked} typed scalar checks passed (compiled C vs Lean specs, Plausible seed {seed})")
 
 end LeanGenTests

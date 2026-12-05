@@ -1,4 +1,4 @@
-import LeanGen.Cde
+import LeanGen.CdeEx
 
 set_option autoImplicit false
 
@@ -126,6 +126,40 @@ private def checkedWhile (condition : Exp σ Bool) (body : σ → Except Fault (
 abbrev checkedBackend (fuel : Nat) : Cde :=
   evaluator (Except Fault) checkedRead (fun condition body => checkedWhile condition body fuel)
 
+section
+variable (m : Type → Type) [Monad m] (read : {β : Type} → Option β → m β)
+  (runWhile : {τ : Type} → Exp τ Bool → (τ → m (Unit × τ)) → τ → m (Unit × τ))
+
+private abbrev numeric {β : Type} [Neg β] [Add β] [Sub β] [Mul β] [BEq β] [LT β] [DecidableLT β] :
+    CdeEx.Num (evaluator m read runWhile) β where
+  lit x _ := some x
+  neg x s := do return -(← x s)
+  add x y s := do return (← x s) + (← y s)
+  sub x y s := do return (← x s) - (← y s)
+  mul x y s := do return (← x s) * (← y s)
+  equal x y s := do return (← x s) == (← y s)
+  lt x y s := do return decide ((← x s) < (← y s))
+
+private abbrev numericExtension : CdeEx (evaluator m read runWhile) where
+  num k := match k with
+    | .int .u8 | .int .u16 | .int .u32 | .int .u64
+    | .int .i8 | .int .i16 | .int .i32 | .int .i64
+    | .f32 | .f64 => numeric m read runWhile
+  quotient k := match k with
+    | .int .u8 | .int .u16 | .int .u32 | .int .u64
+    | .int .i8 | .int .i16 | .int .i32 | .int .i64
+    | .f32 | .f64 => fun x y s => do return (← x s) / (← y s)
+  convert src dst x s := (x s).map (src.convert dst)
+end
+
+/-- Interpret the final arithmetic operations using the corresponding Lean operations. -/
+abbrev num {α : Type} [Neg α] [Add α] [Sub α] [Mul α] [BEq α] [LT α] [DecidableLT α] :
+    CdeEx.Num backend α := numeric Option id whileLoop
+
+instance : CdeEx backend := numericExtension Option id whileLoop
+instance (fuel : Nat) : CdeEx (checkedBackend fuel) :=
+  numericExtension (Except Fault) checkedRead (fun condition body => checkedWhile condition body fuel)
+
 def execute (program : backend.Stm Unit α) : Option α :=
   program () |>.map Prod.fst
 
@@ -163,12 +197,12 @@ theorem forArray_eq_foldl (input : Array α)
   simpa [Cde.arrayGet, hx] using hbody x state
 
 /-- A successful accumulator body returns its final local value and outer state. -/
-theorem withAccumulator_eq_some (initial : UInt32)
-    (body : backend.Mut (UInt32 × σ) UInt32 → Stm (UInt32 × σ) Unit)
-    (s s' : σ) (result : UInt32)
+theorem withAccumulator_eq_some (initial : α)
+    (body : backend.Mut (α × σ) α → Stm (α × σ) Unit)
+    (s s' : σ) (result : α)
     (hbody : body { get := Prod.fst, set := fun value state => (value, state.2) }
       (initial, s) = some ((), (result, s'))) :
-    backend.withAccumulator (backend.u32 initial) body s = some (result, s') := by
+    backend.withAccumulator (fun _ => some initial) body s = some (result, s') := by
   simp [Cde.withAccumulator, hbody]
 
 end LeanGen.Semantics

@@ -7,21 +7,21 @@ namespace LeanGen.Examples.Strymonas.Benchmarks
 
 open Semantics (backend)
 
-private abbrev Acc := UInt32 × Unit
+private abbrev Acc (α : Type) := α × Unit
 
-private def acc : Semantics.Location Acc UInt32 :=
+private def acc {α : Type} : Semantics.Location (Acc α) α :=
   { get := Prod.fst, set := fun value s => (value, s.2) }
 
 /-- Discharge one element update to prove the whole array reduction. -/
-private theorem fold_correct (xs : List UInt32) (update : UInt32 → UInt32 → UInt32)
-    (step : backend.Mut Acc UInt32 → backend.Exp Acc UInt32 → backend.Stm Acc Unit)
+private theorem fold_correct {α : Type} [OfNat α 0] (xs : List α) (update : α → α → α)
+    (step : backend.Mut (Acc α) α → backend.Exp (Acc α) α → backend.Stm (Acc α) Unit)
     (hstep : ∀ a x, step acc (fun _ => some x) (a, ()) = some ((), (update a x, ()))) :
-    ((backend.withAccumulator (backend.u32 0) fun sum => backend.forArray (xs |>.toArray) (step sum))
+    ((backend.withAccumulator (fun _ => some (0 : α)) fun sum => backend.forArray (xs |>.toArray) (step sum))
       |> Semantics.execute) = some (xs |>.foldl update 0) := by
-  let updateState := fun (s : Acc) x => (update s.1 x, s.2)
+  let updateState := fun (s : Acc α) x => (update s.1 x, s.2)
   have loop := Semantics.forArray_eq_foldl (xs |>.toArray) (step acc) updateState
     (by intro x s; exact hstep s.1 x) (0, ())
-  have hfold := List.foldl_hom (fun a : UInt32 => (a, ())) (g₁ := update)
+  have hfold := List.foldl_hom (fun a : α => (a, ())) (g₁ := update)
     (g₂ := updateState) (l := xs) (init := 0) (by intros; rfl)
   unfold Semantics.execute
   rw [Semantics.withAccumulator_eq_some 0 _ () () _ (by
@@ -33,12 +33,21 @@ theorem sum_correct (xs : List UInt32) :
   apply fold_correct xs (· + ·)
   intros; rfl
 
-theorem sumOfSquares_correct (xs : List UInt32) :
+/-- The reduction uses only literal zero, multiplication and addition. Each built-in
+scalar's semantic family specializes this theorem to its ordinary Lean arithmetic. -/
+theorem sumOfSquares_correct {α : Type} [OfNat α 0] [Neg α] [Add α] [Sub α] [Mul α]
+    [BEq α] [LT α] [DecidableLT α] (xs : List α) :
+    letI : CdeEx.Num backend α := Semantics.num
     (xs |>.toArray |> Kernel.sumOfSquares backend |> Semantics.execute) =
       some (Spec.sumOfSquares xs) := by
   simp only [Spec.sumOfSquares, List.foldl_map]
   apply fold_correct
   intros; rfl
+
+theorem sumOfSquares64_correct (xs : List UInt64) :
+    (xs |>.toArray |> Kernel.sumOfSquares backend |> Semantics.execute) =
+      some (Spec.sumOfSquares xs) :=
+  sumOfSquares_correct xs
 
 theorem sumOfSquaresEven_correct (xs : List UInt32) :
     (xs |>.toArray |> Kernel.sumOfSquaresEven backend |> Semantics.execute) =

@@ -16,9 +16,9 @@ def sum (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
     return acc
   }
 
-def sumOfSquares (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
+def sumOfSquares {α : Type} [OfNat α 0] (B : Cde) [CdeEx.Num B α] (input : B.Arr α) : B.Stm Unit α :=
   cde {
-    let mut sum : UInt32 := 0
+    let mut sum : α := 0
     for x in input do
       sum += x * x
     return sum

@@ -1,7 +1,9 @@
+import LeanGen.Cde.Scalar
+
 /-! A small implemented fragment of the Strymonas Cde interface.
 
 Names follow upstream concepts using Lean casing. This is not yet a complete
-port: signed and floating-point types, guarded for-loops, mutable arrays, procedures,
+port: guarded for-loops, mutable arrays, procedures,
 and PkCde are tracked in docs/PORTING.md. UInt32 and Nat indexing remain explicit
 prototype extensions, not replacements for upstream's signed `int`.
 
@@ -13,12 +15,21 @@ set_option autoImplicit false
 
 namespace LeanGen
 
-/-- Scalar types used by the implemented object-code fragment. Indices lower to C `size_t`. -/
+/-- Object scalar types. Array indices lower to C `size_t`. -/
 inductive Cde.TBase : Type → Type
-  | word : TBase UInt32
-  | byte : TBase UInt8
+  | int (kind : Cde.IntType) : TBase kind.denote
+  | f32 : TBase Float32
+  | f64 : TBase Float
   | index : TBase Nat
   | bool : TBase Bool
+
+def Cde.TBase.scalar {α : Type} : Cde.Scalar α → TBase α
+  | .int k => .int k
+  | .f32 => .f32
+  | .f64 => .f64
+
+@[match_pattern] abbrev Cde.TBase.word := int .u32
+@[match_pattern] abbrev Cde.TBase.byte := int .u8
 
 structure Cde where
   Exp : Type → Type → Type
@@ -101,8 +112,8 @@ def addAssign (C : Cde) (target : C.Mut σ UInt32)
     |> C.assign target
 
 /-- Initialize a local accumulator, execute its body, and return its final value. -/
-def withAccumulator (C : Cde) (initial : C.Exp σ UInt32)
-    (body : C.Mut (UInt32 × σ) UInt32 → C.Stm (UInt32 × σ) Unit) : C.Stm σ UInt32 :=
+def withAccumulator (C : Cde) (initial : C.Exp σ α)
+    (body : C.Mut (α × σ) α → C.Stm (α × σ) Unit) : C.Stm σ α :=
   C.newRef initial fun sum => C.seq (body sum) (sum |> C.dref |> C.ret)
 
 end Cde

@@ -1,4 +1,5 @@
 import LeanGen.Testing.CCall
+import LeanGen.Testing.Differential
 import LeanGenTests.Basic
 
 set_option autoImplicit false
@@ -6,6 +7,21 @@ set_option autoImplicit false
 namespace LeanGenTests
 
 open LeanGen LeanGen.Testing
+open scoped LeanGen.Cde
+
+def checkReport {Input Output Args Result : Type} [Repr Input] [Repr Output]
+    (name : String) (compiled : CCall.Compiled Args Result) (encodeRequest : Array Args → String)
+    (mode : CCall.CompilerMode) (config : Configuration)
+    (test : Differential Input Output Args Result)
+    (report : Report Input Output) : IO Nat := do
+  if let some failure := report.failure then
+    let request := compiled.executable.withFileName "failure.txt"
+    #[failure.input |> test.adapter.lower] |> encodeRequest |> IO.FS.writeFile request
+    IO.FS.writeFile (compiled.executable.withFileName "failure-details.txt")
+      s!"kernel={name}, seed={config.seed}, samples={config.numTests}, mode={mode.name}\n{repr failure}\n"
+    throw (IO.userError (s!"{name} disagrees with the Lean spec after {report.shrinks} shrinks" ++
+      s!"\n{repr failure}\nExecutable: {compiled.executable}\nRequest: {request}"))
+  return report.checked
 
 private def count (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
   B.withAccumulator (B.u32 0) fun acc =>
@@ -18,6 +34,33 @@ private def lastIteration (B : Cde) (hi : Nat) (fits : hi < USize.size) : B.Stm 
   let lo := B.index (hi - 1) (Nat.lt_of_le_of_lt (Nat.sub_le hi 1) fits)
   B.withAccumulator (B.u32 0) fun acc =>
     B.for_ lo (B.index hi fits) fun _ => B.addAssign acc (B.u32 1)
+
+/-- Comparisons, remainder and bound locals must observe wrapped UInt32 values. -/
+private def wordArithmetic (B : Cde) : B.Stm Unit UInt32 :=
+  cde {
+    let mut x : UInt32 := 0xffffffff
+    let mut passed : UInt32 := 0
+    if x + 1 == 0 then passed += 1
+    if (x + 2) % 3 == 1 then passed += 2
+    let square := x * x
+    if square == 1 then passed += 4
+    if x - (x - 3) == 3 then passed += 8
+    x := x * (x + 2)
+    if x == 0xffffffff then passed += 16
+    if (x + 2) * (x + 3) == 2 then passed += 32
+    return passed
+  }
+
+/-- The loop keeps its original bound when its body changes the source local. -/
+private def boundSnapshot (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
+  cde {
+    let mut upper : Nat := B.arrayLen input
+    let mut count : UInt32 := 0
+    for _ in [:upper] do
+      upper := 0
+      count += 1
+    return count
+  }
 
 /-- Exercise index arithmetic at SIZE_MAX without allocating a large input. -/
 private def indexBoundaries (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
@@ -73,7 +116,8 @@ def checkCCall (directory : System.FilePath) (mode : CCall.CompilerMode)
     ("constant", C.ret (C.u32 42), 42), ("write_only", writeOnly C, 42),
     ("unused_local", Tests.weakened C, 3), ("snapshot", Tests.snapshot C, 3),
     ("nested", Tests.nested C, 10), ("high_bit", high, 1), ("max_index", last, 1),
-    ("index_boundaries", indexBoundaries C CCde.input, 5)]
+    ("index_boundaries", indexBoundaries C CCde.input, 5), ("word_arithmetic", wordArithmetic C, 63),
+    ("bound_snapshot", boundSnapshot C CCde.input, xs |>.length |> UInt32.ofNat)]
   let fixtures ← cases
     |>.map (fun (name, body, _) => (name, body))
     |> CCall.compile directory mode

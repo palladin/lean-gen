@@ -10,7 +10,7 @@ namespace LeanGen.Examples.Strymonas.Benchmarks.Spec
 def sum (xs : List UInt32) : UInt32 :=
   xs |>.foldl (· + ·) 0
 
-def sumOfSquares (xs : List UInt32) : UInt32 :=
+def sumOfSquares {α : Type} [OfNat α 0] [Mul α] [Add α] (xs : List α) : α :=
   xs
     |>.map (fun x => x * x)
     |>.foldl (· + ·) 0
