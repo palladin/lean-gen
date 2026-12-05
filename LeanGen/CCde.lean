@@ -48,10 +48,13 @@ private def RenderState.discardUnused (state : RenderState) (name : String) : St
   if state.reads.contains name then "" else s!"(void){name};\n"
 
 private def indent (s : String) : String :=
-  String.intercalate "\n" (s.splitOn "\n" |>.map ("  " ++ ·))
+  s
+    |>.splitOn "\n"
+    |>.map ("  " ++ ·)
+    |> String.intercalate "\n"
 
 private def localBlock (decl name value body : String) : Code := do
-  let unused := (← get).discardUnused name
+  let unused := (← get) |>.discardUnused name
   return "{\n" ++ indent (s!"{decl} {name} = {value};\n" ++ unused ++ body) ++ "\n}"
 
 /-- Direct C interpretation. UInt64 intermediates and explicit truncations
@@ -67,8 +70,10 @@ abbrev backend : Cde where
     return s!"((size_t)UINT64_C({i}))"⟩
   add x y := ⟨do return s!"((uint32_t)((uint64_t)({← x.code}) + (uint64_t)({← y.code})))"⟩
   mul x y := ⟨do return s!"((uint32_t)((uint64_t)({← x.code}) * (uint64_t)({← y.code})))"⟩
+  modConst x n _ := ⟨do return s!"((uint32_t)(({← x.code}) % UINT32_C({n.toNat})))"⟩
+  gt x y := ⟨do return s!"({← x.code}) > ({← y.code})"⟩
   logAnd x y := ⟨do return s!"((uint32_t)(({← x.code}) & ({← y.code})))"⟩
-  equal x y := ⟨do return s!"(({← x.code}) == ({← y.code}))"⟩
+  equal x y := ⟨do return s!"({← x.code}) == ({← y.code})"⟩
   arrayLen array := ⟨readName array.size⟩
   arrayGet' array i := ⟨do return s!"{← readName array.data}[{← i.code}]"⟩
   dref loc := ⟨readName loc.name⟩
@@ -86,12 +91,12 @@ abbrev backend : Cde where
   letL x body := ⟨do
     let value ← x.code
     let name ← fresh "v"
-    let b ← (body ⟨readName name⟩).code
+    let b ← body ⟨readName name⟩ |>.code
     localBlock "const uint32_t" name value b⟩
   newRef initial body := ⟨do
     let value ← initial.code
     let name ← fresh "acc"
-    let b ← (body ⟨name⟩).code
+    let b ← body ⟨name⟩ |>.code
     localBlock "uint32_t" name value b⟩
   weaken x := ⟨x.code⟩
   weakenMut x := ⟨x.name⟩
@@ -101,7 +106,7 @@ abbrev backend : Cde where
     let lo ← fresh "lo"
     let hi ← fresh "hi"
     let i ← fresh "i"
-    let b ← (body ⟨pure i⟩).code
+    let b ← body ⟨pure i⟩ |>.code
     return s!"\{\n" ++ indent
       (s!"const size_t {lo} = {lowerBound};\nconst size_t {hi} = {upperBound};\n" ++
        s!"for (size_t {i} = {lo}; {i} < {hi}; ++{i}) \{\n{indent b}\n}") ++ "\n}"⟩
@@ -110,7 +115,7 @@ abbrev backend : Cde where
 /-- Wrap a closed scalar-returning kernel. C callers must provide n readable
 elements. When cross-compiling, the target must represent the index literals used. -/
 def render (name : String) (program : backend.Stm Unit UInt32) : String :=
-  let (body, state) := program.code.run {}
+  let (body, state) := program.code |>.run {}
   let check := if state.largestIndex == 0 then "" else
     s!"_Static_assert(SIZE_MAX >= UINT64_C({state.largestIndex}), \"index literal exceeds SIZE_MAX\");\n"
   let unused := state.discardUnused input.size ++ state.discardUnused input.data

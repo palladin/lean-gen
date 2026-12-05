@@ -6,24 +6,24 @@ Lean is the metalanguage: one low-level kernel has a semantic interpretation and
 a C interpretation. The specification is an ordinary Lean function.
 This package currently implements a small backend fragment.
 
-Take the squaring and summation pattern from
-[Strymonas's introductory example](https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/examples/TryFirst/simple_c.ml).
-For the input `[1, 2, 3]`, the sum of squares is `1 + 4 + 9 = 14`.
-The [Lean spec](LeanGen/Example/Spec.lean) is:
+The Strymonas v2.1.1 sum-of-squares benchmark returns `1 + 4 + 9 = 14` for `[1, 2, 3]`.
+[Upstream benchmark](https://github.com/strymonas/strymonas-ocaml/blob/69e20137a88d7bd44c6ca14158e057efcd9c20e1/benchmarks/benchmark_abstract.ml#L88-L92)
+
+The [Lean spec](LeanGen/Examples/Strymonas/Benchmarks/Spec.lean) operates on a list.
 
 ```lean
-def spec (xs : List UInt32) : UInt32 :=
+def sumOfSquares (xs : List UInt32) : UInt32 :=
   xs
     |>.map (fun x => x * x)
     |>.foldl (· + ·) 0
 ```
 
-The [imperative kernel](LeanGen/Example/Kernel.lean) is:
+The [imperative kernel](LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean) traverses an array.
 
 ```lean
 open scoped LeanGen.Cde
 
-def kernel (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
+def sumOfSquares (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
   B.withAccumulator (B.u32 0) fun sum =>
     B.forArray input fun x =>
       sum += x * x
@@ -45,11 +45,12 @@ for (size_t i = 0; i < n; ++i) {
 return sum;
 ```
 
-The semantic interpreter reads a Lean `Array UInt32`. The [proof](LeanGen/Example/Correctness.lean)
-relates the kernel on `input.toArray` to the spec on the original list.
+The semantic interpreter reads a Lean `Array UInt32`. The [proof](LeanGen/Examples/Strymonas/Benchmarks/Correctness.lean)
+relates the kernel on `xs.toArray` to the spec on the original list.
 
 ```lean
-Semantics.execute (kernel Semantics.backend input.toArray) = some (spec input)
+(xs |>.toArray |> Kernel.sumOfSquares Semantics.backend |> Semantics.execute) =
+  some (Spec.sumOfSquares xs)
 ```
 
 Arithmetic is modular UInt32. `B.index n` takes a proof that `n < USize.size`.
@@ -69,13 +70,22 @@ With the pinned Lean toolchain and a C compiler installed:
 
 ```sh
 lake build
-lake exe lean-gen-demo  # writes build/example/kernel.c
+lake exe lean-gen-demo  # writes the seven kernels to build/example/kernel.c
 lake test              # compiled-C/spec differential tests
 lake test -- 42 160     # choose seed and random sample count
 ```
 
 For a failed C call or spec mismatch, the test prints the executable and request
 paths. Run that executable with the request path as its only argument to replay the inputs.
+
+## Strymonas examples
+
+The [runnable examples](LeanGen/Examples/Strymonas.lean) include filtered squares
+(`ex2`, returning `853`), a shared-producer zip (`sameSt`, returning `24`), and five array
+reductions. Each has a semantic proof and a compiled-C test.
+The [v2.1.1 catalogue](docs/strymonas-v2-examples.json) covers all six
+upstream example directories and all 13 microbenchmarks, with the missing kernels and their
+proposed checks.
 
 Licensed under the [MIT License](LICENSE). Upstream attribution and license text
 are in [NOTICE](NOTICE).

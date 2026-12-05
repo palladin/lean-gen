@@ -17,21 +17,27 @@ structure U32ArrayArgs where
   deriving Repr
 
 def U32ArrayArgs.ofList (kernel : Nat) (values : List UInt32) : U32ArrayArgs :=
-  { kernel, values := values.toArray }
+  { kernel, values := values |>.toArray }
 
 @[simp] theorem U32ArrayArgs.ofList_values_toList (kernel : Nat) (values : List UInt32) :
-    (ofList kernel values).values.toList = values := by simp [ofList]
+    (values |> ofList kernel |>.values |>.toList) = values := by simp [ofList]
 
 /-- Text is a transport encoding; the generated adapter materializes a contiguous
 UInt32 array and calls the kernel with its length and pointer. -/
 def encode (args : Array U32ArrayArgs) : String :=
-  String.join (args.toList.map fun arg =>
-    s!"{arg.kernel} {arg.values.size}" ++
-      String.join (arg.values.toList.map fun x => s!" {x.toNat}") ++ "\n")
+  args
+    |>.toList
+    |>.map (fun arg =>
+      let payload := arg.values
+        |>.toList
+        |>.map (fun x => s!" {x.toNat}")
+        |> String.join
+      s!"{arg.kernel} {arg.values.size}{payload}\n")
+    |> String.join
 
 private def decode (text : String) : IO (Array UInt32) := do
   let mut result := #[]
-  for line in text.splitOn "\n" do
+  for line in text |>.splitOn "\n" do
     if line.isEmpty then continue
     let some value := line.toNat?
       | throw (IO.userError s!"Invalid C UInt32 result: {line}")
@@ -43,9 +49,10 @@ private def decode (text : String) : IO (Array UInt32) := do
 /-- C-side marshalling for this calling signature, emitted by Lean. The list of
 entry names is generated alongside the kernels and is not supplied as test data. -/
 private def mainSource (names : Array String) : String :=
+  let entries := names |>.toList |> String.intercalate ","
   "\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n" ++
   "typedef uint32_t (*kernel_fn)(size_t, const uint32_t *);\n" ++
-  "static const kernel_fn kernels[] = {" ++ String.intercalate "," names.toList ++ "};\n" ++
+  "static const kernel_fn kernels[] = {" ++ entries ++ "};\n" ++
   "int main(int argc, char **argv) {\n" ++
   "  if (argc != 2) return 2;\n" ++
   "  FILE *cases = fopen(argv[1], \"r\");\n" ++
@@ -101,7 +108,7 @@ private def invoke (directory executable : System.FilePath) (mode : CompilerMode
   let request ← reserveUnique fun id => do
     let path := directory / s!"call-{id}.txt"
     IO.FS.withFile path .writeNew fun handle => do
-      handle.putStr (encode args)
+      args |> encode |> handle.putStr
       handle.flush
     return path
   let results ← try
@@ -130,11 +137,13 @@ def compile (directory : System.FilePath) (mode : CompilerMode)
     return path
   let source := runDir / "kernels.c"
   let executable := runDir / "kernels"
-  let text := CCde.preamble ++ String.join
-    (kernels.toList.map fun (name, body) => CCde.render name body ++ "\n") ++
-    mainSource (kernels.map Prod.fst)
-  IO.FS.writeFile source text
-  let compiler := (← IO.getEnv "CC").getD "cc"
+  let definitions := kernels
+    |>.toList
+    |>.map (fun (name, body) => CCde.render name body ++ "\n")
+    |> String.join
+  let driver := kernels |>.map Prod.fst |> mainSource
+  IO.FS.writeFile source (CCde.preamble ++ definitions ++ driver)
+  let compiler := (← IO.getEnv "CC") |>.getD "cc"
   let output ← IO.Process.output {
     cmd := compiler
     args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"] ++

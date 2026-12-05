@@ -44,7 +44,10 @@ structure Report (Input Output : Type) where
 
 /-- Run a Plausible generator with a private seed; do not mutate global RNG state. -/
 def sample (generator : Plausible.Gen Input) (seed size : Nat) : IO Input :=
-  match ReaderT.run (StateT.run generator ⟨mkStdGen seed⟩) ⟨size⟩ with
+  let result := generator
+    |> (StateT.run · ⟨mkStdGen seed⟩)
+    |> (ReaderT.run · ⟨size⟩)
+  match result with
   | .error (.genError message) => throw (IO.userError message)
   | .ok (value, _) => pure value
 
@@ -54,12 +57,12 @@ namespace Differential
 results. A transport/arity failure is an IO error, not a successful property. -/
 def checkMany [BEq Output] (test : Differential Input Output Args Result)
     (inputs : Array Input) : IO (Option (Mismatch Input Output)) := do
-  let actual ← test.invokeMany (inputs.map test.adapter.lower)
+  let actual ← inputs |>.map test.adapter.lower |> test.invokeMany
   unless actual.size == inputs.size do
     throw (IO.userError s!"C invocation returned {actual.size} results for {inputs.size} inputs")
-  for (input, result) in inputs.zip actual do
+  for (input, result) in inputs |>.zip actual do
     let expected := test.spec input
-    let observed := test.adapter.liftResult result
+    let observed := result |> test.adapter.liftResult
     match observed with
     | .ok value =>
       unless value == expected do
@@ -72,7 +75,7 @@ private def minimize [BEq Output] [Plausible.Shrinkable Input]
     Nat → Mismatch Input Output → Nat → IO (Mismatch Input Output × Nat)
   | 0, failure, steps => pure (failure, steps)
   | fuel + 1, failure, steps => do
-    let candidates := (Plausible.Shrinkable.shrink failure.input).toArray
+    let candidates := failure.input |> Plausible.Shrinkable.shrink |>.toArray
     if candidates.isEmpty then return (failure, steps)
     match ← test.checkMany candidates with
     | none => return (failure, steps)
@@ -83,10 +86,10 @@ Plausible's shrinker on a mismatch. This is executable testing, not a proof. -/
 def run [BEq Output] [Plausible.Arbitrary Input] [Plausible.Shrinkable Input]
     (test : Differential Input Output Args Result) (config : Configuration := {})
     (examples : Array Input := #[]) : IO (Report Input Output) := do
-  let generated ← sample
-    (List.replicate config.numTests () |>.mapM fun _ =>
-      Plausible.Arbitrary.arbitrary (α := Input)) config.seed config.maxSize
-  let inputs := examples ++ generated.toArray
+  let generated ← List.replicate config.numTests ()
+    |>.mapM (fun _ => Plausible.Arbitrary.arbitrary (α := Input))
+    |> (sample · config.seed config.maxSize)
+  let inputs := examples ++ (generated |>.toArray)
   match ← test.checkMany inputs with
   | none => return { checked := inputs.size }
   | some failure =>

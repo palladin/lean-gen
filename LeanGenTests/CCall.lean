@@ -7,10 +7,6 @@ namespace LeanGenTests
 
 open LeanGen LeanGen.Testing
 
-private def sum (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
-  B.withAccumulator (B.u32 0) fun acc =>
-    B.forArray input fun x => B.addAssign acc x
-
 private def count (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
   B.withAccumulator (B.u32 0) fun acc =>
     B.forArray input fun _ => B.addAssign acc (B.u32 1)
@@ -24,21 +20,21 @@ private def lastIteration (B : Cde) (hi : Nat) (fits : hi < USize.size) : B.Stm 
     B.for_ lo (B.index hi fits) fun _ => B.addAssign acc (B.u32 1)
 
 private def requests (directory : System.FilePath) : IO (Array System.FilePath) := do
-  return (← directory.readDir).filterMap fun entry =>
-    if entry.fileName.startsWith "call-" then some entry.path else none
+  return (← directory.readDir) |>.filterMap fun entry =>
+    if entry.fileName |>.startsWith "call-" then some entry.path else none
 
 /-- Two concurrent failed calls must each report an executable and an exact, replayable request. -/
 private def checkReplay (compiled : CCall.Compiled) : IO Unit := do
   let some directory := compiled.executable.parent | throw (IO.userError "Missing run directory")
-  unless (← requests directory).isEmpty do
+  unless (← requests directory) |>.isEmpty do
     throw (IO.userError "Successful C calls left request files behind")
   let batches := #[#[CCall.U32ArrayArgs.ofList 0 [2, 3], .ofList 99 []], #[.ofList 99 [17]]]
-  let calls ← batches.mapM fun batch => IO.asTask (compiled.invokeMany batch)
-  let outcomes ← calls.mapM (m := BaseIO) IO.wait
+  let calls ← batches |>.mapM fun batch => batch |> compiled.invokeMany |> IO.asTask
+  let outcomes ← calls |>.mapM (m := BaseIO) IO.wait
   let files ← requests directory
   unless files.size == batches.size do
     throw (IO.userError s!"Expected {batches.size} retained requests, found {files.size}")
-  for (batch, outcome) in batches.zip outcomes do
+  for (batch, outcome) in batches |>.zip outcomes do
     let .error err := outcome | throw (IO.userError "C accepted an unknown kernel selector")
     let message := toString err
     let some file := files.find? (fun path => message.contains path.toString)
@@ -60,19 +56,25 @@ def checkCCall (directory : System.FilePath) (mode : CCall.CompilerMode)
   let high := lastIteration C (USize.size / 2) (Nat.div_lt_self USize.size_pos (by decide))
   let last := lastIteration C (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
   let cases : Array (String × C.Stm Unit UInt32 × UInt32) := #[
-    ("sum", sum C CCde.input, xs.sum), ("count", count C CCde.input, UInt32.ofNat xs.length),
+    ("sum", Examples.Strymonas.Benchmarks.Kernel.sum C CCde.input, xs |>.sum),
+    ("count", count C CCde.input, xs |>.length |> UInt32.ofNat),
     ("constant", C.ret (C.u32 42), 42), ("write_only", writeOnly C, 42),
     ("unused_local", Tests.weakened C, 3), ("snapshot", Tests.snapshot C, 3),
     ("nested", Tests.nested C, 10), ("high_bit", high, 1), ("max_index", last, 1)]
-  let fixtures ← CCall.compile directory mode (cases.map fun (name, body, _) => (name, body))
+  let fixtures ← cases
+    |>.map (fun (name, body, _) => (name, body))
+    |> CCall.compile directory mode
   let args := CCall.U32ArrayArgs.ofList 0 xs
-  let first ← IO.asTask (squares.invokeMany #[args])
-  let actual ← fixtures.invokeMany ((Array.range cases.size).map fun kernel => { args with kernel })
-  for ((name, _, expected), value) in cases.zip actual do
+  let first ← #[args] |> squares.invokeMany |> IO.asTask
+  let actual ← Array.range cases.size
+    |>.map (fun kernel => { args with kernel })
+    |> fixtures.invokeMany
+  for ((name, _, expected), value) in cases |>.zip actual do
     unless value == expected do
       throw (IO.userError s!"{name} ({mode.name}) returned {value}, expected {expected}")
-  let original ← IO.ofExcept (← IO.wait first)
-  unless original == #[Example.spec xs] && squares.executable != fixtures.executable do
+  let original ← (← IO.wait first) |> IO.ofExcept
+  unless original == #[Examples.Strymonas.Benchmarks.Spec.sumOfSquares xs] &&
+      squares.executable != fixtures.executable do
     throw (IO.userError "The earlier sum-of-squares handle changed after recompilation")
   checkReplay fixtures
 

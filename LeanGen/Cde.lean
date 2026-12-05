@@ -24,6 +24,11 @@ structure Cde where
     first | assumption | exact Nat.lt_of_lt_of_le (by decide) USize.le_size) → Exp σ Nat
   add : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
   mul : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
+  /-- Unsigned remainder by a nonzero literal, as used in the Strymonas filters. -/
+  modConst : {σ : Type} → Exp σ UInt32 → (divisor : UInt32) →
+    (nonzero : divisor ≠ 0 := by decide) → Exp σ UInt32
+  /-- Unsigned comparison of two words. -/
+  gt : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ Bool
   logAnd : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
   equal : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ Bool
   arrayLen : {σ : Type} → Arr UInt32 → Exp σ Nat
@@ -54,7 +59,7 @@ def index? (C : Cde) (n : Nat) : Option (C.Exp σ Nat) :=
 the corresponding raw expression. The current fragment supports UInt32 arrays. -/
 def arrayGet (C : Cde) (input : C.Arr UInt32) (i : C.Exp σ Nat)
     (body : C.Exp σ UInt32 → C.Stm σ α) : C.Stm σ α :=
-  C.letL (C.arrayGet' input i) body
+  C.arrayGet' input i |> (C.letL · body)
 
 /-- Traverse a read-only array with an indexed loop, binding each loaded value. -/
 def forArray (C : Cde) (input : C.Arr UInt32)
@@ -64,12 +69,15 @@ def forArray (C : Cde) (input : C.Arr UInt32)
 /-- Add to a mutable variable, evaluating both operands before the assignment. -/
 def addAssign (C : Cde) (target : C.Mut σ UInt32)
     (value : C.Exp σ UInt32) : C.Stm σ Unit :=
-  C.assign target (C.add (C.dref target) value)
+  target
+    |> C.dref
+    |> (C.add · value)
+    |> C.assign target
 
 /-- Initialize a local accumulator, execute its body, and return its final value. -/
 def withAccumulator (C : Cde) (initial : C.Exp σ UInt32)
     (body : C.Mut (UInt32 × σ) UInt32 → C.Stm (UInt32 × σ) Unit) : C.Stm σ UInt32 :=
-  C.newRef initial fun sum => C.seq (body sum) (C.ret (C.dref sum))
+  C.newRef initial fun sum => C.seq (body sum) (sum |> C.dref |> C.ret)
 
 end Cde
 end LeanGen

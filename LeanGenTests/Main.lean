@@ -1,4 +1,5 @@
 import LeanGenTests.Differential
+import LeanGenTests.Strymonas
 
 set_option autoImplicit false
 

@@ -32,6 +32,8 @@ abbrev backend : Cde where
   index i _ := fun _ => some i
   add x y := fun s => do return (← x s) + (← y s)
   mul x y := fun s => do return (← x s) * (← y s)
+  modConst x n _ := fun s => do return (← x s) % n
+  gt x y := fun s => do return decide ((← x s) > (← y s))
   logAnd x y := fun s => do return (← x s) &&& (← y s)
   equal x y := fun s => do return (← x s) == (← y s)
   arrayLen xs := fun _ => some xs.size
@@ -63,22 +65,22 @@ abbrev backend : Cde where
   ret value := fun s => do return (← value s, s)
 
 def execute (program : backend.Stm Unit α) : Option α :=
-  (program ()).map Prod.fst
+  program () |>.map Prod.fst
 
 /-- A reusable loop rule: a successful indexed body implements a pure fold.
 The premise covers reads only when the corresponding element exists. -/
 theorem loop_eq_foldl (input : List α) (body : Nat → Stm σ Unit)
     (update : σ → α → σ)
     (hbody : ∀ i x s, input[i]? = some x → body i s = some ((), update s x))
-    (tail : List α) (start : Nat) (s : σ) (h : input.drop start = tail) :
-    loop body start tail.length s = some ((), tail.foldl update s) := by
+    (tail : List α) (start : Nat) (s : σ) (h : (input |>.drop start) = tail) :
+    loop body start tail.length s = some ((), tail |>.foldl update s) := by
   induction tail generalizing start s with
   | nil => rfl
   | cons x xs ih =>
     have hget : input[start]? = some x := by
       rw [← List.head?_drop, h]
       rfl
-    have htail : input.drop (start + 1) = xs := by
+    have htail : (input |>.drop (start + 1)) = xs := by
       rw [← List.drop_drop, h]
       rfl
     simp only [List.length_cons, loop, hbody start x s hget]
@@ -89,11 +91,11 @@ the corresponding state update. Each value is bound before the body executes. -/
 theorem forArray_eq_foldl (input : Array UInt32)
     (body : backend.Exp σ UInt32 → Stm σ Unit) (update : σ → UInt32 → σ)
     (hbody : ∀ x s, body (fun _ => some x) s = some ((), update s x)) (s : σ) :
-    backend.forArray input body s = some ((), input.foldl update s) := by
+    backend.forArray input body s = some ((), input |>.foldl update s) := by
   change loop (fun i => backend.arrayGet input (fun _ => some i) body)
     0 input.size s = _
   rw [← Array.foldl_toList]
-  apply loop_eq_foldl input.toList _ update ?_ input.toList 0 s (by simp)
+  apply loop_eq_foldl (input |>.toList) _ update ?_ (input |>.toList) 0 s (by simp)
   intro i x state hx
   rw [Array.getElem?_toList] at hx
   simpa [Cde.arrayGet, hx] using hbody x state

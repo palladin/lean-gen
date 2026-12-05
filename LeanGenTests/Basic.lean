@@ -14,17 +14,18 @@ def snapshot (B : Cde) : B.Stm Unit UInt32 :=
 def nested (B : Cde) : B.Stm Unit UInt32 :=
   B.newRef (B.u32 3) fun outer =>
     B.newRef (B.dref outer) fun inner =>
-      B.seq (B.assign (B.weakenMut outer) (B.u32 7))
-        (B.ret (B.add (B.dref inner) (B.dref (B.weakenMut outer))))
+      let outer := outer |> B.weakenMut
+      B.seq (B.assign outer (B.u32 7))
+        (outer |> B.dref |> B.add (B.dref inner) |> B.ret)
 
 def weakened (B : Cde) : B.Stm Unit UInt32 :=
   B.newRef (B.u32 3) fun outer =>
     B.newRef (B.u32 100) fun _ =>
-      B.ret (B.weaken (B.dref outer))
+      outer |> B.dref |> B.weaken |> B.ret
 
-example : Semantics.execute (snapshot Semantics.backend) = some 3 := by decide
-example : Semantics.execute (nested Semantics.backend) = some 10 := by decide
-example : Semantics.execute (weakened Semantics.backend) = some 3 := by decide
+example : (snapshot Semantics.backend |> Semantics.execute) = some 3 := by decide
+example : (nested Semantics.backend |> Semantics.execute) = some 10 := by decide
+example : (weakened Semantics.backend |> Semantics.execute) = some 3 := by decide
 
 section
 open CCde (backend)
@@ -42,6 +43,7 @@ example (_p : backend.Exp Unit Bool) (_x : backend.Exp Unit UInt32)
   fail_if_success have _ : backend.Mut (UInt32 × Unit) UInt32 := _r
   fail_if_success have _ : backend.Stm (UInt32 × Unit) Bool := _s
   fail_if_success have _ : backend.Exp Unit Nat := backend.index (2 ^ 64)
+  fail_if_success have _ : backend.Exp Unit UInt32 := backend.modConst _x 0
   trivial
 
 end
@@ -57,22 +59,19 @@ example (B : Cde) : B.index? (σ := Unit) (2 ^ 64) = none := by
 example (n : Nat) (fits : n < USize.size) :
     (Semantics.backend.index n fits) () = some n := rfl
 
-example : Semantics.execute
-    (Semantics.backend.ret
-      (Semantics.backend.arrayGet' #[] (Semantics.backend.index 0))) = none := rfl
+open Semantics (backend execute)
+
+example : (backend.index 0 |> backend.arrayGet' #[] |> backend.ret |> execute) = none := rfl
 
 -- Binding a load evaluates it even when the continuation ignores its value.
-example : Semantics.execute
-    (Semantics.backend.arrayGet #[] (Semantics.backend.index 0)
-      (fun _ => Semantics.backend.ret (Semantics.backend.u32 42))) = none := rfl
+example : (backend.arrayGet #[] (backend.index 0) (fun _ => backend.u32 42 |> backend.ret)
+    |> execute) = none := rfl
 
 /-- Reversed loop bounds skip the out-of-bounds array read. -/
-example : Semantics.execute
-    (Semantics.backend.seq
-      (Semantics.backend.for_ (Semantics.backend.index 3) (Semantics.backend.index 1)
-        (fun i => Semantics.backend.letL
-          (Semantics.backend.arrayGet' #[] i)
-          (fun _ => Semantics.backend.unit)))
-      (Semantics.backend.ret (Semantics.backend.u32 42))) = some 42 := by decide
+example :
+    (backend.seq
+      (backend.for_ (backend.index 3) (backend.index 1) fun i =>
+        backend.arrayGet' #[] i |> (backend.letL · (fun _ => backend.unit)))
+      (backend.u32 42 |> backend.ret) |> execute) = some 42 := by decide
 
 end LeanGen.Tests

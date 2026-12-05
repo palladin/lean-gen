@@ -1,0 +1,239 @@
+{
+  "release": "v2.1.1",
+  "commit": "69e20137a88d7bd44c6ca14158e057efcd9c20e1",
+  "source": "https://github.com/strymonas/strymonas-ocaml/tree/69e20137a88d7bd44c6ca14158e057efcd9c20e1",
+  "scope": "Six OCaml release example directories and the separate thirteen-workload microbenchmark suite. The examples and benchmarks trees are identical at the backend inventory revision 3e33fcbc01f91cec58edb3c5f7db1bde3683255c.",
+  "status": {
+    "kernel": "An ordinary Lean spec, a direct final kernel, a semantic equivalence theorem, and a compiled-C/spec check.",
+    "spec": "An executable ordinary Lean reference with example checks. The C kernel and its equivalence proof are proposed.",
+    "proposed": "Source-identified work with a concrete next step and acceptance check."
+  },
+  "examples": [
+    {
+      "directory": "examples/TryFirst",
+      "sources": ["simple.ml", "simple_c.ml"],
+      "lean": "LeanGen/Examples/Strymonas",
+      "workloads": [
+        {
+          "names": ["ex1", "sum", "ex2", "ex2_code"],
+          "status": "kernel",
+          "port": "ex1 is the square producer and sum is its consumer. The closed ex2 sums the first ten squares with residue modulo 17 greater than 7. A proved sufficient finite prefix drives a bounded C loop.",
+          "check": "853. Appending any tail to the first 17 squares preserves the selected values."
+        },
+        {
+          "names": ["ex_dot1", "ex_dot", "ex_dot1'", "ex_dot_fn"],
+          "status": "spec",
+          "port": "Implement the two-array dot product up to the shorter length. Preserve the three construction forms: captured literals, local arrays, and two dynamic arguments.",
+          "needs": "Two independent array arguments and lengths, static/local arrays, and the signed integer domain.",
+          "check": "[1,2,3] and [4,5,6] give 32. Also check empty inputs and unequal lengths in both directions."
+        },
+        {
+          "names": ["cart", "ex_cart", "cart_fn", "cart_fn'"],
+          "status": "spec",
+          "port": "Nested loops over two arrays. Model both printing int/F64 pairs and returning the collected pairs in emission order.",
+          "needs": "Typed two-array procedures and a captured output trace or output buffer.",
+          "check": "Three left values and two right values give six ordered pairs. An empty side produces none."
+        },
+        {
+          "names": ["join1", "join_fn"],
+          "status": "spec",
+          "port": "Implement the truncating int/F64 join and the keyed table join with a second predicate and doubled output value.",
+          "needs": "Two arrays, record or column representation for rows, F64 truncation in range, and variable-length output.",
+          "check": "The release's keyed example returns only the pair (b,24). Check duplicate matches and their order."
+        },
+        {
+          "names": ["minmax_fn"],
+          "status": "spec",
+          "port": "Track signed minimum and maximum in one pass and emit both, including the target integer sentinels on empty input.",
+          "needs": "Signed comparisons, defined target integer bounds, and two observable results.",
+          "check": "[10,-100,0,500,100] gives (-100,500)."
+        },
+        {
+          "names": ["same_st"],
+          "status": "kernel",
+          "port": "Zip the values 1 through 10 with the multiples of three in that same range, add each pair, and sum. Give the two consumers separate cursors.",
+          "check": "24."
+        },
+        {
+          "names": ["paper_test", "paper_test_code"],
+          "status": "spec",
+          "port": "Zip the filtered and twice-squared finite left input with a nested right producer, preserving pair order and shortest-input termination.",
+          "needs": "Bounded nested cursor control and a pair-output trace.",
+          "check": "The ordered pairs are (0,2) and (16,4)."
+        }
+      ]
+    },
+    {
+      "directory": "examples/run-length-encoding",
+      "sources": ["rle.ml", "apples.ml"],
+      "lean": "LeanGen/Examples/Strymonas/RunLengthEncoding/Spec.lean",
+      "workloads": [
+        {
+          "names": ["encode", "test1", "decode", "test11", "test2"],
+          "status": "spec",
+          "port": "Encode boolean runs to bytes, decode bytes to bits, and check encode after decode. A short trailing zero run is unobservable. A 255 byte emits only zeros.",
+          "needs": "Byte/boolean arrays and a bounded variable-length output buffer with its written length.",
+          "check": "Cover 0, 254, and 255 zeros, consecutive 255 bytes, the sample [0,0,1,2], and the upstream round trip."
+        },
+        {
+          "names": ["bench", "bench_hand"],
+          "status": "spec",
+          "port": "Scan two decoded bit sequences in lockstep and count true results of OR. The ordinary reference is Benchmarks.Spec.decoding.",
+          "needs": "Two byte arrays, independent run cursors, and shortest-input termination.",
+          "check": "The two byte arrays in the release give 6."
+        },
+        {
+          "names": ["of_arr_term", "look_ahead", "group", "count", "rll", "rll_print"],
+          "status": "spec",
+          "port": "Implement the apples adjacent-run example with one-element lookahead and an explicit final flush.",
+          "needs": "An ordered (value,count) output buffer or trace.",
+          "check": "The sample yields (41,4),(42,3),(43,2),(41,1). Also cover empty, singleton, and a final repeated value."
+        }
+      ]
+    },
+    {
+      "directory": "examples/sliding-window",
+      "sources": ["sliding_window.ml"],
+      "lean": "LeanGen/Examples/Strymonas/SlidingWindow/Spec.lean",
+      "workloads": [
+        {
+          "names": ["sliding_window", "sliding_average", "test1", "test2"],
+          "status": "spec",
+          "port": "Port the rolling sum with a power-of-two ring buffer. Emit the first average only after the positive-width window fills.",
+          "needs": "Mutable arrays, index arithmetic and masking, F64 conversion/division, and buffer output.",
+          "check": "For 1 through 7, width 2 yields 1.5 through 6.5 and width 3 yields 2 through 6. Check a short input and ring wraparound."
+        },
+        {
+          "names": ["test3", "Test4.test4"],
+          "status": "spec",
+          "port": "Filter odd inputs, average windows of three, then zip with a one-based counter. Implement the scaled-pair and truncated printed-output variants.",
+          "needs": "Window kernel, F64 truncation, and pair or scalar output traces.",
+          "check": "test3 gives (1,9),(2,15),(3,21). test4 prints 103, 205, 307 in that order."
+        }
+      ]
+    },
+    {
+      "directory": "examples/amradio",
+      "sources": ["am_radio.ml"],
+      "lean": "LeanGen/Examples/Strymonas/AmRadio/Spec.lean",
+      "workloads": [
+        {
+          "names": ["sine_wave", "set_array", "bb_arr", "bb_arr'", "carrier", "message"],
+          "status": "proposed",
+          "port": "Model both the sample-index oscillator and the wrapped phase-accumulator oscillator on finite sample buffers.",
+          "needs": "F32 arithmetic, sin, typed mutable scalar/array storage, and a numerical comparison contract.",
+          "check": "Compare the 4,000-sample 440 Hz reference tone sample by sample under the chosen precision."
+        },
+        {
+          "names": ["upsample", "decimate", "am_modulate", "demodulate"],
+          "status": "spec",
+          "port": "Port nearest-neighbor repetition, decimation, AM mixing, and half-wave rectification followed by decimation.",
+          "needs": "F32 input/output buffers, conditionals, integer counters, and nested loops.",
+          "check": "Decimating repeated samples by the same factor recovers each source sample. Test zero message and a short known carrier."
+        },
+        {
+          "names": ["ammod", "write_s16_le", "play"],
+          "status": "proposed",
+          "port": "Compare the complete modulator as a finite sample-to-bytes kernel. Use captured little-endian bytes as the observable playback input.",
+          "needs": "F32 oscillator/mixer, saturating conversion, and a modeled byte sink.",
+          "check": "Match sample count, phase continuity, clipping at ±32767, and exact byte order."
+        }
+      ]
+    },
+    {
+      "directory": "examples/streamit-fm",
+      "sources": ["fir.ml", "parameters.ml", "stream_streamit_sdr_fn.ml", "sit_emulator.ml", "sit_experiments.ml", "util.ml", "main.ml", "test.ml", "test_c.ml"],
+      "lean": "LeanGen/Examples/Strymonas/StreamItFm/Spec.lean",
+      "workloads": [
+        {
+          "names": ["fir_filter", "monauralize", "fmDemodulator"],
+          "status": "spec",
+          "port": "Compile the real FIR, stereo averaging and adjacent-sample product/atan demodulator against their finite Lean sample references.",
+          "needs": "Static taps, writable windows, F32 storage/arithmetic and atan.",
+          "check": "Asymmetric taps [2,1] and stride two give [5,11,17] on samples 1 through 6. Preserve startup and adjacent-product order."
+        },
+        {
+          "names": ["get_floats", "lowPassFilter", "bandPassFilter", "filterBank", "seq", "equalizer", "lp1", "bp1", "eq", "lpfs"],
+          "status": "proposed",
+          "port": "Port coefficient construction, decimating low-pass FIR, band-pass and equalizer banks, and the two-low-pass composition check.",
+          "needs": "Static coefficient arrays, mutable windows, F32 sample operations, and a rounding policy.",
+          "check": "Compare impulse, ramp, and short buffers to an ordinary sliding-convolution oracle. StreamIt uses no leading padding and advances by decimation + 1."
+        },
+        {
+          "names": ["dem", "lp1_dem", "single_tone_gen", "fmradio"],
+          "status": "proposed",
+          "port": "Port stereo mixing, the adjacent-sample product/atan demodulator, its low-pass composition, and the whole equalized receiver. The StreamIt emulator and the single-tone experiment supply reference workloads.",
+          "needs": "Typed F32 math calls, finite sample sequences and an accumulator.",
+          "check": "Compare each intermediate sample sequence before the final accumulated result. Exercise the original filter stages with the release parameters."
+        }
+      ]
+    },
+    {
+      "directory": "examples/gnuradio-fm",
+      "sources": ["fir.ml", "parameters.ml", "stream_gnuradio_sdr_fn.ml", "main.ml", "fast_atanf.h", "atan_test.c"],
+      "lean": "LeanGen/Examples/Strymonas/GnuRadioFm/Spec.lean",
+      "workloads": [
+        {
+          "names": ["demod_quad_fm", "demod_quad_fm_faster"],
+          "status": "spec",
+          "port": "The Lean oracle accepts the angle function and uses atan2 as the numerical reference. Port the two upstream fast approximations as separate foreign-call variants.",
+          "needs": "C32 samples, conjugation, multiplication, real/imag projections and a typed atan2 call with a measured error contract.",
+          "check": "Positive and negative quarter-turns distinguish both phase sign and argument order. Test each approximation at all quadrants and axes."
+        },
+        {
+          "names": ["lowPassFilter", "fir_filter_fff", "fir_filter_ccf", "monauralize"],
+          "status": "proposed",
+          "port": "Port the normalized coefficient design, real and complex FIR variants, padded decimation, and stereo averaging.",
+          "needs": "F32 and C32 arrays, real scaling of complex samples, and writable windows.",
+          "check": "Use an impulse and synthetic rotating I/Q samples to check tap order, zero history and a decimation stride of 64."
+        },
+        {
+          "names": ["gr_fmradio", "gr_fmradio_fread", "file_read_c32", "file_read_ci8_in_c32"],
+          "status": "proposed",
+          "port": "Cover all four entrypoint variants: array and chunked-file benchmarks with the null sink, and array and signed-IQ-file playback with F32 output.",
+          "needs": "Typed array and file-block inputs, signed-byte I/Q conversion, EOF handling, and F32 byte output.",
+          "check": "Compare array and chunked results across a short final block. Exercise both sink modes. Upstream desktop/Pi baselines, benchmark and playback drivers are reference assets."
+        }
+      ]
+    }
+  ],
+  "microbenchmarks": {
+    "sources": ["benchmarks/benchmark_abstract.ml", "benchmarks/benchmark_c.ml", "benchmarks/benchmark_strymonas.ml"],
+    "lean": "LeanGen/Examples/Strymonas/Benchmarks",
+    "arithmetic": "The Lean variants use modular UInt32. Upstream uses signed integers and its C benchmark uses sum_int_long. Exact upstream arithmetic requires the signed element domain and wider accumulator.",
+    "workloads": [
+      {"upstream": "sum", "lean": "sum", "status": "kernel"},
+      {"upstream": "sumOfSquares", "lean": "sumOfSquares", "status": "kernel"},
+      {"upstream": "sumOfSquaresEven", "lean": "sumOfSquaresEven", "status": "kernel"},
+      {"upstream": "maps", "lean": "maps", "status": "kernel"},
+      {"upstream": "filters", "lean": "filters", "status": "kernel"},
+      {"upstream": "cart", "lean": "cart", "status": "spec", "next": "Sum products in two nested array loops. An empty side yields zero."},
+      {"upstream": "dotProduct", "lean": "dotProduct", "status": "spec", "next": "Use two independent array arguments and the shorter length. Share this loop with the introductory ex_dot example."},
+      {"upstream": "flatMap_after_zipWith", "lean": "flatMapAfterZipWith", "status": "spec", "next": "Zip the first array with itself, then traverse the second array for each sum."},
+      {"upstream": "zipWith_after_flatMap", "lean": "zipWithAfterFlatMap", "status": "spec", "next": "Zip the first array with a nested expansion and stop at either end."},
+      {"upstream": "flat_map_take", "lean": "flatMapTake", "status": "spec", "next": "Carry a shared budget of 20,000,000 across both loops. Check early termination mid-row with a smaller test budget."},
+      {"upstream": "zip_filter_filter", "lean": "zipFilterFilter", "status": "spec", "next": "Advance two independent filter cursors with thresholds 7 and 5."},
+      {"upstream": "zip_flat_flat", "lean": "zipFlatFlat", "status": "spec", "next": "Zip two differently ordered nested traversals, one producing products and one producing differences. The take limit is 200,000,000."},
+      {"upstream": "decoding", "lean": "decoding", "status": "spec", "next": "Use the two-input decoded OR/count kernel from run-length-encoding/rle.ml."}
+    ]
+  },
+  "upstream_sketches": [
+    {
+      "source": "examples/run-length-encoding/rle.ml#L281-L312",
+      "description": "Two further pipelines appear in comments. The first re-encodes the OR of two decoded bit sequences. The second uses negative integers for zero runs and re-encodes the pointwise maximum of two decoded sequences.",
+      "next": "After the codec and two-array output kernels, test both against ordinary decode, zip and encode compositions. Include a trailing run and unequal decoded lengths."
+    },
+    {
+      "source": "benchmarks/benchmark_abstract.ml#L185-L198",
+      "description": "The release also suggests zipping two pairs of filtered inputs, repeating that shape with flat-map, and zipping one filtered input with an inner filtered zip. It mentions longer zipper chains.",
+      "next": "Once independent cursor kernels exist, exercise these shapes on unequal input lengths with empty and sparse inner sequences. The thirteen executable microbenchmarks are listed above."
+    }
+  ],
+  "proposed_order": [
+    "Typed two-array procedures and signed integer arithmetic: dot product, then Cartesian and zip/flat-map reductions.",
+    "Variable-length outputs with written counts: the RLE codec, apples, pair traces and table joins.",
+    "Writable windows, index arithmetic and F64: all four sliding-window examples.",
+    "F32 sample buffers, typed math calls and byte output: AM radio, then the StreamIt FIR stages and receiver.",
+    "C32 and chunked I/O: GNU Radio FIR, both quadrature demodulators, and the four input/sink variants."
+  ]
+}
