@@ -23,6 +23,17 @@ def checkReport {Input Output Args Result : Type} [Repr Input] [Repr Output]
       s!"\n{repr failure}\nExecutable: {compiled.executable}\nRequest: {request}"))
   return report.checked
 
+/-- Run a single invalid request and verify that the generated bounds check aborts. -/
+def checkRejected {Args Result : Type} (compiled : CCall.Compiled Args Result)
+    (encode : Array Args → String) (name : String) (args : Args) : IO Unit := do
+  let request := compiled.executable.withFileName s!"reject-{name}.txt"
+  IO.FS.writeFile request (encode #[args])
+  let output ← IO.Process.output { cmd := compiled.executable.toString, args := #[request.toString] }
+  let aborted := if System.Platform.isWindows then 3 else 134
+  unless output.exitCode == aborted do
+    throw <| IO.userError s!"{name}: expected SIGABRT, received exit {output.exitCode}\n{output.stderr}"
+  IO.FS.removeFile request
+
 private def count (C : Cde) {size} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
   C.withAccumulator (C.u32 0) fun acc =>
     C.forArray (C.weaken input) fun _ => C.addAssign acc (C.u32 1)
@@ -72,7 +83,26 @@ private def indexBoundaries (C : Cde) {size} (input : C.Exp Unit (.array size .u
     C.seq (check (C.indexProductUpTo largest n largest) largest) <|
     C.seq (check (C.indexProductUpTo largest zero largest) zero) <|
     C.seq (check (C.indexNext largest largest) largest) <|
+    C.seq (check (C.indexNext largest zero) zero) <|
+    C.seq (check (C.indexSpan n n n) zero) <|
+    C.seq (check (C.indexMulAdd largest zero largest largest) largest) <|
+    C.seq (check (C.sizeOps.add largest n largest .clamp) largest) <|
     C.seq (check (C.indexDiv n zero) zero) (check (C.indexMod n zero) n)
+
+/-- Force each checked expression, including operands of zero quotients and products. -/
+private def rejectedSizes (C : Cde) : Array (String × C.Stm Unit .u32) :=
+  let zero := C.index (σ := Unit) 0
+  let one := C.index 1
+  let largest := C.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
+  let invalid := C.indexBound zero zero
+  let force (e : C.Exp Unit .index) := C.letL e fun _ => C.ret (C.u32 7)
+  #[("checked_dividend", force (C.indexDiv invalid zero)),
+    ("checked_product_limit", force (C.indexProductUpTo zero zero invalid)),
+    ("checked_self_comparison", force (C.cond (C.indexEq invalid invalid) zero zero)),
+    ("size_add_overflow", force (C.sizeOps.add largest one largest)),
+    ("size_mul_overflow", force (C.sizeOps.mul largest (C.index 2) largest)),
+    ("offset_overflow", force (C.indexMulAdd largest one one largest)),
+    ("span_overrun", force (C.indexSpan zero one zero))]
 
 private def requests (directory : System.FilePath) : IO (Array System.FilePath) := do
   return (← directory.readDir) |>.filterMap fun entry =>
@@ -116,11 +146,11 @@ def checkCCall (directory : System.FilePath) (mode : CCall.CompilerMode)
     ("constant", C.ret (C.u32 42), 42), ("write_only", writeOnly C, 42),
     ("unused_local", Tests.weakened C, 3), ("snapshot", Tests.snapshot C, 3),
     ("nested", Tests.nested C, 10), ("high_bit", high, 1), ("max_index", last, 1),
-    ("index_boundaries", indexBoundaries C CCde.input, 5), ("word_arithmetic", wordArithmetic C, 63),
+    ("index_boundaries", indexBoundaries C CCde.input, 9), ("word_arithmetic", wordArithmetic C, 63),
     ("bound_snapshot", boundSnapshot C CCde.input, xs |>.length |> UInt32.ofNat)]
-  let fixtures ← cases
-    |>.map (fun (name, body, _) => (name, body))
-    |> CCall.compile directory mode
+  let rejected := rejectedSizes C
+  let kernels := cases |>.map fun (name, body, _) => (name, body)
+  let fixtures ← CCall.compile directory mode (kernels ++ rejected)
   let args := CCall.U32ArrayArgs.ofList 0 xs
   let first ← #[args] |> squares.invokeMany |> IO.asTask
   let actual ← Array.range cases.size
@@ -129,6 +159,11 @@ def checkCCall (directory : System.FilePath) (mode : CCall.CompilerMode)
   for ((name, _, expected), value) in cases |>.zip actual do
     unless value == expected do
       throw (IO.userError s!"{name} ({mode.name}) returned {value}, expected {expected}")
+  for ((name, _), i) in rejected.zipIdx do
+    checkRejected fixtures CCall.encode name (.ofList (cases.size + i) [])
+  for (name, body) in rejectedSizes Semantics.backend do
+    let .error .outOfBounds := Semantics.execute (t := .u32) body
+      | throw (IO.userError s!"{name}: expected a bounds fault in Lean")
   let original ← (← IO.wait first) |> IO.ofExcept
   unless original == #[Examples.Strymonas.Benchmarks.Spec.sumOfSquares xs] &&
       squares.executable != fixtures.executable do

@@ -130,9 +130,8 @@ theorem zipWithAfterFlatMap_correct (xs ys : List UInt32) :
       (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray)) =
       .ok (Spec.zipWithAfterFlatMap xs ys) := by
   apply sumIndices_correct (xs.zipWith (· + ·) (rows (fun x y => y + x) xs ys))
-  · simp only [List.length_zipWith, length_rows, Nat.min_comm]
-    intro s
-    rfl
+  · intro s
+    simp [List.length_zipWith, length_rows, Cde.Dim.eval, Nat.min_comm]
   · intro i x s h
     cases hx : xs[i / ys.length]? <;> cases hy : ys[i % ys.length]? <;>
       simpa [Kernel.atPair, get_zip, get_rows, read_combine, readElement, hx, hy, HAdd.hAdd, Add.add]
@@ -143,9 +142,8 @@ theorem flatMapTakeUpTo_correct (limit : Nat) (xs ys : List UInt32) :
       (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray)) =
       .ok (Spec.flatMapTakeUpTo limit xs ys) := by
   apply sumIndices_correct ((rows (· * ·) xs ys).take limit)
-  · simp only [List.length_take, length_rows, Nat.min_comm]
-    intro s
-    rfl
+  · intro s
+    simp [List.length_take, length_rows, Cde.Dim.eval, Nat.min_comm]
   · intro i x s h
     rw [List.getElem?_take] at h
     split at h
@@ -164,10 +162,9 @@ theorem zipFlatFlatUpTo_correct (limit : Nat) (xs ys : List UInt32) :
       .ok (Spec.zipFlatFlatUpTo limit xs ys) := by
   apply sumIndices_correct (rows (· * ·) xs ys
     |>.zipWith (· + ·) (rows (· - ·) ys xs) |>.take limit)
-  · simp only [List.length_take, List.length_zipWith, length_rows, Nat.mul_comm ys.length,
-      Nat.min_self, Nat.min_comm]
-    intro s
-    rfl
+  · intro s
+    simp [List.length_take, List.length_zipWith, length_rows, Cde.Dim.eval,
+      Nat.mul_comm ys.length, Nat.min_comm]
   · intro i x s h
     rw [List.getElem?_take] at h
     split at h

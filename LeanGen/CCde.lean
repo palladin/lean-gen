@@ -260,6 +260,46 @@ private def checkBound (index extent : String) : Code := do
     "if (i >= n) abort();\nreturn i;"
   return s!"{f}({index}, {extent})"
 
+private def boundedSize {σ : Type} (op test result : String)
+    (x y limit : Exp σ .index) (overflow : Cde.SizeOverflow) : Exp σ .index := rawExp .index do
+  let (suffix, onOverflow) ← match overflow with
+    | .reject => do
+      let _ ← definition "include_stdlib" "#include <stdlib.h>"
+      pure ("", "abort();")
+    | .clamp => pure ("_clamp", "return limit;")
+  let f ← helper s!"lean_gen_size_{op}{suffix}" "size_t" "size_t a, size_t b, size_t limit"
+    s!"if ({test}) {onOverflow}\nreturn {result};"
+  return s!"{f}({← x.code}, {← y.code}, {← limit.code})"
+
+private def sizeComparison {σ : Type} (name op : String) (x y : Exp σ .index) : Exp σ .bool :=
+  rawExp .bool do
+    let a ← x.code
+    let b ← y.code
+    -- Keep both evaluations when a self-comparison contains a bounds check. A helper
+    -- also keeps a repeated local, such as the two ends of an empty span, valid under -Werror.
+    if a == b then
+      let f ← helper s!"lean_gen_size_{name}" "_Bool" "size_t a, size_t b" s!"return a {op} b;"
+      return s!"{f}({a}, {b})"
+    return s!"{a} {op} {b}"
+
+private def emitSizes {σ : Type} : Cde.SizeOps (Exp σ) where
+  add := boundedSize "add" "a > limit || b > limit - a" "a + b"
+  distance start stop := rawExp .index do
+    let _ ← definition "include_stdlib" "#include <stdlib.h>"
+    let f ← helper "lean_gen_size_distance" "size_t" "size_t start, size_t stop"
+      "if (start > stop) abort();\nreturn stop - start;"
+    return s!"{f}({← start.code}, {← stop.code})"
+  mul := boundedSize "mul" "b && a > limit / b" "a * b"
+  div x y := rawExp .index do
+    let f ← helper "lean_gen_size_div" "size_t" "size_t a, size_t b" "return b ? a / b : 0;"
+    return s!"{f}({← x.code}, {← y.code})"
+  mod x y := rawExp .index do
+    let f ← helper "lean_gen_size_mod" "size_t" "size_t a, size_t b" "return b ? a % b : a;"
+    return s!"{f}({← x.code}, {← y.code})"
+  lt := sizeComparison "lt" "<"
+  equal := sizeComparison "eq" "=="
+  ofByte x := rawExp .index do return s!"((size_t)({← x.code}))"
+
 private def CExpr.pointee : CExpr → String
   | .address place => place
   | e => "*" ++ e.operand.atPrecedence 14
@@ -325,49 +365,18 @@ abbrev backend : Cde where
     equal := fun x y => rawExp .bool do return s!"{← x.code} == {← y.code}"
     lt := fun x y => rawExp .bool do return s!"{← x.code} < {← y.code}"
     gt := fun x y => rawExp .bool do return s!"{← x.code} > {← y.code}" }
+  sizeOps {_} := emitSizes
   convert := convert
-  index i _ := ⟨.index, do
-    modify fun s => { s with largestIndex := max i s.largestIndex }
-    return .index i⟩
   modConst x n _ := rawExp .word do return s!"({← x.code} % {n.toNat})"
   logAnd x y := rawExp .word do return s!"({← x.code} & {← y.code})"
-  indexMin x y := rawExp .index do
-    let a ← x.code
-    let b ← y.code
-    return s!"(({a}) < ({b}) ? ({a}) : ({b}))"
-  indexProductUpTo x y k := rawExp .index do
-    let a ← x.code
-    let b ← y.code
-    let cap ← k.code
-    return s!"(({b}) && ({a}) > ({cap}) / ({b}) ? ({cap}) : ({a}) * ({b}))"
-  indexDiv x y := rawExp .index do
-    let a ← x.code
-    let b ← y.code
-    return s!"(({b}) ? ({a}) / ({b}) : (size_t)0)"
-  indexMod x y := rawExp .index do
-    let a ← x.code
-    let b ← y.code
-    return s!"(({b}) ? ({a}) % ({b}) : ({a}))"
-  indexLt x y := rawExp .bool do return s!"{← x.code} < {← y.code}"
   and x y := rawExp .bool do return s!"({← x.code} && {← y.code})"
   or x y := rawExp .bool do return s!"({← x.code} || {← y.code})"
-  indexEq x y := rawExp .bool do return s!"{← x.code} == {← y.code}"
-  indexNext x k := rawExp .index do
-    let a ← x.code
-    let cap ← k.code
-    return s!"(({a}) < ({cap}) ? ({a}) + (size_t)1 : ({cap}))"
-  byteIndex x := rawExp .index do return s!"((size_t)({← x.code}))"
-  indexBound i n := rawExp .index do checkBound (← i.value).stored (← n.value).stored
-  indexSpan lo hi extent := rawExp .index do
+  cond p yes no := rawExp yes.base do
+    return s!"(({← p.code}) ? ({← yes.code}) : ({← no.code}))"
+  check p x := rawExp x.base do
     let _ ← definition "include_stdlib" "#include <stdlib.h>"
-    let f ← helper "lean_gen_span" "size_t" "size_t start, size_t stop, size_t n"
-      "if (start > stop || stop > n) abort();\nreturn stop - start;"
-    return s!"{f}({(← lo.value).stored}, {(← hi.value).stored}, {(← extent.value).stored})"
-  indexMulAdd a b c limit := rawExp .index do
-    let _ ← definition "include_stdlib" "#include <stdlib.h>"
-    let f ← helper "lean_gen_index_mul_add" "size_t" "size_t a, size_t b, size_t c, size_t limit"
-      "if (c > limit || (a && b > (limit - c) / a)) abort();\nreturn a * b + c;"
-    return s!"{f}({(← a.value).stored}, {(← b.value).stored}, {(← c.value).stored}, {(← limit.value).stored})"
+    let f ← helper "lean_gen_check" "void" "_Bool ok" "if (!ok) abort();"
+    return s!"({f}({← p.code}), ({← x.code}))"
   dim n := ⟨.index, dimValue n⟩
   fin { _ n } i := ⟨.fin (.fixed n), dimValue (.fixed i.val)⟩
   checkFin n i := rawExp (.fin n) do checkBound (← i.value).stored (← dimValue n).stored

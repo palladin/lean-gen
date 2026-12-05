@@ -76,7 +76,7 @@ example : Semantics.execute (Kernel.raggedAt Semantics.backend (Semantics.array 
 -- A runtime size parameter determines the bound in the semantic interpreter.
 example (env : Cde.Dim.Env) (k : Nat) :
     (Semantics.backendWith env).checkFin (.param k) (fun _ : Unit => .ok (env k)) () =
-      .error .outOfBounds := by simp; rfl
+      .error .outOfBounds := by simp
 
 private abbrev RowPtr := Cde.Ty.ptr (.array (.param 0) .u32) .root
 
@@ -204,17 +204,6 @@ example (value : UInt64) (dst src : Bool) :
   cases dst <;> cases src <;>
     simp [writeElement, Semantics.execute, Semantics.evalInitializer, Semantics.elementLocation,
       Semantics.readElement, Cde.lit, initOk, writeSpec] <;> rfl
-
-/-- Invalid raw coordinates and malformed buffers must be rejected before the first load. -/
-private def checkRejected {Args Result : Type} (compiled : CCall.Compiled Args Result)
-    (encode : Array Args → String) (name : String) (args : Args) : IO Unit := do
-  let request := compiled.executable.withFileName s!"reject-{name}.txt"
-  IO.FS.writeFile request (encode #[args])
-  let output ← IO.Process.output { cmd := compiled.executable.toString, args := #[request.toString] }
-  let aborted := if System.Platform.isWindows then 3 else 134
-  unless output.exitCode == aborted do
-    throw <| IO.userError s!"{name}: expected SIGABRT, received exit {output.exitCode}\n{output.stderr}"
-  IO.FS.removeFile request
 
 private def checkMatrix (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) :
     IO Nat := do

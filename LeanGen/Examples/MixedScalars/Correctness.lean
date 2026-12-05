@@ -22,6 +22,7 @@ theorem sumLevels_correct (samples : List Int16) (gains : List Float32) :
   change (backend.withAccumulator (t := .u64) (fun _ => .ok (0 : UInt64)) _ ()).map Prod.fst = _
   rw [Semantics.withAccumulator_eq_ok (t := .u64) 0 _ () () (Spec.sumLevels samples gains) ?_]
   · rfl
+  simp only [Semantics.indexMin_apply, Semantics.bind_ok, Semantics.pure_eq_ok]
   change Semantics.loop _ 0 ((min samples.length gains.length) - 0) (0, ()) = _
   rw [Nat.sub_zero, ← length_eq, ← fold]
   refine Semantics.loop_eq_foldl values _ update ?_ values 0 (0, ()) (by simp)

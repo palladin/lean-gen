@@ -38,6 +38,8 @@ abbrev Stm := StmIn (fun _ => 0)
 
 @[simp] theorem pure_eq_ok (x : α) : (pure x : Except Fault α) = .ok x := rfl
 
+@[simp] theorem throw_eq_error (e : Fault) : (throw e : Except Fault α) = .error e := rfl
+
 /-- Execute exactly `count` iterations. Bounds are evaluated before entry. -/
 def loop {m : Type → Type} [Monad m] (body : Nat → σ → m (Unit × σ)) (start : Nat) :
     Nat → σ → m (Unit × σ)
@@ -116,6 +118,23 @@ private abbrev evalNum (env : Cde.Dim.Env) {σ : Type} (k : Cde.Scalar) : Cde.Nu
   lt x y s := do return (scalarNum k).lt (← x s) (← y s)
   gt x y s := do return (scalarNum k).gt (← x s) (← y s)
 
+@[simp] private abbrev boundedSize (value limit : Nat) : Cde.SizeOverflow → Except Fault Nat
+  | .reject => if value ≤ limit then .ok value else .error .outOfBounds
+  | .clamp => .ok (min value limit)
+
+private abbrev evalSizes (env : Cde.Dim.Env) {σ : Type} : Cde.SizeOps (ExpIn env σ) where
+  add x y limit overflow s := do boundedSize ((← x s) + (← y s)) (← limit s) overflow
+  distance start stop s := do
+    let lo ← start s
+    let hi ← stop s
+    if lo ≤ hi then return hi - lo else throw .outOfBounds
+  mul x y limit overflow s := do boundedSize ((← x s) * (← y s)) (← limit s) overflow
+  div x y s := do return (← x s) / (← y s)
+  mod x y s := do return (← x s) % (← y s)
+  lt x y s := do return decide ((← x s) < (← y s))
+  equal x y s := do return (← x s) == (← y s)
+  ofByte x s := do return (← x s).toNat
+
 /-- Interpret a bounds-checked element lookup as a semantic result. -/
 abbrev readElement (value : Option α) : Except Fault α :=
   value.elim (.error .outOfBounds) .ok
@@ -139,30 +158,14 @@ private abbrev evaluator (env : Cde.Dim.Env)
   Exp := ExpIn env
   Stm := StmIn env
   num k {_} := evalNum env k
+  sizeOps {_} := evalSizes env
   convert src dst x s := x s |> Functor.map (src.convert dst)
-  index i _ := fun _ => .ok i
   modConst x n _ := fun s => do return (← x s) % n
   logAnd x y := fun s => do return (← x s) &&& (← y s)
-  indexMin x y := fun s => do return min (← x s) (← y s)
-  indexProductUpTo x y k := fun s => do return min ((← x s) * (← y s)) (← k s)
-  indexDiv x y := fun s => do return (← x s) / (← y s)
-  indexMod x y := fun s => do return (← x s) % (← y s)
-  indexLt x y := fun s => do return decide ((← x s) < (← y s))
   and x y := fun s => do if ← x s then y s else return false
   or x y := fun s => do if ← x s then return true else y s
-  indexEq x y := fun s => do return (← x s) == (← y s)
-  indexNext x limit := fun s => do return min ((← x s) + 1) (← limit s)
-  byteIndex x := fun s => do return (← x s).toNat
-  indexBound i bound := fun s => do
-    let x ← i s
-    if x < (← bound s) then return x else throw .outOfBounds
-  indexSpan lo hi extent := fun s => do
-    let start ← lo s
-    let stop ← hi s
-    if start ≤ stop ∧ stop ≤ (← extent s) then return stop - start else throw .outOfBounds
-  indexMulAdd a b c limit := fun s => do
-    let x := (← a s) * (← b s) + (← c s)
-    if x ≤ (← limit s) then return x else throw .outOfBounds
+  cond p yes no s := do if ← p s then yes s else no s
+  check p x s := do if ← p s then x s else throw .outOfBounds
   dim n := fun _ => .ok (n.eval env)
   fin i := fun _ => .ok i
   checkFin n i := fun s => do
@@ -232,6 +235,86 @@ abbrev localOf [r : Cde.RegionOf backend.sizes σ] (x : Location σ t.denote) : 
 
 @[simp] theorem weaken_array {τ : Type} (xs : Array t.denote) :
     backend.weaken (τ := τ) (array (σ := σ) (t := t) xs) = array xs := rfl
+
+@[simp] theorem index_apply (env : Cde.Dim.Env) (n : Nat) (fits : n < USize.size) (s : σ) :
+    (backendWith env).index n fits s = .ok n := rfl
+
+section
+variable {env : Cde.Dim.Env}
+
+@[simp] theorem cond_apply [Cde.ByValue t] (p : ExpIn env σ .bool) (yes no : ExpIn env σ t) (s : σ) :
+    (backendWith env).cond p yes no s = (do if ← p s then yes s else no s) := rfl
+
+@[simp] theorem check_apply [Cde.ByValue t] (p : ExpIn env σ .bool) (x : ExpIn env σ t) (s : σ) :
+    (backendWith env).check p x s = (do if ← p s then x s else throw .outOfBounds) := rfl
+
+@[simp] theorem indexDiv_apply (x y : ExpIn env σ .index) (s : σ) :
+    (backendWith env).indexDiv x y s = (do return (← x s) / (← y s)) := rfl
+
+@[simp] theorem indexMod_apply (x y : ExpIn env σ .index) (s : σ) :
+    (backendWith env).indexMod x y s = (do return (← x s) % (← y s)) := rfl
+
+@[simp] theorem indexLt_apply (x y : ExpIn env σ .index) (s : σ) :
+    (backendWith env).indexLt x y s = (do return decide ((← x s) < (← y s))) := rfl
+
+@[simp] theorem indexEq_apply (x y : ExpIn env σ .index) (s : σ) :
+    (backendWith env).indexEq x y s = (do return (← x s) == (← y s)) := rfl
+
+@[simp] theorem byteIndex_apply (x : ExpIn env σ .u8) (s : σ) :
+    (backendWith env).byteIndex x s = (do return (← x s).toNat) := rfl
+
+@[simp] theorem indexMin_apply (x y : ExpIn env σ .index) (s : σ) :
+    (backendWith env).indexMin x y s = (do return min (← x s) (← y s)) := by
+  cases hx : x s <;> cases hy : y s <;> simp [Cde.indexMin, hx, hy]
+  rename_i a b
+  by_cases h : a < b
+  · simp [h, Nat.min_eq_left (Nat.le_of_lt h)]
+  · simp [h, Nat.min_eq_right (Nat.le_of_not_gt h)]
+
+@[simp] theorem indexNext_apply (i limit : ExpIn env σ .index) (s : σ) :
+    (backendWith env).indexNext i limit s = (do return min ((← i s) + 1) (← limit s)) := rfl
+
+@[simp] theorem indexProductUpTo_apply (x y limit : ExpIn env σ .index) (s : σ) :
+    (backendWith env).indexProductUpTo x y limit s = (do return min ((← x s) * (← y s)) (← limit s)) := rfl
+
+@[simp] theorem indexBound_apply (i bound : ExpIn env σ .index) (s : σ) :
+    (backendWith env).indexBound i bound s = (do
+      let n ← i s
+      if n < (← bound s) then return n else throw .outOfBounds) := by
+  cases hi : i s <;> cases hb : bound s <;> simp [Cde.indexBound, hi, hb]
+
+@[simp] theorem indexSpan_apply (start stop length : ExpIn env σ .index) (s : σ) :
+    (backendWith env).indexSpan start stop length s = (do
+      let lo ← start s
+      let hi ← stop s
+      let n ← length s
+      if lo ≤ hi ∧ hi ≤ n then return hi - lo else throw .outOfBounds) := by
+  cases hs : start s <;> cases ht : stop s <;> cases hn : length s <;>
+    simp [Cde.indexSpan, hs, ht, hn]
+  rename_i lo hi n
+  change Nat at lo hi n
+  by_cases h : hi < n
+  · simp [h, Nat.le_of_lt h]
+  · by_cases eq : hi = n
+    · simp [eq]
+    · have outside : ¬ hi ≤ n := by omega
+      simp [h, eq, outside]
+
+@[simp] theorem indexMulAdd_apply (a b c limit : ExpIn env σ .index) (s : σ) :
+    (backendWith env).indexMulAdd a b c limit s = (do
+      let offset := (← a s) * (← b s) + (← c s)
+      if offset ≤ (← limit s) then return offset else throw .outOfBounds) := by
+  cases ha : a s <;> cases hb : b s <;> cases hc : c s <;> cases hl : limit s <;>
+    simp [Cde.indexMulAdd, ha, hb, hc, hl]
+  rename_i x y z n
+  change Nat at x y z n
+  by_cases hz : z ≤ n
+  · have fits : x * y ≤ n - z ↔ x * y + z ≤ n := by omega
+    by_cases h : x * y + z ≤ n <;> simp [hz, fits, h]
+  · have outside : ¬ x * y + z ≤ n := by omega
+    simp [hz, outside]
+
+end
 
 section
 variable {σ : Type} {k : Cde.Scalar}

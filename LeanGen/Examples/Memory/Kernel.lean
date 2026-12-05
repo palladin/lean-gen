@@ -19,7 +19,7 @@ def raggedAt (C : Cde) {n m} (data : C.Exp Unit (.array n .u64))
     let lo := C.getAtIndex offsets i
     let hi := C.getAtIndex offsets (C.indexNext i (C.dim m))
     let width := C.indexSpan lo hi (C.dim n)
-    let pos := C.indexMulAdd lo (C.index 1) (C.indexBound j width) (C.dim n)
+    let pos := C.sizeOps.add lo (C.indexBound j width) (C.dim n)
     return C.getAtIndex data pos
   }
 

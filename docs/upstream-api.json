@@ -284,7 +284,7 @@
       "signature": "bool exp -> 'a exp -> 'a exp -> 'a exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L71",
       "lean_name": "cond",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
