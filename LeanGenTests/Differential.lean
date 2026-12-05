@@ -120,11 +120,13 @@ def pairProperty {α : Type} (compiled : CCall.Compiled (CCall.PairArgs α))
   adapter := { lower := CCall.PairArgs.ofLists index, liftResult := .ok }
   invokeMany := compiled.invokeMany
 
-private def checkPairs {α : Type} [ToString α] [Repr α] [Plausible.Shrinkable α]
-    (directory : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration)
-    (element : CCall.Element α) (generator : Plausible.Gen (List α))
-    (examples : Array (PairExample α)) (inputs : Array (List α × List α)) : IO Nat := do
-  let _ : Plausible.Arbitrary (List α × List α) := ⟨do return (← generator, ← generator)⟩
+private def checkPairs (directory : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration)
+    (element : CCall.Element) [ToString element.scalar.denote] [Repr element.scalar.denote]
+    [Plausible.Shrinkable element.scalar.denote] (generator : Plausible.Gen (List element.scalar.denote))
+    (examples : Array (PairExample (.scalar element.scalar)))
+    (inputs : Array (List element.scalar.denote × List element.scalar.denote)) : IO Nat := do
+  let _ : Plausible.Arbitrary (List element.scalar.denote × List element.scalar.denote) :=
+    ⟨do return (← generator, ← generator)⟩
   let compiled ← examples |>.map (fun e => (e.name, e.program))
     |> CCall.compilePairs directory mode element
   let mut count := 0
@@ -135,7 +137,7 @@ private def checkPairs {α : Type} [ToString α] [Repr α] [Plausible.Shrinkable
   return count
 
 /-- Exercise the same take kernels with budgets that end before or inside the second row. -/
-private def takeFixtures : Array (PairExample UInt32) := Id.run do
+private def takeFixtures : Array (PairExample .u32) := Id.run do
   let mut cases := #[]
   for limit in ([0, 5] : List USize) do
     cases := cases.push ⟨s!"flat_map_take_{limit}", Benchmarks.Spec.flatMapTakeUpTo limit.toNat,

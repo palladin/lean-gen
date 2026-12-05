@@ -6,14 +6,14 @@ namespace LeanGen.Examples.MixedScalars.Kernel
 
 open scoped LeanGen.Cde
 
-def sumLevels (C : Cde) (samples : C.Arr Int16) (gains : C.Arr Float32) :
-    C.Stm Unit UInt64 :=
+def sumLevels (C : Cde) (samples : C.Arr .i16) (gains : C.Arr .f32) :
+    C.Stm Unit .u64 :=
   cde {
-    let mut total : UInt64 := 0
+    let mut total : .u64 := 0
     for i in [:C.indexMin (C.arrayLen samples) (C.arrayLen gains)] do
-      let sample := C.cast Float32 samples[i]
-      let level := C.cast UInt8 (sample * gains[i])
-      total += C.cast UInt64 level
+      let sample := C.cast .f32 samples[i]
+      let level := C.cast .u8 (sample * gains[i])
+      total += C.cast .u64 level
     return total
   }
 

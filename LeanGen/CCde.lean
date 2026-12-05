@@ -79,42 +79,42 @@ private def CExpr.assignment (e : CExpr) (name : String) : String := Id.run do
   return s!"{name} = {e.stored};"
 
 /-- A C expression with its object scope and result type. -/
-structure Exp (σ α : Type) where
+structure Exp (σ : Type) (t : Cde.Ty) where
   private mk ::
-  private base : Cde.TBase α
+  private base : Cde.TBase t
   private value : StateM RenderState CExpr
 
-private def Exp.code {σ α : Type} (x : Exp σ α) : Code := do
+private def Exp.code {σ : Type} {t : Cde.Ty} (x : Exp σ t) : Code := do
   return (← x.value).exact
 
-private def rawExp {σ α : Type} (base : Cde.TBase α) (src : Code) : Exp σ α :=
+private def rawExp {σ : Type} {t : Cde.Ty} (base : Cde.TBase t) (src : Code) : Exp σ t :=
   ⟨base, do return .raw (← src)⟩
 
 /-- An assignable C local in scope `σ`. -/
-structure Mut (σ α : Type) where
+structure Mut (σ : Type) (t : Cde.Ty) where
   private mk ::
-  private base : Cde.TBase α
+  private base : Cde.TBase t
   private name : String
 
 /-- A C statement with its object scope and result type. -/
-structure Stm (σ α : Type) where
+structure Stm (σ : Type) (t : Cde.Ty) where
   private mk ::
   private code : Code
 
 /-- A C array parameter and its length, indexed by element type. -/
-structure ArrayView (α : Type) where
+structure ArrayView (t : Cde.Ty) where
   private mk ::
-  private base : Cde.TBase α
+  private base : Cde.TBase t
   private data : String
   private size : String
 
 /-- The read-only array parameter of the current kernel calling convention. -/
-def input : ArrayView UInt32 := ⟨.word, "input", "n"⟩
+def input : ArrayView .u32 := ⟨.word, "input", "n"⟩
 
-def scalarName {α : Type} : Cde.TBase α → String
+def scalarName {t : Cde.Ty} : Cde.TBase t → String
   | .int k => (if k.isSigned then "int" else "uint") ++ s!"{k.width}_t"
-  | .f32 => "float"
-  | .f64 => "double"
+  | .scalar .f32 => "float"
+  | .scalar .f64 => "double"
   | .index => "size_t"
   | .bool => "_Bool"
 
@@ -167,7 +167,12 @@ private def fromBits (typeName : String) (width : Nat) (bits : String) : Code :=
     s!"{typeName} value;\nmemcpy(&value, &bits, sizeof value);\nreturn value;"
   return s!"{f}({bits})"
 
-private def literal {σ α : Type} (k : Cde.Scalar α) (x : α) : Exp σ α :=
+private def floatLiteral {σ : Type} (k : Cde.Scalar) (x : k.denote) : Exp σ (.scalar k) :=
+  rawExp (.scalar k) do
+    requireFloat
+    fromBits (scalarName (.scalar k)) k.width s!"UINT{k.width}_C({k.toBits x})"
+
+private def literal {σ : Type} (k : Cde.Scalar) (x : k.denote) : Exp σ (.scalar k) :=
   match k with
   | .int i =>
     if i.isSigned then rawExp (.int i) do
@@ -176,9 +181,7 @@ private def literal {σ α : Type} (k : Cde.Scalar α) (x : α) : Exp σ α :=
       if v < 0 then return s!"(-INT{i.width}_C({v.natAbs}))"
       return s!"INT{i.width}_C({v.natAbs})"
     else ⟨.int i, pure (.uint i (i.toInt x).toNat)⟩
-  | k@.f32 | k@.f64 => rawExp (.scalar k) do
-    requireFloat
-    fromBits (scalarName (.scalar k)) k.width s!"UINT{k.width}_C({k.toBits x})"
+  | .f32 | .f64 => floatLiteral _ x
 
 /-- A volatile store is a rounding boundary, including under multiply-add contraction. -/
 private def rounded (t expr : String) : Code := do
@@ -186,18 +189,18 @@ private def rounded (t expr : String) : Code := do
   let f ← helper s!"lean_gen_round_{t}" t (t ++ " x") s!"volatile {t} r = x;\nreturn r;"
   return s!"{f}({expr})"
 
-private def arithmetic {σ α : Type} (k : Cde.Scalar α) (op : WordOp)
-    (x y : Exp σ α) : Exp σ α :=
+private def arithmetic {σ : Type} (k : Cde.Scalar) (op : WordOp)
+    (x y : Exp σ (.scalar k)) : Exp σ (.scalar k) :=
   match k with
   | .int i =>
     if i.isSigned then rawExp (.int i) do
       let bits := s!"(uintmax_t)({← x.code}) {op.symbol} (uintmax_t)({← y.code})"
       fromBits (scalarName (.int i)) i.width s!"(uint{i.width}_t)({bits})"
     else ⟨.int i, do return .arith i op (← x.value) (← y.value)⟩
-  | k@.f32 | k@.f64 => rawExp (.scalar k) do
-    rounded (scalarName (.scalar k)) s!"({← x.code}) {op.symbol} ({← y.code})"
+  | .f32 | .f64 => rawExp (.scalar _) do
+    rounded (scalarName x.base) s!"({← x.code}) {op.symbol} ({← y.code})"
 
-private def quotient {σ α : Type} (k : Cde.Scalar α) (x y : Exp σ α) : Exp σ α :=
+private def quotient {σ : Type} (k : Cde.Scalar) (x y : Exp σ (.scalar k)) : Exp σ (.scalar k) :=
   rawExp (.scalar k) do
     let a ← x.code
     let b ← y.code
@@ -211,10 +214,10 @@ private def quotient {σ α : Type} (k : Cde.Scalar α) (x y : Exp σ α) : Exp 
         ("if (b == 0) return 0;\n" ++ overflow ++ "return a / b;")
       return s!"{f}({a}, {b})"
 
-private def negate {σ α : Type} (k : Cde.Scalar α) (x : Exp σ α) : Exp σ α :=
+private def negate {σ : Type} (k : Cde.Scalar) (x : Exp σ (.scalar k)) : Exp σ (.scalar k) :=
   match k with
   | .int i => arithmetic (.int i) .sub (literal (.int i) (i.ofInt 0)) x
-  | k@.f32 | k@.f64 => rawExp (.scalar k) do return s!"(-({← x.code}))"
+  | .f32 | .f64 => rawExp (.scalar _) do return s!"(-({← x.code}))"
 
 private def floatToInt (i : Cde.IntType) (expr : String) : Code := do
   requireFloat
@@ -228,11 +231,11 @@ private def floatToInt (i : Cde.IntType) (expr : String) : Code := do
     lower ++ s!"\nif (x >= 0x1p{bits}) return {upper};\nreturn ({t})x;"
   return s!"{f}({expr})"
 
-private def convert {σ α β : Type} (src : Cde.Scalar α) (dst : Cde.Scalar β)
-    (x : Exp σ α) : Exp σ β := rawExp (.scalar dst) do
+private def convert {σ : Type} (src dst : Cde.Scalar)
+    (x : Exp σ (.scalar src)) : Exp σ (.scalar dst) := rawExp (.scalar dst) do
   let a ← x.code
   let t := scalarName (.scalar dst)
-  if src.sameType dst then return a
+  if src == dst then return a
   match src.intType?, dst.intType? with
   | some _, some i =>
     if i.isSigned then fromBits t i.width s!"(uint{i.width}_t)({a})"
@@ -246,7 +249,7 @@ abbrev backend : Cde where
   Mut := Mut
   Arr := ArrayView
   Stm := Stm
-  num {_} k {_} := {
+  num k {_} := {
     lit := literal k
     neg := negate k
     add := arithmetic k .add
@@ -346,12 +349,12 @@ abbrev backend : Cde where
     return s!"while ({test}) \{\n{indent statements}\n}"⟩
   ret value := ⟨do return s!"return {(← value.value).stored};"⟩
 
-private def isFloat {α : Type} : Cde.TBase α → Bool
-  | .f32 | .f64 => true
+private def isFloat {t : Cde.Ty} : Cde.TBase t → Bool
+  | .scalar .f32 | .scalar .f64 => true
   | _ => false
 
-private def renderFunction {α : Type} (result : Cde.TBase α) (name : String)
-    (params : List ((β : Type) × ArrayView β)) (program : backend.Stm Unit α) : String :=
+private def renderFunction {t : Cde.Ty} (result : Cde.TBase t) (name : String)
+    (params : List ((u : Cde.Ty) × ArrayView u)) (program : backend.Stm Unit t) : String :=
   let emit := do
     if isFloat result || params.any (fun p => isFloat p.2.base) then requireFloat
     program.code
@@ -368,16 +371,16 @@ private def renderFunction {α : Type} (result : Cde.TBase α) (name : String)
   String.join guards ++ s!"{scalarName result} {name}({signature}) \{\n" ++ indent contents ++ "\n}\n"
 
 /-- Emit a scalar-returning kernel over one read-only word array. -/
-def render (name : String) (program : backend.Stm Unit UInt32) : String :=
+def render (name : String) (program : backend.Stm Unit .u32) : String :=
   renderFunction .word name [⟨_, input⟩] program
 
 /-- The input array and the result have independently chosen scalar types. -/
-def renderArray {α β : Type} (element : Cde.Scalar α) (result : Cde.Scalar β) (name : String)
-    (program : backend.Arr α → backend.Stm Unit β) : String :=
-  let view : ArrayView α := ⟨.scalar element, "input", "n"⟩
+def renderArray (element result : Cde.Scalar) (name : String)
+    (program : backend.Arr (.scalar element) → backend.Stm Unit (.scalar result)) : String :=
+  let view : ArrayView (.scalar element) := ⟨.scalar element, "input", "n"⟩
   renderFunction (.scalar result) name [⟨_, view⟩] (program view)
 
-private def renderTwo {α β γ : Type} (l : Cde.TBase α) (r : Cde.TBase β)
+private def renderTwo {α β γ : Cde.Ty} (l : Cde.TBase α) (r : Cde.TBase β)
     (result : Cde.TBase γ) (name : String)
     (program : backend.Arr α → backend.Arr β → backend.Stm Unit γ) : String :=
   let left : ArrayView α := ⟨l, "left", "nl"⟩
@@ -385,13 +388,13 @@ private def renderTwo {α β γ : Type} (l : Cde.TBase α) (r : Cde.TBase β)
   renderFunction result name [⟨_, left⟩, ⟨_, right⟩] (program left right)
 
 /-- Two array parameters with independent lengths and element types. -/
-def renderArrays {α β γ : Type} (left : Cde.Scalar α) (right : Cde.Scalar β)
-    (result : Cde.Scalar γ) (name : String)
-    (program : backend.Arr α → backend.Arr β → backend.Stm Unit γ) : String :=
+def renderArrays (left right result : Cde.Scalar) (name : String)
+    (program : backend.Arr (.scalar left) → backend.Arr (.scalar right) →
+      backend.Stm Unit (.scalar result)) : String :=
   renderTwo (.scalar left) (.scalar right) (.scalar result) name program
 
 /-- The word-returning pair convention. An empty array may be passed as a null pointer. -/
-def renderPair {α : Type} (base : Cde.TBase α) (name : String) (program : Cde.PairKernel α) : String :=
+def renderPair {α : Cde.Ty} (base : Cde.TBase α) (name : String) (program : Cde.PairKernel α) : String :=
   renderTwo base base .word name (program backend)
 
 def preamble : String := "#include <stdint.h>\n#include <stddef.h>\n\n"

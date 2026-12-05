@@ -10,11 +10,11 @@ set_option autoImplicit false
 
 namespace LeanGen.Cde
 
-scoped instance (C : Cde) {σ α : Type} [HasScalar α] : Add (C.Exp σ α) := ⟨C.add⟩
-scoped instance (C : Cde) {σ α : Type} [HasScalar α] : Mul (C.Exp σ α) := ⟨C.mul⟩
-scoped instance (C : Cde) {σ α : Type} [HasScalar α] : Sub (C.Exp σ α) := ⟨C.sub⟩
-scoped instance (C : Cde) {σ α : Type} [HasScalar α] : Neg (C.Exp σ α) := ⟨C.neg⟩
-scoped instance (C : Cde) {σ α : Type} [HasScalar α] : Div (C.Exp σ α) := ⟨C.div⟩
+scoped instance (C : Cde) {σ : Type} {k : Scalar} : Add (C.Exp σ (.scalar k)) := ⟨C.add⟩
+scoped instance (C : Cde) {σ : Type} {k : Scalar} : Mul (C.Exp σ (.scalar k)) := ⟨C.mul⟩
+scoped instance (C : Cde) {σ : Type} {k : Scalar} : Sub (C.Exp σ (.scalar k)) := ⟨C.sub⟩
+scoped instance (C : Cde) {σ : Type} {k : Scalar} : Neg (C.Exp σ (.scalar k)) := ⟨C.neg⟩
+scoped instance (C : Cde) {σ : Type} {k : Scalar} : Div (C.Exp σ (.scalar k)) := ⟨C.div⟩
 
 scoped infix:25 " += " => Cde.addAssign _
 
@@ -22,8 +22,8 @@ namespace Block
 
 /-- A path from a local's defining scope to the scope in which it is used. -/
 private class Scope (outer inner : Type) where
-  exp (C : Cde) {α : Type} : C.Exp outer α → C.Exp inner α
-  loc (C : Cde) {α : Type} : C.Mut outer α → C.Mut inner α
+  exp (C : Cde) {t : Ty} : C.Exp outer t → C.Exp inner t
+  loc (C : Cde) {t : Ty} : C.Mut outer t → C.Mut inner t
 
 private instance {σ : Type} : Scope σ σ := ⟨fun _ => id, fun _ => id⟩
 
@@ -31,49 +31,49 @@ private instance (priority := low) {σ τ β : Type} [s : Scope σ τ] : Scope �
   ⟨fun C {_} x => C.weaken (s.exp C x), fun C {_} x => C.weakenMut (s.loc C x)⟩
 
 -- Both endpoint types are known at each use. These coercions apply only inside a block.
-scoped instance (C : Cde) {σ τ α : Type} [s : Scope σ τ] (x : C.Mut σ α) :
-    CoeDep (C.Mut σ α) x (C.Exp τ α) := ⟨C.dref (s.loc C x)⟩
+scoped instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] (x : C.Mut σ t) :
+    CoeDep (C.Mut σ t) x (C.Exp τ t) := ⟨C.dref (s.loc C x)⟩
 
-scoped instance (C : Cde) {σ τ β α : Type} [s : Scope σ τ] (x : C.Mut σ α) :
-    CoeDep (C.Mut σ α) x (C.Mut (β × τ) α) := ⟨C.weakenMut (s.loc C x)⟩
+scoped instance (C : Cde) {σ τ β : Type} {t : Ty} [s : Scope σ τ] (x : C.Mut σ t) :
+    CoeDep (C.Mut σ t) x (C.Mut (β × τ) t) := ⟨C.weakenMut (s.loc C x)⟩
 
-scoped instance (C : Cde) {σ τ β α : Type} [s : Scope σ τ] (x : C.Exp σ α) :
-    CoeDep (C.Exp σ α) x (C.Exp (β × τ) α) := ⟨C.weaken (s.exp C x)⟩
+scoped instance (C : Cde) {σ τ β : Type} {t : Ty} [s : Scope σ τ] (x : C.Exp σ t) :
+    CoeDep (C.Exp σ t) x (C.Exp (β × τ) t) := ⟨C.weaken (s.exp C x)⟩
 
 /-- The source determines the element type even for an unannotated local binding. -/
-private class Value (C : Cde) (σ source : Type) (α : outParam Type) where
-  read : source → C.Exp σ α
+private class Value (C : Cde) (σ source : Type) (t : outParam Ty) where
+  read : source → C.Exp σ t
 
-private instance (C : Cde) {σ τ α : Type} [s : Scope σ τ] : Value C τ (C.Mut σ α) α :=
+private instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] : Value C τ (C.Mut σ t) t :=
   ⟨fun x => C.dref (s.loc C x)⟩
 
-private instance (C : Cde) {σ τ α : Type} [s : Scope σ τ] : Value C τ (C.Exp σ α) α :=
+private instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] : Value C τ (C.Exp σ t) t :=
   ⟨s.exp C⟩
 
-private abbrev read (C : Cde) {σ source α : Type} [v : Value C σ source α] (x : source) : C.Exp σ α :=
+private abbrev read (C : Cde) {σ source : Type} {t : Ty} [v : Value C σ source t] (x : source) : C.Exp σ t :=
   v.read x
 
-private abbrev target (C : Cde) {σ τ α : Type} [s : Scope σ τ] (x : C.Mut σ α) : C.Mut τ α :=
+private abbrev target (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] (x : C.Mut σ t) : C.Mut τ t :=
   s.loc C x
 
-scoped instance (C : Cde) {σ α : Type} [HasScalar α] (n : Nat) [OfNat α n] :
-    OfNat (C.Exp σ α) n := ⟨C.lit (OfNat.ofNat n)⟩
+scoped instance (C : Cde) {σ : Type} {k : Scalar} (n : Nat) :
+    OfNat (C.Exp σ (.scalar k)) n := ⟨C.lit (k.ofNat n)⟩
 
-scoped instance (C : Cde) {σ α : Type} [HasScalar α] [OfScientific α] :
-    OfScientific (C.Exp σ α) := ⟨fun m s e => C.lit (OfScientific.ofScientific m s e)⟩
+scoped instance (C : Cde) {σ : Type} {k : Scalar} [OfScientific k.denote] :
+    OfScientific (C.Exp σ (.scalar k)) := ⟨fun m s e => C.lit (OfScientific.ofScientific m s e)⟩
 
 -- Every supported target can represent these index literals. Larger indices use C.index with a proof.
-scoped instance (C : Cde) {σ : Type} (n : Nat) [NeZero (2^32 - n)] : OfNat (C.Exp σ Nat) n :=
+scoped instance (C : Cde) {σ : Type} (n : Nat) [NeZero (2^32 - n)] : OfNat (C.Exp σ .index) n :=
   ⟨C.index n (Nat.lt_of_lt_of_le (Nat.sub_pos_iff_lt.mp (Nat.pos_of_ne_zero (NeZero.ne _)))
     USize.le_size)⟩
 
-private class Comparison (C : Cde) (α : Type) where
-  equal {σ : Type} : C.Exp σ α → C.Exp σ α → C.Exp σ Bool
-  lt {σ : Type} : C.Exp σ α → C.Exp σ α → C.Exp σ Bool
-  gt {σ : Type} : C.Exp σ α → C.Exp σ α → C.Exp σ Bool
+private class Comparison (C : Cde) (t : Ty) where
+  equal {σ : Type} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
+  lt {σ : Type} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
+  gt {σ : Type} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
 
-private instance (C : Cde) {α : Type} [HasScalar α] : Comparison C α := ⟨C.equal, C.lt, C.gt⟩
-private instance (C : Cde) : Comparison C Nat := ⟨C.indexEq, C.indexLt, fun x y => C.indexLt y x⟩
+private instance (C : Cde) {k : Scalar} : Comparison C (.scalar k) := ⟨C.equal, C.lt, C.gt⟩
+private instance (C : Cde) : Comparison C .index := ⟨C.indexEq, C.indexLt, fun x y => C.indexLt y x⟩
 
 open Lean Parser.Term
 

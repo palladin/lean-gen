@@ -23,23 +23,23 @@ def checkReport {Input Output Args Result : Type} [Repr Input] [Repr Output]
       s!"\n{repr failure}\nExecutable: {compiled.executable}\nRequest: {request}"))
   return report.checked
 
-private def count (C : Cde) (input : C.Arr UInt32) : C.Stm Unit UInt32 :=
+private def count (C : Cde) (input : C.Arr .u32) : C.Stm Unit .u32 :=
   C.withAccumulator (C.u32 0) fun acc =>
     C.forArray input fun _ => C.addAssign acc (C.u32 1)
 
-private def writeOnly (C : Cde) : C.Stm Unit UInt32 :=
+private def writeOnly (C : Cde) : C.Stm Unit .u32 :=
   C.newRef (C.u32 0) fun x => C.seq (C.assign x (C.u32 7)) (C.ret (C.u32 42))
 
-private def lastIteration (C : Cde) (hi : Nat) (fits : hi < USize.size) : C.Stm Unit UInt32 :=
+private def lastIteration (C : Cde) (hi : Nat) (fits : hi < USize.size) : C.Stm Unit .u32 :=
   let lo := C.index (hi - 1) (Nat.lt_of_le_of_lt (Nat.sub_le hi 1) fits)
   C.withAccumulator (C.u32 0) fun acc =>
     C.for_ lo (C.index hi fits) fun _ => C.addAssign acc (C.u32 1)
 
 /-- Comparisons, remainder and bound locals must observe wrapped UInt32 values. -/
-private def wordArithmetic (C : Cde) : C.Stm Unit UInt32 :=
+private def wordArithmetic (C : Cde) : C.Stm Unit .u32 :=
   cde {
-    let mut x : UInt32 := 0xffffffff
-    let mut passed : UInt32 := 0
+    let mut x : .u32 := 0xffffffff
+    let mut passed : .u32 := 0
     if x + 1 == 0 then passed += 1
     if (x + 2) % 3 == 1 then passed += 2
     let square := x * x
@@ -52,10 +52,10 @@ private def wordArithmetic (C : Cde) : C.Stm Unit UInt32 :=
   }
 
 /-- The loop keeps its original bound when its body changes the source local. -/
-private def boundSnapshot (C : Cde) (input : C.Arr UInt32) : C.Stm Unit UInt32 :=
+private def boundSnapshot (C : Cde) (input : C.Arr .u32) : C.Stm Unit .u32 :=
   cde {
-    let mut upper : Nat := C.arrayLen input
-    let mut count : UInt32 := 0
+    let mut upper : .index := C.arrayLen input
+    let mut count : .u32 := 0
     for _ in [:upper] do
       upper := 0
       count += 1
@@ -63,7 +63,7 @@ private def boundSnapshot (C : Cde) (input : C.Arr UInt32) : C.Stm Unit UInt32 :
   }
 
 /-- Exercise index arithmetic at SIZE_MAX without allocating a large input. -/
-private def indexBoundaries (C : Cde) (input : C.Arr UInt32) : C.Stm Unit UInt32 :=
+private def indexBoundaries (C : Cde) (input : C.Arr .u32) : C.Stm Unit .u32 :=
   C.withAccumulator (C.u32 0) fun passed =>
     let largest := C.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
     let n := C.arrayLen input
@@ -110,7 +110,7 @@ def checkCCall (directory : System.FilePath) (mode : CCall.CompilerMode)
   let xs : List UInt32 := [2, 3]
   let high := lastIteration C (USize.size / 2) (Nat.div_lt_self USize.size_pos (by decide))
   let last := lastIteration C (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
-  let cases : Array (String × C.Stm Unit UInt32 × UInt32) := #[
+  let cases : Array (String × C.Stm Unit .u32 × UInt32) := #[
     ("sum", Examples.Strymonas.Benchmarks.Kernel.sum C CCde.input, xs |>.sum),
     ("count", count C CCde.input, xs |>.length |> UInt32.ofNat),
     ("constant", C.ret (C.u32 42), 42), ("write_only", writeOnly C, 42),

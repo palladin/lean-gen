@@ -20,12 +20,17 @@ abbrev IntType.denote : IntType → Type
   | .i64 => Int64
 
 /-- Numeric object types. Lean's binary64 type is named `Float`. -/
-inductive Scalar : Type → Type
-  | int (kind : IntType) : Scalar kind.denote
-  | f32 : Scalar Float32
-  | f64 : Scalar Float
+inductive Scalar where
+  | int (kind : IntType)
+  | f32
+  | f64
+  deriving DecidableEq, BEq
 
-variable {α β : Type}
+/-- The Lean values represented by this numeric object type. -/
+abbrev Scalar.denote : Scalar → Type
+  | .int k => k.denote
+  | .f32 => Float32
+  | .f64 => Float
 
 namespace IntType
 
@@ -109,34 +114,35 @@ namespace Scalar
 @[match_pattern] abbrev i32 := int .i32
 @[match_pattern] abbrev i64 := int .i64
 
-/-- Compare the represented types, which may have different Lean indices. -/
-def sameType : Scalar α → Scalar β → Bool
-  | .int a, .int b => a == b
-  | .f32, .f32 | .f64, .f64 => true
-  | _, _ => false
+/-- Interpret a natural literal at the precision of its object scalar type. -/
+abbrev ofNat (k : Scalar) (n : Nat) : k.denote :=
+  match k with
+  | .int .u8 | .int .u16 | .int .u32 | .int .u64
+  | .int .i8 | .int .i16 | .int .i32 | .int .i64
+  | .f32 | .f64 => OfNat.ofNat n
 
-def intType? : Scalar α → Option IntType
+def intType? : Scalar → Option IntType
   | .int k => some k
   | .f32 | .f64 => none
 
-def width : Scalar α → Nat
+def width : Scalar → Nat
   | .int k => k.width
   | .f32 => 32
   | .f64 => 64
 
 /-- Exact object representation, including negative zero and NaN payloads. -/
-def toBits : Scalar α → α → Nat
+def toBits : (k : Scalar) → k.denote → Nat
   | .int k => fun x => (k.toInt x % (2 ^ k.width : Nat)).toNat
   | .f32 | .f64 => fun x => x.toBits.toNat
 
-def ofBits : Scalar α → Nat → α
+def ofBits : (k : Scalar) → Nat → k.denote
   | .int k => fun n => k.ofInt n
   | .f32 => fun n => Float32.ofBits n.toUInt32
   | .f64 => fun n => Float.ofBits n.toUInt64
 
 /-- Integer casts keep the low bits. Float-to-integer casts truncate and saturate,
 mapping NaN to zero. Conversion to a float rounds directly to the target precision. -/
-def convert (src : Scalar α) (dst : Scalar β) (x : α) : β :=
+def convert (src dst : Scalar) (x : src.denote) : dst.denote :=
   match src, dst with
   | .int a, .int b => b.ofWord64 (a.toWord64 x)
   | .f32, .int b => b.ofFloat32 x
@@ -148,23 +154,5 @@ def convert (src : Scalar α) (dst : Scalar β) (x : α) : β :=
   | .f64, .f32 => x.toFloat32
 
 end Scalar
-
-/-- Infer a scalar witness from the Lean type of an object expression. -/
-class HasScalar (α : Type) where
-  type : Scalar α
-
--- Let proofs reduce a known Lean scalar to its object type.
-attribute [reducible] HasScalar.type
-
-instance : HasScalar UInt8 := ⟨.u8⟩
-instance : HasScalar UInt16 := ⟨.u16⟩
-instance : HasScalar UInt32 := ⟨.u32⟩
-instance : HasScalar UInt64 := ⟨.u64⟩
-instance : HasScalar Int8 := ⟨.i8⟩
-instance : HasScalar Int16 := ⟨.i16⟩
-instance : HasScalar Int32 := ⟨.i32⟩
-instance : HasScalar Int64 := ⟨.i64⟩
-instance : HasScalar Float32 := ⟨.f32⟩
-instance : HasScalar Float := ⟨.f64⟩
 
 end LeanGen.Cde

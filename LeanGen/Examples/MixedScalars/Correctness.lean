@@ -25,8 +25,8 @@ theorem sumLevels_correct (samples : List Int16) (gains : List Float32) :
   have fold := List.foldl_hom (fun a : UInt64 => (a, ())) (g₁ := (· + ·))
     (g₂ := update) (l := values) (init := 0) (by intros; rfl)
   unfold Semantics.execute
-  change (backend.withAccumulator (fun _ => some (0 : UInt64)) _ ()).map Prod.fst = _
-  rw [Semantics.withAccumulator_eq_some 0 _ () () (Spec.sumLevels samples gains) ?_]
+  change (backend.withAccumulator (t := .u64) (fun _ => some (0 : UInt64)) _ ()).map Prod.fst = _
+  rw [Semantics.withAccumulator_eq_some (t := .u64) 0 _ () () (Spec.sumLevels samples gains) ?_]
   · rfl
   change Semantics.loop _ 0 ((min samples.toArray.size gains.toArray.size) - 0) (0, ()) = _
   rw [List.size_toArray, List.size_toArray, Nat.sub_zero]

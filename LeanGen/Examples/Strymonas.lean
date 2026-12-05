@@ -15,7 +15,7 @@ namespace LeanGen.Examples.Strymonas
 structure Example (Input : Type) where
   name : String
   spec : Input → UInt32
-  program : CCde.backend.Stm Unit UInt32
+  program : CCde.backend.Stm Unit .u32
 
 def arrayExamples : Array (Example (List UInt32)) :=
   let C := CCde.backend
@@ -27,17 +27,17 @@ def closedExamples : Array (Example Unit) := #[
   ⟨"ex2", fun _ => Spec.ex2, Kernel.ex2 CCde.backend⟩,
   ⟨"same_st", fun _ => Spec.sameSt, Kernel.sameSt CCde.backend⟩]
 
-def kernels : Array (String × CCde.backend.Stm Unit UInt32) :=
+def kernels : Array (String × CCde.backend.Stm Unit .u32) :=
   let arrays := arrayExamples |>.map fun e => (e.name, e.program)
   let closed := closedExamples |>.map fun e => (e.name, e.program)
   arrays ++ closed
 
-structure PairExample (α : Type) where
+structure PairExample (t : Cde.Ty) where
   name : String
-  spec : List α → List α → UInt32
-  program : Cde.PairKernel α
+  spec : List t.denote → List t.denote → UInt32
+  program : Cde.PairKernel t
 
-def wordPairs : Array (PairExample UInt32) :=
+def wordPairs : Array (PairExample .u32) :=
   #[
     ⟨"cart", Benchmarks.Spec.cart, Benchmarks.Kernel.cart⟩,
     ⟨"dot_product", Benchmarks.Spec.dotProduct, Benchmarks.Kernel.dotProduct⟩,
@@ -47,7 +47,7 @@ def wordPairs : Array (PairExample UInt32) :=
     ⟨"zip_filter_filter", Benchmarks.Spec.zipFilterFilter, Benchmarks.Kernel.zipFilterFilter⟩,
     ⟨"zip_flat_flat", Benchmarks.Spec.zipFlatFlat, Benchmarks.Kernel.zipFlatFlat⟩]
 
-def bytePairs : Array (PairExample UInt8) :=
+def bytePairs : Array (PairExample .u8) :=
   #[⟨"decoding", Benchmarks.Spec.decoding, Benchmarks.Kernel.decoding⟩]
 
 /-- All runnable kernels, rendered with their corresponding C signatures. -/

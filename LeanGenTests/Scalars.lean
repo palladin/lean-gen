@@ -8,7 +8,7 @@ namespace LeanGenTests
 open LeanGen LeanGen.Testing
 open scoped LeanGen.Cde
 
-private def edges {α : Type} (k : Cde.Scalar α) : List α :=
+private def edges (k : Cde.Scalar) : List k.denote :=
   let sign := 2 ^ (k.width - 1)
   let bits := [0, 1, 2, sign - 1, sign, sign + 1, 2 * sign - 2, 2 * sign - 1]
   let extra := match k.intType?, k.width with
@@ -21,36 +21,36 @@ private def edges {α : Type} (k : Cde.Scalar α) : List α :=
         0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000042]
   (bits ++ extra) |>.map k.ofBits
 
-private def scalarGen {α : Type} (k : Cde.Scalar α) : Plausible.Gen α := do
+private def scalarGen (k : Cde.Scalar) : Plausible.Gen k.denote := do
   let choice ← Plausible.Gen.choose Nat 0 2 (by decide)
   if choice.val == 0 then
     return ← Plausible.Gen.elements (edges k) (by simp [edges])
   let bits ← Plausible.Gen.choose Nat 0 (2 ^ k.width - 1) (Nat.zero_le _)
   return k.ofBits bits.val
 
-private abbrev shrinkScalar {α : Type} (k : Cde.Scalar α) : Plausible.Shrinkable α :=
+private abbrev shrinkScalar (k : Cde.Scalar) : Plausible.Shrinkable k.denote :=
   ⟨fun x => Plausible.Shrinkable.shrink (k.toBits x) |>.map k.ofBits⟩
 
 /-- Arithmetic can produce different NaN payloads. Every other bit is observable,
 including the sign of a floating-point zero. Transport tests also observe NaN payloads. -/
-private def observe {α : Type} (k : Cde.Scalar α) : α → Nat :=
+private def observe (k : Cde.Scalar) : k.denote → Nat :=
   match k with
   | .int i => (Cde.Scalar.int i).toBits
   | .f32 => fun x => if x.isNaN then 0x7fc00000 else x.toBits.toNat
   | .f64 => fun x => if x.isNaN then 0x7ff8000000000000 else x.toBits.toNat
 
-private def lastValue {α : Type} [OfNat α 0] [Cde.HasScalar α] (C : Cde)
-    (input : C.Arr α) : C.Stm Unit α :=
+private def lastValue {k : Cde.Scalar} (C : Cde)
+    (input : C.Arr (.scalar k)) : C.Stm Unit (.scalar k) :=
   cde {
-    let mut last : α := 0
+    let mut last : .scalar k := 0
     for x in input do last := x
     return last
   }
 
-private def arithmetic {α : Type} [OfNat α 0] [Cde.HasScalar α] (C : Cde)
-    (input : C.Arr α) : C.Stm Unit α :=
+private def arithmetic {k : Cde.Scalar} (C : Cde)
+    (input : C.Arr (.scalar k)) : C.Stm Unit (.scalar k) :=
   cde {
-    let mut acc : α := 0
+    let mut acc : .scalar k := 0
     for x in input do
       if x < acc then acc := acc - x
       else if x == acc then acc := -x
@@ -58,10 +58,10 @@ private def arithmetic {α : Type} [OfNat α 0] [Cde.HasScalar α] (C : Cde)
     return acc
   }
 
-private def divide {α : Type} [OfNat α 0] [Cde.HasScalar α] (C : Cde)
-    (input : C.Arr α) : C.Stm Unit α :=
+private def divide {k : Cde.Scalar} (C : Cde)
+    (input : C.Arr (.scalar k)) : C.Stm Unit (.scalar k) :=
   cde {
-    let mut acc : α := 0
+    let mut acc : .scalar k := 0
     for i in [:C.arrayLen input] do
       if i == 0 then acc := input[i]
       else acc := acc / input[i]
@@ -70,58 +70,53 @@ private def divide {α : Type} [OfNat α 0] [Cde.HasScalar α] (C : Cde)
 
 /-- With x equal to one ulp at 1, the product rounds to 1. Contracting the
 multiplication and subtraction would give a nonzero result. -/
-private def rounding {α : Type} [OfNat α 0] [OfNat α 1] [Cde.HasScalar α] (C : Cde)
-    (input : C.Arr α) : C.Stm Unit α :=
+private def rounding {k : Cde.Scalar} (C : Cde)
+    (input : C.Arr (.scalar k)) : C.Stm Unit (.scalar k) :=
   cde {
-    let mut result : α := 0
+    let mut result : .scalar k := 0
     for x in input do result := (1 + x) * (1 - x) - 1
     return result
   }
 
-private def convertLast {α β : Type} (src : Cde.Scalar α) (dst : Cde.Scalar β)
-    (C : Cde) (input : C.Arr α) : C.Stm Unit β :=
-  letI : Cde.HasScalar α := ⟨src⟩
-  letI : Cde.HasScalar β := ⟨dst⟩
+private def convertLast (src dst : Cde.Scalar)
+    (C : Cde) (input : C.Arr (.scalar src)) : C.Stm Unit (.scalar dst) :=
   cde {
-    let mut last : β := C.lit (dst.ofBits 0)
-    for x in input do last := C.cast β x
+    let mut last : .scalar dst := C.lit (dst.ofBits 0)
+    for x in input do last := C.cast dst x
     return last
   }
 
 /-- The C result retains the destination type, so narrowing the result again cannot hide
 an incorrect cast. Each input/output type pair has its own compiled C signature. -/
-private def checkConversion {α β : Type} [Plausible.Arbitrary (List α)]
-    [Plausible.Shrinkable α] [Repr α] (directory : System.FilePath)
-    (mode : CCall.CompilerMode) (config : Configuration) (src : Cde.Scalar α) (dst : Cde.Scalar β)
-    (fixed : Array (List α)) : IO Nat := do
+private def checkConversion (directory : System.FilePath) (mode : CCall.CompilerMode)
+    (config : Configuration) (src dst : Cde.Scalar) [Plausible.Arbitrary (List src.denote)]
+    [Plausible.Shrinkable src.denote] [Repr src.denote] (fixed : Array (List src.denote)) : IO Nat := do
   let name := s!"cast_{CCde.scalarName (.scalar src)}_to_{CCde.scalarName (.scalar dst)}"
   let compiled ← CCall.compileArray directory mode src dst #[(name, convertLast src dst CCde.backend)]
-  let test : Differential (List α) Nat (CCall.ArrayArgs α) β := {
+  let test : Differential (List src.denote) Nat (CCall.ArrayArgs src.denote) dst.denote := {
     spec := fun xs => xs.getLast? |>.map (src.convert dst) |>.getD (dst.ofBits 0) |> observe dst
     adapter := ⟨CCall.ArrayArgs.ofList 0, Except.ok ∘ observe dst⟩
     invokeMany := compiled.invokeMany }
   let report ← test.run config fixed
   checkReport name compiled (CCall.encodeTyped src) mode config test report
 
-private def targets : List ((β : Type) × Cde.Scalar β) :=
-  [⟨UInt8, .u8⟩, ⟨UInt16, .u16⟩, ⟨UInt32, .u32⟩, ⟨UInt64, .u64⟩,
-   ⟨Int8, .i8⟩, ⟨Int16, .i16⟩, ⟨Int32, .i32⟩, ⟨Int64, .i64⟩,
-   ⟨Float32, .f32⟩, ⟨Float, .f64⟩]
+private def targets : List Cde.Scalar :=
+  [.u8, .u16, .u32, .u64, .i8, .i16, .i32, .i64, .f32, .f64]
 
-private structure Case (α : Type) where
+private structure Case (k : Cde.Scalar) where
   name : String
-  kernel : CCde.backend.Arr α → CCde.backend.Stm Unit α
-  spec : List α → α
-  bits : α → Nat
+  kernel : CCde.backend.Arr (.scalar k) → CCde.backend.Stm Unit (.scalar k)
+  spec : List k.denote → k.denote
+  bits : k.denote → Nat
 
-private def checkFamily {α : Type} [OfNat α 0] [OfNat α 1] [Neg α] [Add α] [Sub α] [Mul α] [Div α]
-    [BEq α] [LT α] [DecidableLT α] [Repr α] [Cde.HasScalar α]
-    (directory : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration)
-    (k : Cde.Scalar α) : IO Nat := do
-  let _ : Plausible.Arbitrary (List α) := ⟨Plausible.Gen.listOf (scalarGen k)⟩
-  let _ : Plausible.Shrinkable α := shrinkScalar k
+private def checkFamily (directory : System.FilePath) (mode : CCall.CompilerMode)
+    (config : Configuration) (k : Cde.Scalar) [OfNat k.denote 0] [OfNat k.denote 1]
+    [Neg k.denote] [Add k.denote] [Sub k.denote] [Mul k.denote] [Div k.denote]
+    [BEq k.denote] [LT k.denote] [DecidableLT k.denote] [Repr k.denote] : IO Nat := do
+  let _ : Plausible.Arbitrary (List k.denote) := ⟨Plausible.Gen.listOf (scalarGen k)⟩
+  let _ : Plausible.Shrinkable k.denote := shrinkScalar k
   let C := CCde.backend
-  let cases : Array (Case α) := #[
+  let cases : Array (Case k) := #[
     ⟨"identity_bits", lastValue C, (·.getLast?.getD 0), k.toBits⟩,
     ⟨"squares", Examples.Strymonas.Benchmarks.Kernel.sumOfSquares C,
       Examples.Strymonas.Benchmarks.Spec.sumOfSquares, observe k⟩,
@@ -133,7 +128,7 @@ private def checkFamily {α : Type} [OfNat α 0] [OfNat α 1] [Neg α] [Add α] 
       fun xs => xs.getLast? |>.map (fun x => (1 + x) * (1 - x) - 1) |>.getD 0, observe k⟩
   let sample := edges k
   let constants := sample.toArray.zipIdx |>.map fun (x, i) =>
-    (s!"literal_{i}", fun _ : C.Arr α => C.ret (C.lit x))
+    (s!"literal_{i}", fun _ : C.Arr (.scalar k) => C.ret (C.lit x))
   let kernels := cases |>.map fun c => (c.name, c.kernel)
   let compiled ← CCall.compileArray directory mode k k (kernels ++ constants)
   let args := constants.zipIdx |>.map fun (_, i) => CCall.ArrayArgs.ofList (cases.size + i) []
@@ -148,11 +143,11 @@ private def checkFamily {α : Type} [OfNat α 0] [OfNat α 1] [Neg α] [Add α] 
     (sample |>.map (fun x => [x]) |>.toArray)
   let mut count := constants.size
   for (c, i) in cases.zipIdx do
-    let test : Differential (List α) Nat (CCall.ArrayArgs α) α :=
+    let test : Differential (List k.denote) Nat (CCall.ArrayArgs k.denote) k.denote :=
       ⟨c.bits ∘ c.spec, ⟨CCall.ArrayArgs.ofList i, .ok ∘ c.bits⟩, compiled.invokeMany⟩
     let report ← test.run config fixed
     count := count + (← checkReport c.name compiled (CCall.encodeTyped k) mode config test report)
-  for ⟨_, dst⟩ in targets do
+  for dst in targets do
     count := count + (← checkConversion directory mode config k dst fixed)
   return count
 

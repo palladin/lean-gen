@@ -38,12 +38,11 @@ private def encodeArray {α : Type} (format : α → String) (xs : Array α) : S
   s!" {xs.size}{values}"
 
 /-- Each scalar travels as its unsigned bit pattern, independent of signedness and precision. -/
-def encodeTyped {α : Type} (k : Cde.Scalar α) (args : Array (ArrayArgs α)) : String :=
+def encodeTyped (k : Cde.Scalar) (args : Array (ArrayArgs k.denote)) : String :=
   args |>.toList |>.map (fun a => s!"{a.kernel}{encodeArray (toString ∘ k.toBits) a.values}\n")
     |> String.join
 
-def encodeArrays {α β : Type} (l : Cde.Scalar α) (r : Cde.Scalar β)
-    (args : Array (PairArgs α β)) : String :=
+def encodeArrays (l r : Cde.Scalar) (args : Array (PairArgs l.denote r.denote)) : String :=
   args |>.toList |>.map (fun a =>
     s!"{a.kernel}{encodeArray (toString ∘ l.toBits) a.left}{encodeArray (toString ∘ r.toBits) a.right}\n")
     |> String.join
@@ -56,17 +55,17 @@ def encodePairs {α : Type} [ToString α] (args : Array (PairArgs α)) : String 
     s!"{a.kernel}{encodeArray toString a.left}{encodeArray toString a.right}\n") |> String.join
 
 /-- Element choices of the original homogeneous, word-returning pair API. -/
-inductive Element : Type → Type
-  | word : Element UInt32
-  | byte : Element UInt8
+inductive Element where
+  | word
+  | byte
 
-def Element.scalar {α : Type} : Element α → Cde.Scalar α
+abbrev Element.scalar : Element → Cde.Scalar
   | .word => .u32
   | .byte => .u8
 
-def Element.base {α : Type} (k : Element α) := Cde.TBase.scalar k.scalar
+def Element.base (k : Element) := Cde.TBase.scalar k.scalar
 
-private def decode {α : Type} (k : Cde.Scalar α) (text : String) : IO (Array α) := do
+private def decode (k : Cde.Scalar) (text : String) : IO (Array k.denote) := do
   let mut result := #[]
   for line in text |>.splitOn "\n" do
     if line.isEmpty then continue
@@ -81,7 +80,7 @@ private structure Parameter where
   typeName : String
   width : Nat
 
-private def parameter {α : Type} (name : String) (k : Cde.Scalar α) : Parameter :=
+private def parameter (name : String) (k : Cde.Scalar) : Parameter :=
   ⟨name, CCde.scalarName (.scalar k), k.width⟩
 
 private def Parameter.reader (p : Parameter) : String :=
@@ -101,7 +100,7 @@ private def Parameter.reader (p : Parameter) : String :=
   "  memcpy(a->saved, a->data, a->n * sizeof *a->data);\n  return 0;\n}\n"
 
 /-- Generate the marshaller from the same scalar witnesses as the kernel signature. -/
-private def mainSource {α : Type} (result : Cde.Scalar α) (params : List Parameter)
+private def mainSource (result : Cde.Scalar) (params : List Parameter)
     (names : Array String) : String :=
   let entries := names.toList |> String.intercalate ", "
   let signature := params |>.map (fun p => s!"size_t, const {p.typeName} *") |> String.intercalate ", "
@@ -158,9 +157,9 @@ private def reserveUnique {α : Type} (create : Nat → IO α) : IO α := do
       | .alreadyExists .. => id := id + 1
       | err => throw err
 
-private def invoke {Args Result : Type} (result : Cde.Scalar Result) (encodeRequest : Array Args → String)
+private def invoke {Args : Type} (result : Cde.Scalar) (encodeRequest : Array Args → String)
     (directory executable : System.FilePath) (mode : CompilerMode)
-    (args : Array Args) : IO (Array Result) := do
+    (args : Array Args) : IO (Array result.denote) := do
   let request ← reserveUnique fun id => do
     let path := directory / s!"call-{id}.txt"
     IO.FS.withFile path .writeNew fun handle => do
@@ -182,9 +181,9 @@ private def invoke {Args Result : Type} (result : Cde.Scalar Result) (encodeRequ
 
 /-- Every handle owns a distinct source and executable under `directory`.
 Failed invocations retain the exact request beside that executable for replay. -/
-private def compileSource {Args Result : Type} (result : Cde.Scalar Result) (directory : System.FilePath) (mode : CompilerMode)
+private def compileSource {Args : Type} (result : Cde.Scalar) (directory : System.FilePath) (mode : CompilerMode)
     (definitions : Array (String × String)) (driver : Array String → String)
-    (encodeRequest : Array Args → String) : IO (Compiled Args Result) := do
+    (encodeRequest : Array Args → String) : IO (Compiled Args result.denote) := do
   if definitions.isEmpty then throw (IO.userError "Cannot compile an empty kernel set")
   IO.FS.createDirAll directory
   let root ← IO.FS.realPath directory
@@ -206,33 +205,35 @@ private def compileSource {Args Result : Type} (result : Cde.Scalar Result) (dir
   return { executable, invokeMany := invoke result encodeRequest runDir executable mode }
 
 def compile (directory : System.FilePath) (mode : CompilerMode)
-    (kernels : Array (String × CCde.backend.Stm Unit UInt32)) : IO Compiled :=
+    (kernels : Array (String × CCde.backend.Stm Unit .u32)) : IO Compiled :=
   let definitions := kernels |>.map fun (name, body) => (name, CCde.render name body)
   compileSource .u32 directory mode definitions (mainSource .u32 [parameter "input" .u32]) encode
 
-def compilePairs {α : Type} [ToString α] (directory : System.FilePath) (mode : CompilerMode)
-    (element : Element α)
-    (kernels : Array (String × Cde.PairKernel α)) :
-    IO (Compiled (PairArgs α)) :=
+def compilePairs (directory : System.FilePath) (mode : CompilerMode)
+    (element : Element)
+    (kernels : Array (String × Cde.PairKernel (.scalar element.scalar))) :
+    IO (Compiled (PairArgs element.scalar.denote)) :=
   let definitions := kernels |>.map fun (name, body) => (name, CCde.renderPair element.base name body)
   compileSource .u32 directory mode definitions
     (mainSource .u32 [parameter "left" element.scalar, parameter "right" element.scalar])
     (encodeArrays element.scalar element.scalar)
 
 /-- Compile kernels sharing an array input type and a scalar result type. -/
-def compileArray {α β : Type} (directory : System.FilePath) (mode : CompilerMode)
-    (input : Cde.Scalar α) (result : Cde.Scalar β)
-    (kernels : Array (String × (CCde.backend.Arr α → CCde.backend.Stm Unit β))) :
-    IO (Compiled (ArrayArgs α) β) :=
+def compileArray (directory : System.FilePath) (mode : CompilerMode)
+    (input result : Cde.Scalar)
+    (kernels : Array (String × (CCde.backend.Arr (.scalar input) →
+      CCde.backend.Stm Unit (.scalar result)))) :
+    IO (Compiled (ArrayArgs input.denote) result.denote) :=
   let definitions := kernels |>.map fun (name, body) => (name, CCde.renderArray input result name body)
   compileSource result directory mode definitions (mainSource result [parameter "input" input])
     (encodeTyped input)
 
 /-- Compile kernels with two independently typed array parameters. -/
-def compileArrays {α β γ : Type} (directory : System.FilePath) (mode : CompilerMode)
-    (l : Cde.Scalar α) (r : Cde.Scalar β) (result : Cde.Scalar γ)
-    (kernels : Array (String × (CCde.backend.Arr α → CCde.backend.Arr β → CCde.backend.Stm Unit γ))) :
-    IO (Compiled (PairArgs α β) γ) :=
+def compileArrays (directory : System.FilePath) (mode : CompilerMode)
+    (l r result : Cde.Scalar)
+    (kernels : Array (String × (CCde.backend.Arr (.scalar l) → CCde.backend.Arr (.scalar r) →
+      CCde.backend.Stm Unit (.scalar result)))) :
+    IO (Compiled (PairArgs l.denote r.denote) result.denote) :=
   let definitions := kernels |>.map fun (name, body) => (name, CCde.renderArrays l r result name body)
   compileSource result directory mode definitions (mainSource result [parameter "left" l, parameter "right" r])
     (encodeArrays l r)

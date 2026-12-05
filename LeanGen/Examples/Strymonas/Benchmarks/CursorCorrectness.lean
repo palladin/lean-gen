@@ -15,7 +15,7 @@ private abbrev here {α σ : Type} : Semantics.Location (α × σ) α :=
   ⟨Prod.fst, fun v s => (v, s.2)⟩
 
 private abbrev outer {α σ τ : Type} (loc : Semantics.Location σ α) :
-    Semantics.Location (τ × σ) α := backend.weakenMut loc
+    Semantics.Location (τ × σ) α := loc.weaken
 
 private abbrev filterAt (xs ys : List UInt32) :=
   Kernel.filterLoop (σ := Nat × Nat × UInt32 × Unit) backend xs.toArray ys.toArray
@@ -33,8 +33,8 @@ private theorem filterAt_correct (xs ys : List UInt32) (i j : Nat) (a : UInt32) 
   by_cases hi : i < xs.length
   · by_cases hj : j < ys.length
     · have hcond : backend.and
-          (backend.indexLt (backend.dref (outer here)) (backend.arrayLen xs.toArray))
-          (backend.indexLt (backend.dref here) (backend.arrayLen ys.toArray))
+          (backend.indexLt (backend.dref (outer here)) (backend.arrayLen (t := .u32) xs.toArray))
+          (backend.indexLt (backend.dref here) (backend.arrayLen (t := .u32) ys.toArray))
           (j, i, a, ()) = some true := by simp [hi, hj]
       have ni : min (i + 1) xs.length = i + 1 := Nat.min_eq_left hi
       have nj : min (j + 1) ys.length = j + 1 := Nat.min_eq_left hj
