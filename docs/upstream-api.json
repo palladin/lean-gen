@@ -955,8 +955,8 @@
   "lean_type_map": {
     "exp": "Exp",
     "stm": "Stm",
-    "mut": "Mut",
-    "arr": "Arr",
+    "mut": "Ty.ptr",
+    "arr": "Ty.array",
     "tbase": "TBase",
     "proc_t": "Proc",
     "ff": "FF"

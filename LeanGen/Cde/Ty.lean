@@ -18,6 +18,7 @@ inductive Dim where
 @[reducible] instance (n : Nat) : OfNat Dim n := ⟨.fixed n⟩
 @[reducible] instance : Coe Nat Dim := ⟨.fixed⟩
 
+/-- Assign a length to each procedure dimension slot for one interpretation. -/
 abbrev Dim.Env := Nat → Nat
 
 abbrev Dim.eval (env : Dim.Env) : Dim → Nat
@@ -28,10 +29,12 @@ mutual
   /-- Object types. A pointer records the lexical region in which its address is valid. -/
   inductive Ty where
     | scalar (kind : Scalar)
+    /-- A length or cursor, represented by `Nat` in Lean and `size_t` in C. -/
     | index
     | bool
     | unit
     | ptr (element : Ty) (home : Region)
+    /-- An element position strictly below its array dimension. -/
     | fin (bound : Dim)
     | array (length : Dim) (element : Ty)
     deriving DecidableEq
