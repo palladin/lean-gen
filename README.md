@@ -70,7 +70,7 @@ With the pinned Lean toolchain and a C compiler installed:
 
 ```sh
 lake build
-lake exe lean-gen-demo  # writes the seven kernels to build/example/kernel.c
+lake exe lean-gen-demo  # writes all 13 example functions to build/example/kernel.c
 lake test              # compiled-C/spec differential tests
 lake test -- 42 160     # choose seed and random sample count
 ```
@@ -80,12 +80,15 @@ paths. Run that executable with the request path as its only argument to replay 
 
 ## Strymonas examples
 
-The [runnable examples](LeanGen/Examples/Strymonas.lean) include filtered squares
-(`ex2`, returning `853`), a shared-producer zip (`sameSt`, returning `24`), and five array
-reductions. Each has a semantic proof and a compiled-C test.
-The [v2.1.1 catalogue](docs/strymonas-v2-examples.json) covers all six
-upstream example directories and all 13 microbenchmarks, with the missing kernels and their
-proposed checks.
+All **11 selected microbenchmarks** have an ordinary Lean spec, a tagless-final kernel,
+an equivalence proof, and a compiled-C differential test. The tests cover the paper’s input
+patterns at reduced sizes, unequal array lengths, take limits inside a row, and byte `255`
+in the two-input decoder. The two closed examples are `ex2` and `sameSt`.
+
+The [catalogue](docs/strymonas-v2-examples.json) maps every row in the paper’s table to
+its input profiles and records the two omitted workloads, `mapsMegamorphic` and
+`filtersMegamorphic`. Our reductions use modular `UInt32` arithmetic. The upstream C
+benchmarks use a signed 64-bit accumulator. [Strymonas benchmark suite](https://arxiv.org/pdf/2412.15768#page=41)
 
 Licensed under the [MIT License](LICENSE). Upstream attribution and license text
 are in [NOTICE](NOTICE).

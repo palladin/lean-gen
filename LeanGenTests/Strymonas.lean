@@ -52,6 +52,8 @@ open Benchmarks.Spec
 
 example : cart [1, 2] [3, 4, 5] = 36 := by decide
 example : dotProduct [1, 2] [3, 4, 5] = 11 := by decide
+/- The release adds each y to the doubled x in flatMapAfterZip. -/
+example : flatMapAfterZipWith [2] [3] = 7 := by decide
 example : flatMapAfterZipWith [1, 2] [3, 4, 5] = 42 := by decide
 example : zipWithAfterFlatMap [1, 2] [3, 4, 5] = 12 := by decide
 example : flatMapTake [1, 2] [3, 4, 5] = 36 := by decide

@@ -1,17 +1,24 @@
 /-! A small implemented fragment of the Strymonas Cde interface.
 
 Names follow upstream concepts using Lean casing. This is not yet a complete
-port: generic base types, rich control flow, mutable arrays, procedures,
+port: signed and floating-point types, guarded for-loops, mutable arrays, procedures,
 and PkCde are tracked in docs/PORTING.md. UInt32 and Nat indexing remain explicit
 prototype extensions, not replacements for upstream's signed `int`.
 
-`σ` describes the local state available at a program point. Introducing a local
-UInt32 extends it to `UInt32 × σ`. Expressions and mutable locations are separate
+`σ` describes the local state available at a program point. Introducing a local of type `α`
+extends it to `α × σ`. Expressions and mutable locations are separate
 categories. Arrays are read-only views. Kernels use these capabilities directly.
 -/
 set_option autoImplicit false
 
 namespace LeanGen
+
+/-- Scalar types used by the implemented object-code fragment. Indices lower to C `size_t`. -/
+inductive Cde.TBase : Type → Type
+  | word : TBase UInt32
+  | byte : TBase UInt8
+  | index : TBase Nat
+  | bool : TBase Bool
 
 structure Cde where
   Exp : Type → Type → Type
@@ -23,6 +30,7 @@ structure Cde where
   index : {σ : Type} → (n : Nat) → (fits : n < USize.size := by
     first | assumption | exact Nat.lt_of_lt_of_le (by decide) USize.le_size) → Exp σ Nat
   add : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
+  sub : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
   mul : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
   /-- Unsigned remainder by a nonzero literal, as used in the Strymonas filters. -/
   modConst : {σ : Type} → Exp σ UInt32 → (divisor : UInt32) →
@@ -31,39 +39,57 @@ structure Cde where
   gt : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ Bool
   logAnd : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ UInt32
   equal : {σ : Type} → Exp σ UInt32 → Exp σ UInt32 → Exp σ Bool
-  arrayLen : {σ : Type} → Arr UInt32 → Exp σ Nat
-  arrayGet' : {σ : Type} → Arr UInt32 → Exp σ Nat → Exp σ UInt32
-  dref : {σ : Type} → Mut σ UInt32 → Exp σ UInt32
-  assign : {σ : Type} → Mut σ UInt32 → Exp σ UInt32 → Stm σ Unit
+  indexMin : {σ : Type} → Exp σ Nat → Exp σ Nat → Exp σ Nat
+  /-- Return `min (rows * cols) limit` without overflowing the target index type. -/
+  indexProductUpTo : {σ : Type} → Exp σ Nat → Exp σ Nat → Exp σ Nat → Exp σ Nat
+  /-- Index quotient with the Lean Nat convention for a zero divisor. -/
+  indexDiv : {σ : Type} → Exp σ Nat → Exp σ Nat → Exp σ Nat
+  /-- Index remainder with the Lean Nat convention for a zero divisor. -/
+  indexMod : {σ : Type} → Exp σ Nat → Exp σ Nat → Exp σ Nat
+  indexLt : {σ : Type} → Exp σ Nat → Exp σ Nat → Exp σ Bool
+  /-- Short-circuit conjunction and disjunction. -/
+  and : {σ : Type} → Exp σ Bool → Exp σ Bool → Exp σ Bool
+  or : {σ : Type} → Exp σ Bool → Exp σ Bool → Exp σ Bool
+  indexEq : {σ : Type} → Exp σ Nat → Exp σ Nat → Exp σ Bool
+  /-- Advance an index by one up to its exclusive end. -/
+  indexNext : {σ : Type} → Exp σ Nat → Exp σ Nat → Exp σ Nat
+  byteIndex : {σ : Type} → Exp σ UInt8 → Exp σ Nat
+  arrayLen : {σ α : Type} → Arr α → Exp σ Nat
+  arrayGet' : {σ α : Type} → Arr α → Exp σ Nat → Exp σ α
+  dref : {σ α : Type} → Mut σ α → Exp σ α
+  assign : {σ α : Type} → Mut σ α → Exp σ α → Stm σ Unit
   unit : {σ : Type} → Stm σ Unit
   seq : {σ α : Type} → Stm σ Unit → Stm σ α → Stm σ α
   if_ : {σ : Type} → Exp σ Bool → Stm σ Unit → Stm σ Unit → Stm σ Unit
-  letL : {σ α : Type} → Exp σ UInt32 → (Exp σ UInt32 → Stm σ α) → Stm σ α
-  newRef : {σ α : Type} → Exp σ UInt32 →
-    (Mut (UInt32 × σ) UInt32 → Stm (UInt32 × σ) α) → Stm σ α
-  weaken : {σ α : Type} → Exp σ α → Exp (UInt32 × σ) α
-  weakenMut : {σ : Type} → Mut σ UInt32 → Mut (UInt32 × σ) UInt32
+  letL : {σ α β : Type} → Exp σ α → (Exp σ α → Stm σ β) → Stm σ β
+  newRef : {σ α β : Type} → Exp σ α → (Mut (α × σ) α → Stm (α × σ) β) → Stm σ β
+  weaken : {σ α τ : Type} → Exp σ α → Exp (τ × σ) α
+  weakenMut : {σ α τ : Type} → Mut σ α → Mut (τ × σ) α
   for_ : {σ : Type} → Exp σ Nat → Exp σ Nat →
     (Exp σ Nat → Stm σ Unit) → Stm σ Unit
+  /-- Reevaluate the condition before each iteration, including the first. -/
+  while_ : {σ : Type} → Exp σ Bool → Stm σ Unit → Stm σ Unit
   ret : {σ α : Type} → Exp σ α → Stm σ α
 
 namespace Cde
 
-variable {σ α : Type}
+/-- A word-returning final kernel over two read-only arrays of the same element type. -/
+abbrev PairKernel (α : Type) := (B : Cde) → B.Arr α → B.Arr α → B.Stm Unit UInt32
+
+variable {σ α β : Type}
 
 /-- Check a host-computed index before constructing the object expression. -/
 def index? (C : Cde) (n : Nat) : Option (C.Exp σ Nat) :=
   if h : n < USize.size then some (C.index n h) else none
 
-/-- Like upstream `array_get`: bind a load before continuing. `arrayGet'` is
-the corresponding raw expression. The current fragment supports UInt32 arrays. -/
-def arrayGet (C : Cde) (input : C.Arr UInt32) (i : C.Exp σ Nat)
-    (body : C.Exp σ UInt32 → C.Stm σ α) : C.Stm σ α :=
+/-- Like upstream `array_get`: bind a load before continuing. -/
+def arrayGet (C : Cde) (input : C.Arr α) (i : C.Exp σ Nat)
+    (body : C.Exp σ α → C.Stm σ β) : C.Stm σ β :=
   C.arrayGet' input i |> (C.letL · body)
 
 /-- Traverse a read-only array with an indexed loop, binding each loaded value. -/
-def forArray (C : Cde) (input : C.Arr UInt32)
-    (body : C.Exp σ UInt32 → C.Stm σ Unit) : C.Stm σ Unit :=
+def forArray (C : Cde) (input : C.Arr α)
+    (body : C.Exp σ α → C.Stm σ Unit) : C.Stm σ Unit :=
   C.for_ (C.index 0) (C.arrayLen input) fun i => C.arrayGet input i body
 
 /-- Add to a mutable variable, evaluating both operands before the assignment. -/

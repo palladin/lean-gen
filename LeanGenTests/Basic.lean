@@ -61,17 +61,32 @@ example (n : Nat) (fits : n < USize.size) :
 
 open Semantics (backend execute)
 
-example : (backend.index 0 |> backend.arrayGet' #[] |> backend.ret |> execute) = none := rfl
+example : (backend.index 0 |> backend.arrayGet' (#[] : Array UInt32) |> backend.ret |> execute) = none := rfl
 
 -- Binding a load evaluates it even when the continuation ignores its value.
-example : (backend.arrayGet #[] (backend.index 0) (fun _ => backend.u32 42 |> backend.ret)
+example : (backend.arrayGet (#[] : Array UInt32) (backend.index 0) (fun _ => backend.u32 42 |> backend.ret)
     |> execute) = none := rfl
 
 /-- Reversed loop bounds skip the out-of-bounds array read. -/
 example :
     (backend.seq
       (backend.for_ (backend.index 3) (backend.index 1) fun i =>
-        backend.arrayGet' #[] i |> (backend.letL · (fun _ => backend.unit)))
+        backend.arrayGet' (#[] : Array UInt32) i |> (backend.letL · (fun _ => backend.unit)))
       (backend.u32 42 |> backend.ret) |> execute) = some 42 := by decide
+
+private abbrev checked : Cde := Semantics.checkedBackend 3
+
+example : checked.while_ (checked.indexLt (checked.index 0) (checked.index 1)) checked.unit () =
+    .error .timeout := rfl
+
+example : checked.while_ (checked.indexLt (checked.index 1) (checked.index 0)) checked.unit () =
+    .ok ((), ()) := rfl
+
+example : checked.while_ (checked.indexLt (checked.index 0) (checked.index 1))
+    (checked.arrayGet (#[] : Array UInt8) (checked.index 0) fun _ => checked.unit) () =
+      .error .outOfBounds := rfl
+
+example : Examples.Strymonas.Benchmarks.Kernel.decoding checked #[0, 0, 0] #[2] () =
+    .ok (3, ()) := rfl
 
 end LeanGen.Tests

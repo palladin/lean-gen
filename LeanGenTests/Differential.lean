@@ -27,7 +27,8 @@ def inputGenerator : Plausible.Gen (List UInt32) :=
 def boundaryInputs : Array (List UInt32) := #[
   [], [0], [1], [1, 2, 3], [6, 7, 8, 9], [4294967295], [2147483648],
   [0, 1, 2, 3, 65535, 65536, 2147483647, 2147483648, 4294967294, 4294967295],
-  List.range 65 |>.map UInt32.ofNat]
+  List.range 65 |>.map UInt32.ofNat,
+  List.range 100 |>.map (fun i => (i % 10).toUInt32)]
 
 /-- The high-level input is a Lean list. Lowering supplies a C array plus length;
 the result is already UInt32, so lifting is the identity. -/
@@ -64,13 +65,14 @@ def naturalProperty (compiled : CCall.Compiled) :
     liftResult := fun raw => raw |>.toNat |> Except.ok }
   invokeMany := compiled.invokeMany
 
-private def checkReport {Input Output : Type} [Repr Input] [Repr Output]
-    (name : String) (compiled : CCall.Compiled) (mode : CCall.CompilerMode) (config : Configuration)
-    (test : Differential Input Output CCall.U32ArrayArgs UInt32)
+private def checkReport {Input Output Args : Type} [Repr Input] [Repr Output]
+    (name : String) (compiled : CCall.Compiled Args) (encodeRequest : Array Args → String)
+    (mode : CCall.CompilerMode) (config : Configuration)
+    (test : Differential Input Output Args UInt32)
     (report : Report Input Output) : IO Nat := do
   if let some failure := report.failure then
     let request := compiled.executable.withFileName "failure.txt"
-    #[failure.input |> test.adapter.lower] |> CCall.encode |> IO.FS.writeFile request
+    #[failure.input |> test.adapter.lower] |> encodeRequest |> IO.FS.writeFile request
     IO.FS.writeFile (compiled.executable.withFileName "failure-details.txt")
       s!"kernel={name}, seed={config.seed}, samples={config.numTests}, mode={mode.name}\n{repr failure}\n"
     throw (IO.userError (s!"{name} disagrees with the Lean spec after {report.shrinks} shrinks" ++
@@ -84,7 +86,7 @@ private def checkNaturalAdapter (compiled : CCall.Compiled) (mode : CCall.Compil
   let report ← test.run config
     #[[], [0], [1, 2, 3, 4], [UInt32.size, UInt32.size + 1, UInt32.size + 2],
       [2 * UInt32.size + 4, 3 * UInt32.size + 6]]
-  checkReport "sum_squares (Nat adapter)" compiled mode config test report
+  checkReport "sum_squares (Nat adapter)" compiled CCall.encode mode config test report
 
 /-- Exercise the new IO comparator and Plausible shrinking against real C using
 a deliberately false spec. An always-off-by-one oracle must fail even on []. -/
@@ -96,6 +98,65 @@ def checkFailureDetection (compiled : CCall.Compiled) : IO Unit := do
     | throw (IO.userError "Differential checker accepted a deliberately false spec")
   unless failure.input.isEmpty && report.shrinks > 0 do
     throw (IO.userError "Differential checker did not shrink the mismatch to []")
+
+/-- Prefixes of the v2.1.1 driver patterns. The right-hand vLo has all ten entries. -/
+private def wordPairInputs : Array (List UInt32 × List UInt32) :=
+  let periodic := fun n => List.range n |>.map (fun i => (i % 10).toUInt32)
+  let ramp := fun n => List.range n |>.map Nat.toUInt32
+  let v := periodic 100
+  let vHi := periodic 40
+  let vLo := periodic 10
+  let vFaZ := ramp 16
+  let vZaF := ramp 32
+  #[(vHi, vLo), (vHi, vHi), (vFaZ, vFaZ), (vZaF, vZaF), (v, vHi), (v, vLo),
+    ([], []), ([], [8]), ([9], []), ([2], [3]), ([1, 2], [3, 4, 5]), ([3, 4, 5], [1, 2]),
+    ([1, 2, 3, 4, 5], [7]), ([8, 9], [0, 5]), ([7, 8, 9], [5, 6]),
+    ([7, 7, 9, 7, 8], [5, 6, 5, 7, 8]), ([0xffffffff, 1], [1, 0xffffffff, 7])]
+
+private def bytePairInputs : Array (List UInt8 × List UInt8) :=
+  let v := List.range 100 |>.map (fun i => (i % 10).toUInt8)
+  #[(v, v), ([], []), ([], [255]), ([255], []), ([0], [1]), ([1], [0]), ([0, 0], [1]),
+    ([254], [255]), ([255], [254]), ([255, 0], [255, 0]), ([0, 254], [255, 0]),
+    ([255, 255, 0], [254, 0, 255]), ([0, 1, 255, 0, 255, 1, 255, 255],
+      [1, 0, 255, 0, 255, 255, 0, 255, 255, 255, 1])]
+
+private def byte : Plausible.Gen UInt8 := do
+  let choice ← Plausible.Gen.choose Nat 0 2 (by decide)
+  if choice.val == 0 then
+    Plausible.Gen.elements [0, 1, 2, 9, 253, 254, 255] (by decide)
+  else Plausible.Arbitrary.arbitrary
+
+/-- Two lists are lowered independently. The executable receives both pointers and both lengths. -/
+def pairProperty {α : Type} (compiled : CCall.Compiled (CCall.PairArgs α))
+    (index : Nat) (spec : List α → List α → UInt32) :
+    Differential (List α × List α) UInt32 (CCall.PairArgs α) UInt32 where
+  spec := fun (xs, ys) => spec xs ys
+  adapter := { lower := CCall.PairArgs.ofLists index, liftResult := .ok }
+  invokeMany := compiled.invokeMany
+
+private def checkPairs {α : Type} [ToString α] [Repr α] [Plausible.Shrinkable α]
+    (directory : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration)
+    (element : CCall.Element α) (generator : Plausible.Gen (List α))
+    (examples : Array (PairExample α)) (inputs : Array (List α × List α)) : IO Nat := do
+  let _ : Plausible.Arbitrary (List α × List α) := ⟨do return (← generator, ← generator)⟩
+  let compiled ← examples |>.map (fun e => (e.name, e.program))
+    |> CCall.compilePairs directory mode element
+  let mut count := 0
+  for (e, i) in examples.zipIdx do
+    let test := pairProperty compiled i e.spec
+    let report ← test.run config inputs
+    count := count + (← checkReport e.name compiled CCall.encodePairs mode config test report)
+  return count
+
+/-- Exercise the same take kernels with budgets that end before or inside the second row. -/
+private def takeFixtures : Array (PairExample UInt32) := Id.run do
+  let mut cases := #[]
+  for limit in ([0, 5] : List USize) do
+    cases := cases.push ⟨s!"flat_map_take_{limit}", Benchmarks.Spec.flatMapTakeUpTo limit.toNat,
+      fun B => Benchmarks.Kernel.flatMapTakeUpTo B (B.index limit.toNat limit.toNat_lt_size)⟩
+    cases := cases.push ⟨s!"zip_flat_flat_{limit}", Benchmarks.Spec.zipFlatFlatUpTo limit.toNat,
+      fun B => Benchmarks.Kernel.zipFlatFlatUpTo B (B.index limit.toNat limit.toNat_lt_size)⟩
+  return cases
 
 def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
   let directory : System.FilePath := "build/differential"
@@ -109,7 +170,7 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
     for (sample, i) in arrayExamples |>.zipIdx do
       let test := arrayProperty compiled i sample.spec
       let checked ← (← test.run config boundaryInputs)
-        |> checkReport sample.name compiled mode config test
+        |> checkReport sample.name compiled CCall.encode mode config test
       count := count + checked
     let closedConfig := { config with numTests := 0 }
     for (sample, i) in closedExamples |>.zipIdx do
@@ -118,9 +179,11 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
         adapter := { lower := fun _ => .ofList (arrayExamples.size + i) [], liftResult := .ok }
         invokeMany := compiled.invokeMany }
       let report ← test.run closedConfig #[()]
-      checkReport sample.name compiled mode closedConfig test report |> discard
+      checkReport sample.name compiled CCall.encode mode closedConfig test report |> discard
+    let words ← checkPairs directory mode config .word inputGenerator (wordPairs ++ takeFixtures) wordPairInputs
+    let bytes ← checkPairs directory mode config .byte (Plausible.Gen.listOf byte) bytePairs bytePairInputs
     let naturalChecked ← checkNaturalAdapter compiled mode { config with seed := seed + 1 }
-    IO.println (s!"{mode.name}: {count} array + {closedExamples.size} closed + " ++
+    IO.println (s!"{mode.name}: {count} unary + {words} word-pair + {bytes} byte-pair + {closedExamples.size} closed + " ++
       s!"{naturalChecked} Nat adapter checks passed (compiled C vs Lean specs, Plausible seed {seed})")
 
 end LeanGenTests

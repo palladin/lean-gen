@@ -19,6 +19,18 @@ private def lastIteration (B : Cde) (hi : Nat) (fits : hi < USize.size) : B.Stm 
   B.withAccumulator (B.u32 0) fun acc =>
     B.for_ lo (B.index hi fits) fun _ => B.addAssign acc (B.u32 1)
 
+/-- Exercise index arithmetic at SIZE_MAX without allocating a large input. -/
+private def indexBoundaries (B : Cde) (input : B.Arr UInt32) : B.Stm Unit UInt32 :=
+  B.withAccumulator (B.u32 0) fun passed =>
+    let largest := B.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
+    let n := B.arrayLen input
+    let zero := B.index 0
+    let check := fun x y => B.if_ (B.indexEq x y) (B.addAssign passed (B.u32 1)) B.unit
+    B.seq (check (B.indexProductUpTo largest n largest) largest) <|
+    B.seq (check (B.indexProductUpTo largest zero largest) zero) <|
+    B.seq (check (B.indexNext largest largest) largest) <|
+    B.seq (check (B.indexDiv n zero) zero) (check (B.indexMod n zero) n)
+
 private def requests (directory : System.FilePath) : IO (Array System.FilePath) := do
   return (← directory.readDir) |>.filterMap fun entry =>
     if entry.fileName |>.startsWith "call-" then some entry.path else none
@@ -60,7 +72,8 @@ def checkCCall (directory : System.FilePath) (mode : CCall.CompilerMode)
     ("count", count C CCde.input, xs |>.length |> UInt32.ofNat),
     ("constant", C.ret (C.u32 42), 42), ("write_only", writeOnly C, 42),
     ("unused_local", Tests.weakened C, 3), ("snapshot", Tests.snapshot C, 3),
-    ("nested", Tests.nested C, 10), ("high_bit", high, 1), ("max_index", last, 1)]
+    ("nested", Tests.nested C, 10), ("high_bit", high, 1), ("max_index", last, 1),
+    ("index_boundaries", indexBoundaries C CCde.input, 5)]
   let fixtures ← cases
     |>.map (fun (name, body, _) => (name, body))
     |> CCall.compile directory mode

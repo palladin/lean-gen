@@ -21,9 +21,7 @@ def arrayExamples : Array (Example (List UInt32)) :=
   let B := CCde.backend
   #[⟨"sum_squares", Benchmarks.Spec.sumOfSquares, Benchmarks.Kernel.sumOfSquares B CCde.input⟩,
     ⟨"sum", Benchmarks.Spec.sum, Benchmarks.Kernel.sum B CCde.input⟩,
-    ⟨"sum_squares_even", Benchmarks.Spec.sumOfSquaresEven, Benchmarks.Kernel.sumOfSquaresEven B CCde.input⟩,
-    ⟨"maps", Benchmarks.Spec.maps, Benchmarks.Kernel.maps B CCde.input⟩,
-    ⟨"filters", Benchmarks.Spec.filters, Benchmarks.Kernel.filters B CCde.input⟩]
+    ⟨"sum_squares_even", Benchmarks.Spec.sumOfSquaresEven, Benchmarks.Kernel.sumOfSquaresEven B CCde.input⟩]
 
 def closedExamples : Array (Example Unit) := #[
   ⟨"ex2", fun _ => Spec.ex2, Kernel.ex2 CCde.backend⟩,
@@ -33,5 +31,30 @@ def kernels : Array (String × CCde.backend.Stm Unit UInt32) :=
   let arrays := arrayExamples |>.map fun e => (e.name, e.program)
   let closed := closedExamples |>.map fun e => (e.name, e.program)
   arrays ++ closed
+
+structure PairExample (α : Type) where
+  name : String
+  spec : List α → List α → UInt32
+  program : Cde.PairKernel α
+
+def wordPairs : Array (PairExample UInt32) :=
+  #[
+    ⟨"cart", Benchmarks.Spec.cart, Benchmarks.Kernel.cart⟩,
+    ⟨"dot_product", Benchmarks.Spec.dotProduct, Benchmarks.Kernel.dotProduct⟩,
+    ⟨"flatmap_after_zipwith", Benchmarks.Spec.flatMapAfterZipWith, Benchmarks.Kernel.flatMapAfterZipWith⟩,
+    ⟨"zipwith_after_flatmap", Benchmarks.Spec.zipWithAfterFlatMap, Benchmarks.Kernel.zipWithAfterFlatMap⟩,
+    ⟨"flat_map_take", Benchmarks.Spec.flatMapTake, Benchmarks.Kernel.flatMapTake⟩,
+    ⟨"zip_filter_filter", Benchmarks.Spec.zipFilterFilter, Benchmarks.Kernel.zipFilterFilter⟩,
+    ⟨"zip_flat_flat", Benchmarks.Spec.zipFlatFlat, Benchmarks.Kernel.zipFlatFlat⟩]
+
+def bytePairs : Array (PairExample UInt8) :=
+  #[⟨"decoding", Benchmarks.Spec.decoding, Benchmarks.Kernel.decoding⟩]
+
+/-- All runnable kernels, rendered with their corresponding C signatures. -/
+def renderKernels : Array String :=
+  let unary := kernels |>.map fun (name, body) => CCde.render name body
+  let words := wordPairs |>.map fun e => CCde.renderPair .word e.name e.program
+  let bytes := bytePairs |>.map fun e => CCde.renderPair .byte e.name e.program
+  unary ++ words ++ bytes
 
 end LeanGen.Examples.Strymonas

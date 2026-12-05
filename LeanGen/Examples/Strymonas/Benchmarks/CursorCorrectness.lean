@@ -1,0 +1,238 @@
+import LeanGen.Semantics
+import LeanGen.Examples.Strymonas.Benchmarks.Spec
+import LeanGen.Examples.Strymonas.Benchmarks.Kernel
+
+/-! Total correctness of the two cursor loops. Filtering decreases the number of unread words.
+Decoding consumes one bit from each remaining decoded suffix on every iteration. -/
+
+set_option autoImplicit false
+
+namespace LeanGen.Examples.Strymonas.Benchmarks
+
+open Semantics (backend)
+
+private abbrev here {α σ : Type} : Semantics.Location (α × σ) α :=
+  ⟨Prod.fst, fun v s => (v, s.2)⟩
+
+private abbrev outer {α σ τ : Type} (loc : Semantics.Location σ α) :
+    Semantics.Location (τ × σ) α := backend.weakenMut loc
+
+private abbrev filterAt (xs ys : List UInt32) :=
+  Kernel.filterLoop (σ := Nat × Nat × UInt32 × Unit) backend xs.toArray ys.toArray
+    (outer (outer here)) (outer here) here
+
+private def filteredSum (xs ys : List UInt32) (a : UInt32) :=
+  xs
+    |>.filter (· > 7)
+    |>.zipWith (· + ·) (ys |>.filter (· > 5))
+    |>.foldl (· + ·) a
+
+private theorem filterAt_correct (xs ys : List UInt32) (i j : Nat) (a : UInt32) :
+    ∃ i' j', filterAt xs ys (j, i, a, ()) =
+      some ((), j', i', filteredSum (xs.drop i) (ys.drop j) a, ()) := by
+  by_cases hi : i < xs.length
+  · by_cases hj : j < ys.length
+    · have hcond : backend.and
+          (backend.indexLt (backend.dref (outer here)) (backend.arrayLen xs.toArray))
+          (backend.indexLt (backend.dref here) (backend.arrayLen ys.toArray))
+          (j, i, a, ()) = some true := by simp [hi, hj]
+      have ni : min (i + 1) xs.length = i + 1 := Nat.min_eq_left hi
+      have nj : min (j + 1) ys.length = j + 1 := Nat.min_eq_left hj
+      by_cases hx : xs[i] > 7
+      · by_cases hy : ys[j] > 5
+        · obtain ⟨u, v, h⟩ := filterAt_correct xs ys (i+1) (j+1) (a + (xs[i]+ys[j]))
+          refine ⟨u, v, ?_⟩
+          apply (Semantics.whileLoop_step _ _ _ (j+1, i+1, a + (xs[i]+ys[j]), ()) hcond ?_).trans
+          · change filterAt xs ys (j+1, i+1, a + (xs[i]+ys[j]), ()) = _
+            simpa only [List.drop_eq_getElem_cons hi, List.drop_eq_getElem_cons hj,
+              filteredSum, List.filter_cons, decide_eq_true hx, decide_eq_true hy,
+              List.zipWith_cons_cons, List.foldl_cons, ↓reduceIte] using h
+          · simp [Cde.arrayGet, Cde.addAssign, Kernel.advance, hi, hj, hx, hy]
+            change some ((), min (j+1) ys.length, min (i+1) xs.length, a + (xs[i]+ys[j]), ()) = _
+            rw [ni, nj]
+        · obtain ⟨u, v, h⟩ := filterAt_correct xs ys i (j+1) a
+          refine ⟨u, v, ?_⟩
+          apply (Semantics.whileLoop_step _ _ _ (j+1, i, a, ()) hcond ?_).trans
+          · change filterAt xs ys (j+1, i, a, ()) = _
+            simpa only [List.drop_eq_getElem_cons hj, filteredSum, List.filter_cons,
+              decide_eq_false hy, Bool.false_eq_true, ↓reduceIte] using h
+          · simp [Cde.arrayGet, Kernel.advance, hi, hj, hx, hy, nj]
+      · obtain ⟨u, v, h⟩ := filterAt_correct xs ys (i+1) j a
+        refine ⟨u, v, ?_⟩
+        apply (Semantics.whileLoop_step _ _ _ (j, i+1, a, ()) hcond ?_).trans
+        · change filterAt xs ys (j, i+1, a, ()) = _
+          simpa only [List.drop_eq_getElem_cons hi, filteredSum, List.filter_cons,
+            decide_eq_false hx, Bool.false_eq_true, ↓reduceIte] using h
+        · simp [Cde.arrayGet, Kernel.advance, hi, hx, ni]
+    · refine ⟨i, j, ?_⟩
+      simp only [List.drop_eq_nil_of_le (Nat.le_of_not_gt hj), filteredSum, List.filter_nil,
+        List.zipWith_nil_right, List.foldl_nil]
+      apply Semantics.whileLoop_stop
+      simp [Kernel.bothInBounds, hi, hj]
+  · refine ⟨i, j, ?_⟩
+    simp only [List.drop_eq_nil_of_le (Nat.le_of_not_gt hi), filteredSum, List.filter_nil,
+      List.zipWith_nil_left, List.foldl_nil]
+    apply Semantics.whileLoop_stop
+    simp [Kernel.bothInBounds, hi]
+termination_by (xs.length - i) + (ys.length - j)
+decreasing_by all_goals omega
+
+theorem zipFilterFilter_correct (xs ys : List UInt32) :
+    Semantics.execute (Kernel.zipFilterFilter backend xs.toArray ys.toArray) =
+      some (Spec.zipFilterFilter xs ys) := by
+  obtain ⟨i, j, h⟩ := filterAt_correct xs ys 0 0 0
+  unfold filterAt at h
+  simp [Semantics.execute, Kernel.zipFilterFilter, Cde.withAccumulator, Kernel.withIndices, h, filteredSum,
+    Spec.zipFilterFilter, Spec.sum]
+
+private def block (b : UInt8) : List Bool :=
+  List.replicate b.toNat false ++ (if b == 255 then [] else [true])
+
+private def width (b : UInt8) := min (b.toNat + 1) 255
+
+private theorem width_pos (b : UInt8) : 0 < width b := by unfold width; omega
+
+private theorem length_block (b : UInt8) : (block b).length = width b := by
+  by_cases h : b = 255
+  · simp only [block, h, beq_self_eq_true, ↓reduceIte, List.append_nil, List.length_replicate]
+    rfl
+  · have ne : b.toNat ≠ 255 := fun eq => h ((UInt8.toNat_inj (a := b) (b := 255)).mp eq)
+    have := b.toNat_lt
+    simp [block, width, h, Nat.min_eq_left (show b.toNat + 1 ≤ 255 by omega)]
+
+private theorem get_block (b : UInt8) (o : Nat) (ho : o < (block b).length) :
+    (block b)[o] = (o == b.toNat) := by
+  apply Option.some.inj
+  rw [← List.getElem?_eq_getElem ho]
+  by_cases h : o < b.toNat
+  · simp [block, List.getElem?_append, h, Nat.ne_of_lt h]
+  · have bound := ho
+    rw [length_block] at bound
+    have eq : o = b.toNat := by unfold width at bound; omega
+    subst o
+    by_cases full : b = 255
+    · have eq : b.toNat = 255 := congrArg UInt8.toNat full
+      unfold width at bound
+      omega
+    · simp [block, full]
+
+/-- The suffix represented by a byte cursor and a bit offset in that byte. -/
+private def bitsRemaining (bytes : List UInt8) (i o : Nat) :=
+  RunLengthEncoding.Spec.decode (bytes.drop i) |>.drop o
+
+/-- A live cursor always points at a bit of its current byte. -/
+private def validOffset (bytes : List UInt8) (i o : Nat) :=
+  ∀ b, bytes[i]? = some b → o < width b
+
+private def nextBit (i o : Nat) (b : UInt8) : Nat × Nat :=
+  if o + 1 = width b then (i + 1, 0) else (i, o + 1)
+
+private theorem bits_cons (bytes : List UInt8) (i o : Nat) (hi : i < bytes.length)
+    (valid : validOffset bytes i o) :
+    let next := nextBit i o bytes[i]
+    validOffset bytes next.1 next.2 ∧
+      bitsRemaining bytes i o = (o == bytes[i].toNat) :: bitsRemaining bytes next.1 next.2 := by
+  have ho := valid bytes[i] (List.getElem?_eq_getElem hi)
+  have bound : o < (block bytes[i]).length := by simpa [length_block] using ho
+  have view : ∀ k, bitsRemaining bytes i k =
+      (block bytes[i] ++ RunLengthEncoding.Spec.decode (bytes.drop (i+1))).drop k := by
+    intro k
+    unfold bitsRemaining
+    rw [List.drop_eq_getElem_cons hi]
+    rfl
+  rw [view o, List.drop_append_of_le_length (Nat.le_of_lt bound), List.drop_eq_getElem_cons bound,
+    get_block, List.cons_append]
+  by_cases last : o + 1 = width bytes[i]
+  · simp only [nextBit, last, ↓reduceIte]
+    constructor
+    · intro b _; exact width_pos b
+    · simp [bitsRemaining, length_block]
+  · simp only [nextBit, last, ↓reduceIte]
+    constructor
+    · intro b hb
+      rw [List.getElem?_eq_getElem hi] at hb
+      cases hb
+      omega
+    · rw [view, List.drop_append_of_le_length (by omega)]
+
+private abbrev decodeAt (xs ys : List UInt8) :=
+  Kernel.decodeLoop (σ := Nat × Nat × Nat × Nat × UInt32 × Unit) backend xs.toArray ys.toArray
+    (outer (outer (outer (outer here)))) (outer (outer (outer here))) (outer (outer here))
+    (outer here) here
+
+private def orCount (xs ys : List Bool) : UInt32 :=
+  UInt32.ofNat ((xs.zipWith (· || ·) ys).count true)
+
+private theorem orCount_cons (x y : Bool) (xs ys : List Bool) :
+    orCount (x :: xs) (y :: ys) = (if x || y then 1 else 0) + orCount xs ys := by
+  cases x <;> cases y <;> simp [orCount, UInt32.ofNat_add, UInt32.add_comm]
+
+private abbrev decodeStepAt (xs ys : List UInt8) :=
+  Kernel.decodeStep (σ := Nat × Nat × Nat × Nat × UInt32 × Unit) backend xs.toArray ys.toArray
+    (outer (outer (outer (outer here)))) (outer (outer (outer here))) (outer (outer here))
+    (outer here) here
+
+private theorem decodeStep_correct (xs ys : List UInt8) (i j u v : Nat) (a : UInt32)
+    (hi : i < xs.length) (hj : j < ys.length)
+    (hu : u < width xs[i]) (hv : v < width ys[j]) :
+    let l := nextBit i u xs[i]
+    let r := nextBit j v ys[j]
+    let hit := (u == xs[i].toNat) || (v == ys[j].toNat)
+    decodeStepAt xs ys (v, u, j, i, a, ()) =
+      some ((), r.2, l.2, r.1, l.1, a + (if hit then 1 else 0), ()) := by
+  have lu : min (u+1) 255 = u+1 := Nat.min_eq_left (by unfold width at hu; omega)
+  have rv : min (v+1) 255 = v+1 := Nat.min_eq_left (by unfold width at hv; omega)
+  have ni : min (i+1) xs.length = i+1 := Nat.min_eq_left hi
+  have nj : min (j+1) ys.length = j+1 := Nat.min_eq_left hj
+  have cap (b : UInt8) : min (width b) 255 = width b := Nat.min_eq_left (Nat.min_le_right _ _)
+  cases leftBit : (u == xs[i].toNat) <;> cases rightBit : (v == ys[j].toNat) <;>
+    by_cases lx : u+1 = width xs[i] <;> by_cases ry : v+1 = width ys[j] <;>
+    simp [-beq_iff_eq, decodeStepAt, Kernel.decodeStep, Kernel.advanceBit, Kernel.advance, Cde.addAssign,
+      hi, hj, lu, rv, ni, nj, ← width.eq_def, nextBit, cap, lx, ry, leftBit, rightBit] <;>
+    simp [rv, nj, cap, lx, ry]
+
+private theorem decodeAt_correct (xs ys : List UInt8) (i j u v : Nat) (a : UInt32)
+    (hu : validOffset xs i u) (hv : validOffset ys j v) :
+    ∃ i' j' u' v', decodeAt xs ys (v, u, j, i, a, ()) =
+      some ((), v', u', j', i', a + orCount (bitsRemaining xs i u) (bitsRemaining ys j v), ()) := by
+  by_cases hi : i < xs.length
+  · by_cases hj : j < ys.length
+    · let l := nextBit i u xs[i]
+      let r := nextBit j v ys[j]
+      let hit := (u == xs[i].toNat) || (v == ys[j].toNat)
+      have ⟨hl, leftBits⟩ := bits_cons xs i u hi hu
+      have ⟨hr, rightBits⟩ := bits_cons ys j v hj hv
+      obtain ⟨ii, jj, uu, vv, h⟩ := decodeAt_correct xs ys l.1 r.1 l.2 r.2
+        (a + (if hit then 1 else 0)) hl hr
+      refine ⟨ii, jj, uu, vv, ?_⟩
+      apply (Semantics.whileLoop_step _ _ _ (r.2, l.2, r.1, l.1, a + (if hit then 1 else 0), ())
+        (by simp [Kernel.bothInBounds, hi, hj])
+        (decodeStep_correct xs ys i j u v a hi hj
+          (hu _ (List.getElem?_eq_getElem hi)) (hv _ (List.getElem?_eq_getElem hj)))).trans
+      change decodeAt xs ys _ = _
+      rw [leftBits, rightBits, orCount_cons, ← UInt32.add_assoc]
+      exact h
+    · refine ⟨i, j, u, v, ?_⟩
+      simp only [bitsRemaining, List.drop_eq_nil_of_le (Nat.le_of_not_gt hj), orCount,
+        RunLengthEncoding.Spec.decode, List.flatMap_nil, List.drop_nil, List.zipWith_nil_right,
+        List.count_nil, show UInt32.ofNat 0 = 0 from rfl, UInt32.add_zero]
+      apply Semantics.whileLoop_stop
+      simp [Kernel.bothInBounds, hi, hj]
+  · refine ⟨i, j, u, v, ?_⟩
+    simp only [bitsRemaining, List.drop_eq_nil_of_le (Nat.le_of_not_gt hi), orCount,
+      RunLengthEncoding.Spec.decode, List.flatMap_nil, List.drop_nil, List.zipWith_nil_left,
+      List.count_nil, show UInt32.ofNat 0 = 0 from rfl, UInt32.add_zero]
+    apply Semantics.whileLoop_stop
+    simp [Kernel.bothInBounds, hi]
+termination_by (bitsRemaining xs i u).length
+decreasing_by rw [leftBits]; exact Nat.lt_succ_self _
+
+theorem decoding_correct (xs ys : List UInt8) :
+    Semantics.execute (Kernel.decoding backend xs.toArray ys.toArray) = some (Spec.decoding xs ys) := by
+  obtain ⟨i, j, u, v, h⟩ := decodeAt_correct xs ys 0 0 0 0 0
+    (fun b _ => width_pos b) (fun b _ => width_pos b)
+  unfold decodeAt at h
+  simp [Semantics.execute, Kernel.decoding, Cde.withAccumulator, Kernel.withIndices, h, bitsRemaining, orCount,
+    Spec.decoding]
+
+end LeanGen.Examples.Strymonas.Benchmarks

@@ -2,7 +2,7 @@
   "release": "v2.1.1",
   "commit": "69e20137a88d7bd44c6ca14158e057efcd9c20e1",
   "source": "https://github.com/strymonas/strymonas-ocaml/tree/69e20137a88d7bd44c6ca14158e057efcd9c20e1",
-  "scope": "Six OCaml release example directories and the separate thirteen-workload microbenchmark suite. The examples and benchmarks trees are identical at the backend inventory revision 3e33fcbc01f91cec58edb3c5f7db1bde3683255c.",
+  "scope": "Six OCaml release example directories and eleven selected workloads from the thirteen upstream microbenchmarks. The examples and benchmarks trees are identical at the backend inventory revision 3e33fcbc01f91cec58edb3c5f7db1bde3683255c.",
   "status": {
     "kernel": "An ordinary Lean spec, a direct final kernel, a semantic equivalence theorem, and a compiled-C/spec check.",
     "spec": "An executable ordinary Lean reference with example checks. The C kernel and its equivalence proof are proposed.",
@@ -77,9 +77,8 @@
         },
         {
           "names": ["bench", "bench_hand"],
-          "status": "spec",
-          "port": "Scan two decoded bit sequences in lockstep and count true results of OR. The ordinary reference is Benchmarks.Spec.decoding.",
-          "needs": "Two byte arrays, independent run cursors, and shortest-input termination.",
+          "status": "kernel",
+          "port": "Benchmarks.Kernel.decoding scans two byte arrays in lockstep with separate bit offsets and counts the true results of OR up to the shorter decoded length.",
           "check": "The two byte arrays in the release give 6."
         },
         {
@@ -200,21 +199,33 @@
   "microbenchmarks": {
     "sources": ["benchmarks/benchmark_abstract.ml", "benchmarks/benchmark_c.ml", "benchmarks/benchmark_strymonas.ml"],
     "lean": "LeanGen/Examples/Strymonas/Benchmarks",
-    "arithmetic": "The Lean variants use modular UInt32. Upstream uses signed integers and its C benchmark uses sum_int_long. Exact upstream arithmetic requires the signed element domain and wider accumulator.",
+    "paper_table": "https://arxiv.org/pdf/2412.15768#page=41",
+    "driver": "https://github.com/strymonas/strymonas-ocaml/blob/69e20137a88d7bd44c6ca14158e057efcd9c20e1/benchmarks/benchmark_strymonas.ml#L45-L85",
+    "input_profiles": {
+      "v":   {"length": 100000000, "value": "i % 10", "test_length": 100},
+      "vHi": {"length": 10000000,  "value": "i % 10", "test_length": 40},
+      "vLo": {"length": 10,        "value": "i % 10", "test_length": 10},
+      "vFaZ": {"length": 10000,    "value": "i",      "test_length": 16},
+      "vZaF": {"length": 10000000, "value": "i",      "test_length": 32}
+    },
+    "upstream_only": [
+      {"paper": "mapsMegamorphic", "upstream": "maps", "inputs": ["v"]},
+      {"paper": "filtersMegamorphic", "upstream": "filters", "inputs": ["v"]}
+    ],
+    "arithmetic": "The Lean variants use modular UInt32 and UInt8 decoder inputs. Upstream C uses signed int array elements and an int64_t accumulator.",
+    "checks": "Each selected workload has an ordinary Lean specification, a final kernel, a universal semantic equivalence theorem and a compiled-C differential test. Plausible generates independent lists. Deterministic fixtures include the listed input patterns at test_length. The take kernels also run with limits 0 and 5.",
     "workloads": [
-      {"upstream": "sum", "lean": "sum", "status": "kernel"},
-      {"upstream": "sumOfSquares", "lean": "sumOfSquares", "status": "kernel"},
-      {"upstream": "sumOfSquaresEven", "lean": "sumOfSquaresEven", "status": "kernel"},
-      {"upstream": "maps", "lean": "maps", "status": "kernel"},
-      {"upstream": "filters", "lean": "filters", "status": "kernel"},
-      {"upstream": "cart", "lean": "cart", "status": "spec", "next": "Sum products in two nested array loops. An empty side yields zero."},
-      {"upstream": "dotProduct", "lean": "dotProduct", "status": "spec", "next": "Use two independent array arguments and the shorter length. Share this loop with the introductory ex_dot example."},
-      {"upstream": "flatMap_after_zipWith", "lean": "flatMapAfterZipWith", "status": "spec", "next": "Zip the first array with itself, then traverse the second array for each sum."},
-      {"upstream": "zipWith_after_flatMap", "lean": "zipWithAfterFlatMap", "status": "spec", "next": "Zip the first array with a nested expansion and stop at either end."},
-      {"upstream": "flat_map_take", "lean": "flatMapTake", "status": "spec", "next": "Carry a shared budget of 20,000,000 across both loops. Check early termination mid-row with a smaller test budget."},
-      {"upstream": "zip_filter_filter", "lean": "zipFilterFilter", "status": "spec", "next": "Advance two independent filter cursors with thresholds 7 and 5."},
-      {"upstream": "zip_flat_flat", "lean": "zipFlatFlat", "status": "spec", "next": "Zip two differently ordered nested traversals, one producing products and one producing differences. The take limit is 200,000,000."},
-      {"upstream": "decoding", "lean": "decoding", "status": "spec", "next": "Use the two-input decoded OR/count kernel from run-length-encoding/rle.ml."}
+      {"paper": "sum", "inputs": ["v"], "upstream": "sum", "lean": "sum", "c": "sum", "status": "kernel"},
+      {"paper": "sumOfSquares", "inputs": ["v"], "upstream": "sumOfSquares", "lean": "sumOfSquares", "c": "sum_squares", "status": "kernel"},
+      {"paper": "sumOfSquaresEven", "inputs": ["v"], "upstream": "sumOfSquaresEven", "lean": "sumOfSquaresEven", "c": "sum_squares_even", "status": "kernel"},
+      {"paper": "cart", "inputs": ["vHi", "vLo"], "upstream": "cart", "lean": "cart", "c": "cart", "status": "kernel"},
+      {"paper": "dotProduct", "inputs": ["vHi", "vHi"], "upstream": "dotProduct", "lean": "dotProduct", "c": "dot_product", "status": "kernel"},
+      {"paper": "flatMapAfterZip", "inputs": ["vFaZ", "vFaZ"], "upstream": "flatMap_after_zipWith", "lean": "flatMapAfterZipWith", "c": "flatmap_after_zipwith", "status": "kernel", "note": "The release adds y to the doubled x. The paper describes multiplication by y. For [2] and [3], the release returns 7."},
+      {"paper": "zipAfterFlatMap", "inputs": ["vZaF", "vZaF"], "upstream": "zipWith_after_flatMap", "lean": "zipWithAfterFlatMap", "c": "zipwith_after_flatmap", "status": "kernel"},
+      {"paper": "flatMapTake", "inputs": ["vHi", "vLo"], "upstream": "flat_map_take", "lean": "flatMapTake", "c": "flat_map_take", "limit": 20000000, "status": "kernel"},
+      {"paper": "zipFilterFilter", "inputs": ["v", "vHi"], "upstream": "zip_filter_filter", "lean": "zipFilterFilter", "c": "zip_filter_filter", "status": "kernel"},
+      {"paper": "zipFlatMapFlatMap", "inputs": ["v", "vLo"], "upstream": "zip_flat_flat", "lean": "zipFlatFlat", "c": "zip_flat_flat", "limit": 200000000, "status": "kernel"},
+      {"paper": "decode", "inputs": ["v", "v"], "upstream": "decoding", "lean": "decoding", "c": "decoding", "status": "kernel", "note": "The driver calls this runLengthDecoding_staged. It counts true bits in the OR of the two decoded inputs."}
     ]
   },
   "upstream_sketches": [
@@ -226,11 +237,11 @@
     {
       "source": "benchmarks/benchmark_abstract.ml#L185-L198",
       "description": "The release also suggests zipping two pairs of filtered inputs, repeating that shape with flat-map, and zipping one filtered input with an inner filtered zip. It mentions longer zipper chains.",
-      "next": "Once independent cursor kernels exist, exercise these shapes on unequal input lengths with empty and sparse inner sequences. The thirteen executable microbenchmarks are listed above."
+      "next": "Once independent cursor kernels exist, exercise these shapes on unequal input lengths with empty and sparse inner sequences."
     }
   ],
   "proposed_order": [
-    "Typed two-array procedures and signed integer arithmetic: dot product, then Cartesian and zip/flat-map reductions.",
+    "Signed int elements and an int64_t accumulator for exact upstream numeric results on the eleven ported microbenchmarks.",
     "Variable-length outputs with written counts: the RLE codec, apples, pair traces and table joins.",
     "Writable windows, index arithmetic and F64: all four sliding-window examples.",
     "F32 sample buffers, typed math calls and byte output: AM radio, then the StreamIt FIR stages and receiver.",

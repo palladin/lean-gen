@@ -15,42 +15,74 @@ abbrev Exp (σ α : Type) := σ → Option α
 abbrev Stm (σ α : Type) := σ → Option (α × σ)
 
 /-- Execute exactly `count` iterations. Bounds are evaluated before entry. -/
-def loop (body : Nat → Stm σ Unit) (start : Nat) : Nat → Stm σ Unit
-  | 0 => fun s => some ((), s)
+def loop {m : Type → Type} [Monad m] (body : Nat → σ → m (Unit × σ)) (start : Nat) :
+    Nat → σ → m (Unit × σ)
+  | 0 => fun s => pure ((), s)
   | count + 1 => fun s => do
       let (_, s') ← body start s
       loop body (start + 1) count s'
 
-/-- Direct state semantics of the final interface. Out-of-bounds array reads
-return `none`; they are not silently assigned a default value. -/
-abbrev backend : Cde where
+/-- Partial semantics for an object-language while loop. The equation also
+supports total-correctness proofs with a decreasing measure. -/
+def whileLoop (condition : Exp σ Bool) (body : Stm σ Unit) (s : σ) : Option (Unit × σ) := do
+  if ← condition s then
+    let (_, next) ← body s
+    whileLoop condition body next
+  else return ((), s)
+partial_fixpoint
+
+theorem whileLoop_step (condition : Exp σ Bool) (body : Stm σ Unit) (s next : σ)
+    (hcond : condition s = some true) (hbody : body s = some ((), next)) :
+    whileLoop condition body s = whileLoop condition body next := by
+  rw [whileLoop.eq_1]
+  simp [hcond, hbody]
+
+theorem whileLoop_stop (condition : Exp σ Bool) (body : Stm σ Unit) (s : σ)
+    (hcond : condition s = some false) : whileLoop condition body s = some ((), s) := by
+  rw [whileLoop.eq_1]
+  simp [hcond]
+
+/-- Both evaluators use the same expression, binding, array, and state semantics. -/
+private abbrev evaluator (m : Type → Type) [Monad m] (read : {β : Type} → Option β → m β)
+    (runWhile : {τ : Type} → Exp τ Bool → (τ → m (Unit × τ)) → τ → m (Unit × τ)) : Cde where
   Exp := Exp
   Mut := Location
   Arr := Array
-  Stm := Stm
+  Stm := fun σ α => σ → m (α × σ)
   u32 x := fun _ => some x
   index i _ := fun _ => some i
   add x y := fun s => do return (← x s) + (← y s)
+  sub x y := fun s => do return (← x s) - (← y s)
   mul x y := fun s => do return (← x s) * (← y s)
   modConst x n _ := fun s => do return (← x s) % n
   gt x y := fun s => do return decide ((← x s) > (← y s))
   logAnd x y := fun s => do return (← x s) &&& (← y s)
   equal x y := fun s => do return (← x s) == (← y s)
+  indexMin x y := fun s => do return min (← x s) (← y s)
+  indexProductUpTo x y k := fun s => do return min ((← x s) * (← y s)) (← k s)
+  indexDiv x y := fun s => do return (← x s) / (← y s)
+  indexMod x y := fun s => do return (← x s) % (← y s)
+  indexLt x y := fun s => do return decide ((← x s) < (← y s))
+  and x y := fun s => do if ← x s then y s else return false
+  or x y := fun s => do if ← x s then return true else y s
+  indexEq x y := fun s => do return (← x s) == (← y s)
+  indexNext x limit := fun s => do return min ((← x s) + 1) (← limit s)
+  byteIndex x := fun s => do return (← x s).toNat
   arrayLen xs := fun _ => some xs.size
   arrayGet' xs i := fun s => do xs[← i s]?
   dref loc := fun s => some (loc.get s)
-  assign loc value := fun s => do return ((), loc.set (← value s) s)
-  unit := fun s => some ((), s)
+  assign loc value := fun s => do return ((), loc.set (← read (value s)) s)
+  unit := fun s => pure ((), s)
   seq first second := fun s => do
     let (_, s') ← first s
     second s'
   if_ condition yes no := fun s => do
-    if ← condition s then yes s else no s
+    if ← read (condition s) then yes s else no s
   letL value body := fun s => do
-    let v ← value s
+    let v ← read (value s)
     body (fun _ => some v) s
   newRef initial body := fun s => do
-    let v ← initial s
+    let v ← read (initial s)
     let (result, (_, outer)) ← body
       { get := Prod.fst, set := fun x state => (x, state.2) } (v, s)
     return (result, outer)
@@ -59,10 +91,40 @@ abbrev backend : Cde where
     { get := fun s => loc.get s.2
       set := fun x s => (s.1, loc.set x s.2) }
   for_ lower upper body := fun s => do
-    let lo ← lower s
-    let hi ← upper s
+    let lo ← read (lower s)
+    let hi ← read (upper s)
     loop (fun i => body (fun _ => some i)) lo (hi - lo) s
-  ret value := fun s => do return (← value s, s)
+  while_ := runWhile
+  ret value := fun s => do return (← read (value s), s)
+
+/-- Unbounded interpretation observed by the equivalence theorems. A successful result
+includes termination and valid reads. Use `checkedBackend` for diagnostic execution. -/
+abbrev backend : Cde := evaluator Option id whileLoop
+
+inductive Fault where
+  | outOfBounds
+  | timeout
+  deriving BEq, Repr, DecidableEq
+
+private def checkedRead {β : Type} : Option β → Except Fault β
+  | some x => .ok x
+  | none => .error .outOfBounds
+
+private def checkedWhile (condition : Exp σ Bool) (body : σ → Except Fault (Unit × σ)) :
+    Nat → σ → Except Fault (Unit × σ)
+  | fuel, s => do
+    if ← checkedRead (condition s) then
+      match fuel with
+      | 0 => throw .timeout
+      | fuel + 1 =>
+        let (_, next) ← body s
+        checkedWhile condition body fuel next
+    else return ((), s)
+
+/-- Diagnostic interpretation. Each while-loop invocation may enter its body up to
+`fuel` times. Bounds errors propagate through nested statements independently of timeout. -/
+abbrev checkedBackend (fuel : Nat) : Cde :=
+  evaluator (Except Fault) checkedRead (fun condition body => checkedWhile condition body fuel)
 
 def execute (program : backend.Stm Unit α) : Option α :=
   program () |>.map Prod.fst
@@ -88,8 +150,8 @@ theorem loop_eq_foldl (input : List α) (body : Nat → Stm σ Unit)
 
 /-- An array traversal implements a pure fold when its element body implements
 the corresponding state update. Each value is bound before the body executes. -/
-theorem forArray_eq_foldl (input : Array UInt32)
-    (body : backend.Exp σ UInt32 → Stm σ Unit) (update : σ → UInt32 → σ)
+theorem forArray_eq_foldl (input : Array α)
+    (body : backend.Exp σ α → Stm σ Unit) (update : σ → α → σ)
     (hbody : ∀ x s, body (fun _ => some x) s = some ((), update s x)) (s : σ) :
     backend.forArray input body s = some ((), input |>.foldl update s) := by
   change loop (fun i => backend.arrayGet input (fun _ => some i) body)

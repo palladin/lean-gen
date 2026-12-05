@@ -164,7 +164,7 @@
       "signature": "bool exp -> bool exp -> bool exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L48",
       "lean_name": "and",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -174,7 +174,7 @@
       "signature": "bool exp -> bool exp -> bool exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L49",
       "lean_name": "or",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -324,7 +324,7 @@
       "signature": "bool exp -> unit stm -> unit stm",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L81",
       "lean_name": "while_",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",

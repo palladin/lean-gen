@@ -1,0 +1,162 @@
+import LeanGen.Semantics
+import LeanGen.Examples.Strymonas.Benchmarks.Spec
+import LeanGen.Examples.Strymonas.Benchmarks.Kernel
+
+/-! Folds over nested loops and proofs relating row-major array indices to the list specifications. -/
+
+set_option autoImplicit false
+
+namespace LeanGen.Examples.Strymonas.Benchmarks
+
+open Semantics (backend)
+open Kernel (Acc)
+
+private def rows (f : UInt32 → UInt32 → UInt32) (xs ys : List UInt32) :=
+  xs |>.flatMap fun x => ys |>.map (f x)
+
+private theorem length_rows (f : UInt32 → UInt32 → UInt32) (xs ys : List UInt32) :
+    (rows f xs ys).length = xs.length * ys.length := by
+  induction xs with
+  | nil => simp [rows]
+  | cons x xs ih => simpa [rows, Nat.succ_mul, Nat.add_comm] using ih
+
+private def combine {α β γ : Type} (f : α → β → γ) (x : Option α) (y : Option β) : Option γ := do
+  return f (← x) (← y)
+
+private theorem get_zip {α β γ : Type} (f : α → β → γ) (xs : List α) (ys : List β) (i : Nat) :
+    (xs.zipWith f ys)[i]? = combine f xs[i]? ys[i]? := by
+  rw [List.getElem?_zipWith]
+  cases xs[i]? <;> cases ys[i]? <;> rfl
+
+private theorem get_rows (f : UInt32 → UInt32 → UInt32) (xs ys : List UInt32) (i : Nat) :
+    (rows f xs ys)[i]? = combine f xs[i / ys.length]? ys[i % ys.length]? := by
+  cases ys with
+  | nil => induction xs <;> simp_all [rows, combine]
+  | cons y ys =>
+    let width := (y :: ys).length
+    have pos : 0 < width := Nat.zero_lt_succ _
+    induction xs generalizing i with
+    | nil => simp [rows, combine]
+    | cons x xs ih =>
+      change ((List.map (f x) (y :: ys)) ++ rows f xs (y :: ys))[i]? =
+        combine f (x :: xs)[i / width]? (y :: ys)[i % width]?
+      rw [List.getElem?_append, List.length_map]
+      split
+      · rename_i h
+        rw [Nat.div_eq_of_lt h, Nat.mod_eq_of_lt h, List.getElem?_map]
+        cases (y :: ys)[i]? <;> rfl
+      · rename_i h
+        obtain ⟨j, rfl⟩ : ∃ j, i = j + width := ⟨i - width, by omega⟩
+        rw [Nat.add_div_right _ pos, Nat.add_mod_right, List.getElem?_cons_succ]
+        simpa [width] using ih j
+
+private theorem sumIndices_correct (values : List UInt32) (count : backend.Exp Acc Nat)
+    (value : backend.Exp Acc Nat → backend.Exp Acc UInt32)
+    (hlen : ∀ s, count s = some values.length)
+    (hget : ∀ i x s, values[i]? = some x → value (fun _ => some i) s = some x) :
+    Semantics.execute (Kernel.sumIndices backend count value) = some (Spec.sum values) := by
+  unfold Kernel.sumIndices Semantics.execute
+  rw [Semantics.withAccumulator_eq_some 0 _ () () (Spec.sum values) ?_]
+  · rfl
+  let loc : Semantics.Location Acc UInt32 := ⟨Prod.fst, fun v s => (v, s.2)⟩
+  let body := fun i => backend.addAssign loc (value (fun _ => some i))
+  change ((count (0, ())).bind fun n => Semantics.loop body 0 (n - 0) (0, ())) = _
+  rw [hlen]
+  let update := fun (s : Acc) (x : UInt32) => (s.1 + x, s.2)
+  have loop := Semantics.loop_eq_foldl values body update (fun i x s h => by
+    simp [body, loc, Cde.addAssign, hget i x s h, update]) values 0 (0, ()) (by simp)
+  have hfold := List.foldl_hom (fun a : UInt32 => (a, ())) (g₁ := (· + ·))
+    (g₂ := update) (l := values) (init := 0) (by intros; rfl)
+  simpa [hfold, Spec.sum] using loop
+
+private theorem sumRows_correct (xs ys : List UInt32) (f : UInt32 → UInt32 → UInt32)
+    (op : backend.Exp Acc UInt32 → backend.Exp Acc UInt32 → backend.Exp Acc UInt32)
+    (hop : ∀ x y s, op (fun _ => some x) (fun _ => some y) s = some (f x y)) :
+    Semantics.execute (Kernel.sumRows backend xs.toArray ys.toArray op) =
+      some (Spec.sum (rows f xs ys)) := by
+  let row := fun a x => ys |>.foldl (fun z y => z + f x y) a
+  change Semantics.execute (backend.withAccumulator _ _) = _
+  unfold Semantics.execute
+  rw [Semantics.withAccumulator_eq_some 0 _ () () (xs |>.foldl row 0) ?_]
+  · simp [row, rows, Spec.sum, List.foldl_flatMap, List.foldl_map]
+  let update := fun (s : Acc) x => (row s.1 x, s.2)
+  let loc : Semantics.Location Acc UInt32 := ⟨Prod.fst, fun v s => (v, s.2)⟩
+  let step := fun x y => backend.addAssign loc (op x y)
+  have outer := Semantics.forArray_eq_foldl xs.toArray
+    (fun x => backend.forArray ys.toArray (step x)) update ?_ (0, ())
+  · have hfold := List.foldl_hom (fun a : UInt32 => (a, ())) (g₁ := row) (g₂ := update)
+      (l := xs) (init := 0) (by intros; rfl)
+    simpa only [List.foldl_toArray, hfold] using outer
+  intro x s
+  let inner := fun (s : Acc) y => (s.1 + f x y, s.2)
+  have loop := Semantics.forArray_eq_foldl ys.toArray (step (fun _ => some x)) inner (fun y st => by
+    simp [step, loc, Cde.addAssign, hop, inner]) s
+  have hfold := List.foldl_hom (fun a : UInt32 => (a, s.2)) (g₁ := fun z y => z + f x y)
+    (g₂ := inner) (l := ys) (init := s.1) (by intros; rfl)
+  simpa only [List.foldl_toArray, hfold, update, row] using loop
+
+theorem cart_correct (xs ys : List UInt32) :
+    Semantics.execute (Kernel.cart backend xs.toArray ys.toArray) = some (Spec.cart xs ys) :=
+  sumRows_correct xs ys (· * ·) _ (by intros; rfl)
+
+theorem flatMapAfterZipWith_correct (xs ys : List UInt32) :
+    Semantics.execute (Kernel.flatMapAfterZipWith backend xs.toArray ys.toArray) =
+      some (Spec.flatMapAfterZipWith xs ys) := by
+  simpa [Kernel.flatMapAfterZipWith, HAdd.hAdd, Add.add, Spec.flatMapAfterZipWith,
+    List.zipWith_self, List.flatMap_map, rows] using
+    sumRows_correct xs ys (fun x y => y + (x + x))
+      (fun x y => backend.add y (backend.add x x)) (by intros; rfl)
+
+theorem dotProduct_correct (xs ys : List UInt32) :
+    Semantics.execute (Kernel.dotProduct backend xs.toArray ys.toArray) = some (Spec.dotProduct xs ys) := by
+  apply sumIndices_correct (xs.zipWith (· * ·) ys)
+  · simp [List.length_zipWith]
+  · intro i x s h
+    simpa [get_zip, combine, HMul.hMul, Mul.mul] using h
+
+theorem zipWithAfterFlatMap_correct (xs ys : List UInt32) :
+    Semantics.execute (Kernel.zipWithAfterFlatMap backend xs.toArray ys.toArray) =
+      some (Spec.zipWithAfterFlatMap xs ys) := by
+  apply sumIndices_correct (xs.zipWith (· + ·) (rows (fun x y => y + x) xs ys))
+  · simp only [List.length_zipWith, length_rows, List.size_toArray, Nat.min_comm]
+    intro s
+    rfl
+  · intro i x s h
+    rw [get_zip, get_rows] at h
+    cases hx : xs[i / ys.length]? <;> cases hy : ys[i % ys.length]? <;>
+      simp_all [Kernel.atPair, combine, HAdd.hAdd, Add.add]
+
+theorem flatMapTakeUpTo_correct (limit : Nat) (xs ys : List UInt32) :
+    Semantics.execute (Kernel.flatMapTakeUpTo backend (fun _ => some limit) xs.toArray ys.toArray) =
+      some (Spec.flatMapTakeUpTo limit xs ys) := by
+  apply sumIndices_correct ((rows (· * ·) xs ys).take limit)
+  · simp only [List.length_take, length_rows, Nat.min_comm, List.size_toArray]
+    intro s
+    rfl
+  · intro i x s h
+    rw [List.getElem?_take] at h
+    split at h <;> simp_all [Kernel.atPair, get_rows, combine, HMul.hMul, Mul.mul]
+
+theorem flatMapTake_correct (xs ys : List UInt32) :
+    Semantics.execute (Kernel.flatMapTake backend xs.toArray ys.toArray) = some (Spec.flatMapTake xs ys) :=
+  flatMapTakeUpTo_correct _ xs ys
+
+theorem zipFlatFlatUpTo_correct (limit : Nat) (xs ys : List UInt32) :
+    Semantics.execute (Kernel.zipFlatFlatUpTo backend (fun _ => some limit) xs.toArray ys.toArray) =
+      some (Spec.zipFlatFlatUpTo limit xs ys) := by
+  apply sumIndices_correct (rows (· * ·) xs ys
+    |>.zipWith (· + ·) (rows (· - ·) ys xs) |>.take limit)
+  · simp only [List.length_take, List.length_zipWith, length_rows, Nat.mul_comm ys.length,
+      Nat.min_self, Nat.min_comm, List.size_toArray]
+    intro s
+    rfl
+  · intro i x s h
+    rw [List.getElem?_take] at h
+    split at h <;> simp_all [Kernel.atPair, get_zip, get_rows, combine, HAdd.hAdd, Add.add,
+      HMul.hMul, Mul.mul, HSub.hSub, Sub.sub]
+
+theorem zipFlatFlat_correct (xs ys : List UInt32) :
+    Semantics.execute (Kernel.zipFlatFlat backend xs.toArray ys.toArray) = some (Spec.zipFlatFlat xs ys) :=
+  zipFlatFlatUpTo_correct _ xs ys
+
+end LeanGen.Examples.Strymonas.Benchmarks
