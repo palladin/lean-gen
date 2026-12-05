@@ -7,9 +7,7 @@ namespace LeanGen.Semantics
 variable {σ α : Type} {t : Cde.Ty}
 
 /-- A location is a state projection and update, not an object expression. -/
-structure Location (σ α : Type) where
-  get : σ → α
-  set : α → σ → σ
+abbrev Location := Cde.Location
 
 /-- Access an outer local after a new local has extended the state. -/
 abbrev Location.weaken {τ : Type} (loc : Location σ α) : Location (τ × σ) α :=
@@ -24,8 +22,10 @@ inductive Fault where
   | diverged
   deriving BEq, Repr, DecidableEq
 
-abbrev Exp (σ : Type) (t : Cde.Ty) := σ → Except Fault t.denote
-abbrev Stm (σ : Type) (t : Cde.Ty) := σ → Except Fault (t.denote × σ)
+abbrev ExpIn (env : Cde.Extent.Env) (σ : Type) (t : Cde.Ty) := σ → Except Fault (t.denoteIn env)
+abbrev StmIn (env : Cde.Extent.Env) (σ : Type) (t : Cde.Ty) := σ → Except Fault (t.denoteIn env × σ)
+abbrev Exp := ExpIn (fun _ => 0)
+abbrev Stm := StmIn (fun _ => 0)
 
 @[simp] theorem bind_ok {β : Type} (x : α) (f : α → Except Fault β) :
     (Except.ok x >>= f) = f x := rfl
@@ -105,7 +105,7 @@ abbrev scalarNum (k : Cde.Scalar) : Cde.Num Cde.Ty.denote k :=
   | .int .i8 | .int .i16 | .int .i32 | .int .i64
   | .f32 | .f64 => nativeNum _
 
-private abbrev evalNum {σ : Type} (k : Cde.Scalar) : Cde.Num (Exp σ) k where
+private abbrev evalNum (env : Cde.Extent.Env) {σ : Type} (k : Cde.Scalar) : Cde.Num (ExpIn env σ) k where
   lit x _ := .ok x
   neg x s := do return (scalarNum k).neg (← x s)
   add x y s := do return (scalarNum k).add (← x s) (← y s)
@@ -120,14 +120,25 @@ private abbrev evalNum {σ : Type} (k : Cde.Scalar) : Cde.Num (Exp σ) k where
 abbrev readElement (value : Option α) : Except Fault α :=
   value.elim (.error .outOfBounds) .ok
 
+/-- Evaluate aggregate initializer leaves in row-major order. -/
+def evalInitializer {env : Cde.Extent.Env} {u : Cde.Ty} (s : σ) :
+    Cde.Initializer (ExpIn env σ) u → Except Fault (u.denoteIn env)
+  | @Cde.Initializer.value _ _ _ x => x s
+  | .array elements => Vector.ofFnM fun i => evalInitializer s (elements i)
+
+/-- Selecting an array element yields a lens into the original vector. -/
+def elementLocation {n : Nat} (array : Location σ (Vector α n)) (i : Fin n) :
+    Location σ α where
+  get s := (array.get s)[i]
+  set x s := array.set ((array.get s).set i x) s
+
 /-- Both evaluators use the same expression, binding, array, and state semantics. -/
-private abbrev evaluator
+private abbrev evaluator (env : Cde.Extent.Env)
     (runWhile : {τ : Type} → Exp τ .bool → Stm τ .unit → Stm τ .unit) : Cde where
-  Exp := Exp
-  Mut := fun σ t => Location σ t.denote
-  Arr := fun t => Array t.denote
-  Stm := Stm
-  num k {_} := evalNum k
+  sizes := env
+  Exp := ExpIn env
+  Stm := StmIn env
+  num k {_} := evalNum env k
   convert src dst x s := x s |> Functor.map (src.convert dst)
   index i _ := fun _ => .ok i
   modConst x n _ := fun s => do return (← x s) % n
@@ -142,12 +153,29 @@ private abbrev evaluator
   indexEq x y := fun s => do return (← x s) == (← y s)
   indexNext x limit := fun s => do return min ((← x s) + 1) (← limit s)
   byteIndex x := fun s => do return (← x s).toNat
-  arrayLen xs := fun _ => .ok xs.size
-  arrayGet' xs i := fun s => do
-    let index ← i s
-    readElement xs[index]?
-  dref loc := fun s => .ok (loc.get s)
-  assign loc value := fun s => do return ((), loc.set (← value s) s)
+  indexBound i bound := fun s => do
+    let x ← i s
+    if x < (← bound s) then return x else throw .outOfBounds
+  indexSpan lo hi extent := fun s => do
+    let start ← lo s
+    let stop ← hi s
+    if start ≤ stop ∧ stop ≤ (← extent s) then return stop - start else throw .outOfBounds
+  indexMulAdd a b c limit := fun s => do
+    let x := (← a s) * (← b s) + (← c s)
+    if x ≤ (← limit s) then return x else throw .outOfBounds
+  extent n := fun _ => .ok (n.eval env)
+  fin i := fun _ => .ok i
+  checkFin n i := fun s => do
+    let j ← i s
+    if h : j < n.eval env then return ⟨j, h⟩ else throw .outOfBounds
+  forFin n body := fun s => loop (fun i state =>
+    if h : i < n.eval env then body (fun _ => .ok ⟨i, h⟩) state else throw .outOfBounds) 0 (n.eval env) s
+  arrayGet' xs i := fun s => do return (← xs s)[← i s]
+  borrow {_ t _} path here p := fun s => do
+    return cast (congrArg (fun σ => Location σ (t.denoteIn env)) here.denotes.symm) (path.location (← p s))
+  load p := fun s => do return (Cde.Suffix.location inferInstance (← p s)).get s
+  store p x := fun s => do return ((), (Cde.Suffix.location inferInstance (← p s)).set (← x s) s)
+  elementAddr p i := fun s => do return elementLocation (← p s) (← i s)
   unit := fun s => pure ((), s)
   seq first second := fun s => do
     let (_, s') ← first s
@@ -157,13 +185,19 @@ private abbrev evaluator
   letL value body := fun s => do
     let v ← value s
     body (fun _ => .ok v) s
-  newRef initial body := fun s => do
+  newRef {_ t _} _ _ _ r initial body := fun s => do
     let v ← initial s
-    let (result, (_, outer)) ← body
-      { get := Prod.fst, set := fun x state => (x, state.2) } (v, s)
+    let loc : Location _ (t.denoteIn env) := ⟨Prod.fst, fun x state => (x, state.2)⟩
+    let (result, (_, outer)) ← body (fun _ => .ok (cast
+      (congrArg (fun σ => Location σ (t.denoteIn env)) r.denotes.symm) loc)) (v, s)
+    return (result, outer)
+  newArray {_ t _ n} _ _ _ r _ initial body := fun s => do
+    let v ← evalInitializer s initial
+    let loc : Location _ (Vector (t.denoteIn env) n) := ⟨Prod.fst, fun x state => (x, state.2)⟩
+    let (result, (_, outer)) ← body (fun _ => .ok (cast
+      (congrArg (fun σ => Location σ (Vector (t.denoteIn env) n)) r.denotes.symm) loc)) (v, s)
     return (result, outer)
   weaken value := fun s => value s.2
-  weakenMut loc := loc.weaken
   for_ lower upper body := fun s => do
     let lo ← lower s
     let hi ← upper s
@@ -173,7 +207,31 @@ private abbrev evaluator
 
 /-- Unbounded interpretation used by the equivalence theorems. A successful result
 includes termination and valid reads. -/
-abbrev backend : Cde := evaluator whileLoop
+abbrev backendWith (env : Cde.Extent.Env) : Cde := evaluator env whileLoop
+abbrev backend : Cde := backendWith (fun _ => 0)
+
+/-- Embed a native array as an expression with its exact size. -/
+abbrev array (xs : Array t.denote) : backend.Exp σ (.array (.fixed xs.size) t) :=
+  fun _ => .ok xs.toVector
+
+abbrev localOf [r : Cde.RegionOf backend.sizes σ] (x : Location σ t.denote) : Cde.Local backend σ t :=
+  ⟨r.region, r.denotes.symm ▸ .here, fun _ => .ok (cast (congrArg (fun s => Location s t.denote) r.denotes.symm) x)⟩
+
+/-- A raw cursor checked against an input gives exactly Lean's ordinary optional lookup. -/
+@[simp] theorem getAtIndex_const (xs : Array t.denote) (i : Nat) (s : σ) :
+    backend.getAtIndex (array (t := t) xs) (fun _ => .ok i) s = readElement xs[i]? := by
+  by_cases h : i < xs.size <;> simp [Cde.getAtIndex, array, Cde.Extent.eval, h, readElement] <;> rfl
+
+@[simp] theorem getAtIndex_array (xs : Array t.denote) (idx : Exp σ .index) (s : σ) :
+    backend.getAtIndex (array (t := t) xs) idx s = (do let i ← idx s; readElement xs[i]?) := by
+  cases h : idx s with
+  | error e => simp [Cde.getAtIndex, array, h]
+  | ok i =>
+    have eq := getAtIndex_const (t := t) xs i s
+    simpa [Cde.getAtIndex, array, h] using eq
+
+@[simp] theorem weaken_array {τ : Type} (xs : Array t.denote) :
+    backend.weaken (τ := τ) (array (σ := σ) (t := t) xs) = array xs := rfl
 
 section
 variable {σ : Type} {k : Cde.Scalar}
@@ -222,11 +280,14 @@ private def checkedWhile (condition : Exp σ .bool) (body : Stm σ .unit) : Nat 
 /-- Diagnostic interpretation. Each while-loop invocation may enter its body up to
 `fuel` times. Bounds errors propagate through nested statements independently of timeout. -/
 abbrev checkedBackend (fuel : Nat) : Cde :=
-  evaluator (fun condition body => checkedWhile condition body fuel)
+  evaluator (fun _ => 0) (fun condition body => checkedWhile condition body fuel)
 
 /-- Run a closed statement and return its value or its first fault. -/
 def execute (program : Stm Unit t) : Except Fault t.denote :=
   program () |> Functor.map Prod.fst
+
+def executeWith (env : Cde.Extent.Env) {u : Cde.Ty} (program : StmIn env Unit u) :
+    Except Fault (u.denoteIn env) := (program ()).map Prod.fst
 
 /-- A reusable loop rule: a successful indexed body implements a pure fold.
 The premise covers reads only when the corresponding element exists. -/
@@ -249,25 +310,51 @@ theorem loop_eq_foldl (input : List α) (body : Nat → Stm σ .unit)
 
 /-- An array traversal implements a pure fold when its element body implements
 the corresponding state update. Each value is bound before the body executes. -/
-theorem forArray_eq_foldl (input : Array t.denote)
+theorem forArray_eq_foldl [Cde.ByValue t] (input : Array t.denote)
     (body : backend.Exp σ t → Stm σ .unit) (update : σ → t.denote → σ)
     (hbody : ∀ x s, body (fun _ => .ok x) s = .ok ((), update s x)) (s : σ) :
-    backend.forArray (t := t) input body s = .ok ((), input |>.foldl update s) := by
-  change loop (fun i => backend.arrayGet (t := t) input (fun _ => .ok i) body)
-    0 input.size s = _
+    backend.forArray (array (t := t) input) body s = .ok ((), input |>.foldl update s) := by
+  change loop _ 0 input.size s = _
   rw [← Array.foldl_toList]
-  apply loop_eq_foldl (input |>.toList) _ update ?_ (input |>.toList) 0 s (by simp)
+  apply loop_eq_foldl input.toList _ update ?_ input.toList 0 s (by simp)
   intro i x state hx
   rw [Array.getElem?_toList] at hx
-  simpa [Cde.arrayGet, hx] using hbody x state
+  obtain ⟨hi, he⟩ := Array.getElem?_eq_some_iff.mp hx
+  simp [Cde.Extent.eval, hi]
+  change body (fun _ => .ok input[i]) state = _
+  rw [he]
+  exact hbody x state
+
+private theorem sameLocation {α a b : Type} (eq : a = b) (x : Location b α) :
+    (eq.symm ▸ (Cde.Suffix.here : Cde.Suffix b b) : Cde.Suffix a b).location
+      (cast (congrArg (fun s => Location s α) eq.symm) x) = x := by cases eq; rfl
+
+@[simp] theorem dref_localOf [r : Cde.RegionOf backend.sizes σ] [Cde.ByValue t]
+    (x : Location σ t.denote) (s : σ) : backend.dref (localOf x) s = .ok (x.get s) := by
+  change .ok ((Cde.Suffix.location _ _).get s) = Except.ok (ε := Fault) _
+  rw [sameLocation r.denotes x]
+
+@[simp] theorem assign_localOf [r : Cde.RegionOf backend.sizes σ] [Cde.ByValue t]
+    (x : Location σ t.denote) (v : Exp σ t) (s : σ) :
+    backend.assign (localOf x) v s = (do let a ← v s; return ((), x.set a s)) := by
+  change (do let a ← v s; pure ((), (Cde.Suffix.location _ _).set a s)) = _
+  rw [sameLocation r.denotes x]
 
 /-- A successful accumulator body returns its final local value and outer state. -/
-theorem withAccumulator_eq_ok (initial : t.denote)
-    (body : backend.Mut (t.denote × σ) t → Stm (t.denote × σ) .unit)
+theorem withAccumulator_eq_ok [Cde.ByValue t] [Cde.Live σ backend.sizes t] [Cde.RegionOf backend.sizes (t.denote × σ)] (initial : t.denote)
+    (body : Cde.Local backend (t.denote × σ) t → Stm (t.denote × σ) .unit)
     (s s' : σ) (result : t.denote)
-    (hbody : body { get := Prod.fst, set := fun value state => (value, state.2) }
+    (hbody : body (localOf ⟨Prod.fst, fun value state => (value, state.2)⟩)
       (initial, s) = .ok ((), (result, s'))) :
     backend.withAccumulator (t := t) (fun _ => .ok initial) body s = .ok (result, s') := by
-  simp [Cde.withAccumulator, hbody]
+  let loc : Location (t.denote × σ) t.denote := ⟨Prod.fst, fun v st => (v, st.2)⟩
+  change (do
+    let out ← (do
+      let step ← body (localOf loc) (initial, s)
+      let v ← backend.dref (localOf loc) step.2
+      return (v, step.2))
+    pure (out.1, out.2.2)) = _
+  rw [show body (localOf loc) (initial, s) = _ from hbody]
+  simp [loc]
 
 end LeanGen.Semantics

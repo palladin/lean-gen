@@ -4,22 +4,64 @@ set_option autoImplicit false
 
 namespace LeanGen.Cde
 
-/-- The result types of object expressions and statements. -/
-inductive Ty where
-  | scalar (kind : Scalar)
-  | index
-  | bool
-  | unit
-  deriving DecidableEq
+/-- A typed projection into shared storage. Copies of a location access the same cell. -/
+structure Location (σ α : Type) where
+  get : σ → α
+  set : α → σ → σ
+
+/-- An array dimension is fixed by the generator or bound by the procedure signature. -/
+inductive Extent where
+  | fixed (size : Nat)
+  | param (slot : Nat)
+  deriving DecidableEq, Repr
+
+@[reducible] instance (n : Nat) : OfNat Extent n := ⟨.fixed n⟩
+@[reducible] instance : Coe Nat Extent := ⟨.fixed⟩
+
+abbrev Extent.Env := Nat → Nat
+
+abbrev Extent.eval (env : Extent.Env) : Extent → Nat
+  | .fixed n => n
+  | .param i => env i
+
+mutual
+  /-- Object types. A pointer records the lexical region in which its address is valid. -/
+  inductive Ty where
+    | scalar (kind : Scalar)
+    | index
+    | bool
+    | unit
+    | ptr (element : Ty) (home : Region)
+    | fin (bound : Extent)
+    | array (length : Extent) (element : Ty)
+    deriving DecidableEq
+
+  /-- The object locals available when taking an address. Regions erase on emission. -/
+  inductive Region where
+    | root
+    | local (cell : Ty) (parent : Region)
+    deriving DecidableEq
+end
+
+mutual
+  abbrev Ty.denoteIn (env : Extent.Env) : Ty → Type
+    | .scalar k => k.denote
+    | .index => Nat
+    | .bool => Bool
+    | .unit => Unit
+    | .fin n => Fin (n.eval env)
+    | .ptr t r => Location (r.denoteIn env) (t.denoteIn env)
+    | .array n t => Vector (t.denoteIn env) (n.eval env)
+
+  abbrev Region.denoteIn (env : Extent.Env) : Region → Type
+    | .root => Unit
+    | .local t r => t.denoteIn env × r.denoteIn env
+end
+
+abbrev Ty.denote := Ty.denoteIn (fun _ => 0)
+abbrev Region.denote := Region.denoteIn (fun _ => 0)
 
 namespace Ty
-
-/-- Interpret an object type as a Lean type for evaluation and I/O. -/
-abbrev denote : Ty → Type
-  | .scalar k => k.denote
-  | .index => Nat
-  | .bool => Bool
-  | .unit => Unit
 
 @[match_pattern] abbrev u8 := scalar .u8
 @[match_pattern] abbrev u16 := scalar .u16
@@ -39,9 +81,106 @@ inductive TBase : Ty → Type
   | scalar (kind : Scalar) : TBase (.scalar kind)
   | index : TBase .index
   | bool : TBase .bool
+  | ptr {t : Ty} {r : Region} : TBase t → TBase (.ptr t r)
+  | fin (n : Extent) : TBase (.fin n)
+  | array {t : Ty} {n : Extent} : TBase t → TBase (.array n t)
 
 @[match_pattern] abbrev TBase.int (k : IntType) := scalar (.int k)
 @[match_pattern] abbrev TBase.word := scalar .u32
 @[match_pattern] abbrev TBase.byte := scalar .u8
+
+/-- C scalar and pointer values admit whole-value reads and writes. -/
+class inductive ByValue : Ty → Prop
+  | scalar (k : Scalar) : ByValue (.scalar k)
+  | fin (n : Extent) : ByValue (.fin n)
+  | index : ByValue .index
+  | bool : ByValue .bool
+  | ptr {t : Ty} {r : Region} : ByValue (.ptr t r)
+
+attribute [instance] ByValue.scalar ByValue.index ByValue.bool ByValue.ptr ByValue.fin
+
+/-- Evidence that the home state is a suffix of the currently active local stack. -/
+class inductive Suffix (home : Type) : Type → Type 1
+  | here : Suffix home home
+  | under {σ τ : Type} (outer : Suffix home σ) : Suffix home (τ × σ)
+
+attribute [instance] Suffix.here
+instance {home σ τ : Type} [p : Suffix home σ] : Suffix home (τ × σ) := .under p
+
+def Suffix.location {home σ α : Type} (path : Suffix home σ)
+    (loc : Location home α) : Location σ α :=
+  match path with
+  | .here => loc
+  | @Suffix.under _ _ _ parent =>
+    let outer := parent.location loc
+    ⟨fun s => outer.get s.2, fun v s => (s.1, outer.set v s.2)⟩
+
+/-- A result can cross a binder only when its borrowed addresses are live outside it. -/
+class inductive Live (σ : Type) (env : Extent.Env) : Ty → Prop
+  | scalar (k : Scalar) : Live σ env (.scalar k)
+  | index : Live σ env .index
+  | fin (n : Extent) : Live σ env (.fin n)
+  | bool : Live σ env .bool
+  | unit : Live σ env .unit
+  | ptr {t : Ty} {r : Region} (p : Suffix (r.denoteIn env) σ) (h : Live σ env t) : Live σ env (.ptr t r)
+  | array {n : Extent} {t : Ty} (h : Live σ env t) : Live σ env (.array n t)
+
+attribute [instance] Live.scalar Live.index Live.fin Live.bool Live.unit
+instance {env : Extent.Env} {σ : Type} {t : Ty} {r : Region}
+    [p : Suffix (r.denoteIn env) σ] [h : Live σ env t] : Live σ env (.ptr t r) := .ptr p h
+instance {env : Extent.Env} {σ : Type} {t : Ty} {n : Extent} [h : Live σ env t] :
+    Live σ env (.array n t) := .array h
+
+theorem Live.weaken {env : Extent.Env} {σ τ : Type} {t : Ty} [h : Live σ env t] : Live (τ × σ) env t := by
+  induction h with
+  | scalar | index | fin | bool | unit => constructor
+  | ptr p _ ih => exact .ptr (.under p) ih
+  | array _ ih => exact .array ih
+
+/-- Identify the active local scope when borrowing an address. -/
+class RegionOf (env : Extent.Env) (σ : Type) where
+  region : Region
+  denotes : region.denoteIn env = σ
+
+class ObjectOf (env : Extent.Env) (α : Type) where
+  ty : Ty
+  denotes : ty.denoteIn env = α
+
+variable {env : Extent.Env}
+
+@[reducible] instance (r : Region) : RegionOf env (r.denoteIn env) := ⟨r, rfl⟩
+@[reducible] instance (t : Ty) : ObjectOf env (t.denoteIn env) := ⟨t, rfl⟩
+@[reducible] instance : RegionOf env Unit := ⟨.root, rfl⟩
+@[reducible] instance {α σ : Type} [a : ObjectOf env α] [r : RegionOf env σ] : RegionOf env (α × σ) :=
+  ⟨.local a.ty r.region, by simp only [Region.denoteIn, a.denotes, r.denotes]⟩
+
+@[reducible] instance (k : Scalar) : ObjectOf env k.denote := ⟨.scalar k, rfl⟩
+@[reducible] instance : ObjectOf env Nat := ⟨.index, rfl⟩
+@[reducible] instance : ObjectOf env Bool := ⟨.bool, rfl⟩
+@[reducible] instance : ObjectOf env UInt8 := ⟨.u8, rfl⟩
+@[reducible] instance : ObjectOf env UInt16 := ⟨.u16, rfl⟩
+@[reducible] instance : ObjectOf env UInt32 := ⟨.u32, rfl⟩
+@[reducible] instance : ObjectOf env UInt64 := ⟨.u64, rfl⟩
+@[reducible] instance : ObjectOf env Int8 := ⟨.i8, rfl⟩
+@[reducible] instance : ObjectOf env Int16 := ⟨.i16, rfl⟩
+@[reducible] instance : ObjectOf env Int32 := ⟨.i32, rfl⟩
+@[reducible] instance : ObjectOf env Int64 := ⟨.i64, rfl⟩
+@[reducible] instance : ObjectOf env Float32 := ⟨.f32, rfl⟩
+@[reducible] instance : ObjectOf env Float := ⟨.f64, rfl⟩
+@[reducible] instance {n : Nat} : ObjectOf env (Fin n) := ⟨.fin (.fixed n), rfl⟩
+@[reducible] instance {α : Type} {n : Nat} [a : ObjectOf env α] : ObjectOf env (Vector α n) :=
+  ⟨.array (.fixed n) a.ty, by simp only [Ty.denoteIn, Extent.eval, a.denotes]⟩
+@[reducible] instance {σ α : Type} [r : RegionOf env σ] [a : ObjectOf env α] : ObjectOf env (Location σ α) :=
+  ⟨.ptr a.ty r.region, by simp only [Ty.denoteIn, a.denotes, r.denotes]⟩
+
+/-- The selected region always describes the current scope, including symbolic extents. -/
+instance {σ : Type} [r : RegionOf env σ] : Suffix (r.region.denoteIn env) σ :=
+  r.denotes.symm ▸ .here
+
+/-- A C initializer tree. Every inline array dimension has a positive fixed extent. -/
+inductive Initializer (Exp : Ty → Type) : Ty → Type
+  | value {t : Ty} [ByValue t] (x : Exp t) : Initializer Exp t
+  | array {t : Ty} {n : Nat} (elements : Fin (n + 1) → Initializer Exp t) :
+      Initializer Exp (.array (.fixed (n + 1)) t)
 
 end LeanGen.Cde

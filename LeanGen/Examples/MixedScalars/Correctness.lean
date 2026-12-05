@@ -9,7 +9,8 @@ namespace LeanGen.Examples.MixedScalars
 open Semantics (backend)
 
 theorem sumLevels_correct (samples : List Int16) (gains : List Float32) :
-    Semantics.execute (Kernel.sumLevels backend samples.toArray gains.toArray) =
+    Semantics.execute (Kernel.sumLevels backend (Semantics.array (t := .i16) samples.toArray)
+      (Semantics.array (t := .f32) gains.toArray)) =
       .ok (Spec.sumLevels samples gains) := by
   let values := samples.zipWith (fun s g => (Spec.level s g).toUInt64) gains
   let update := fun (s : UInt64 × Unit) (v : UInt64) => (s.1 + v, s.2)
@@ -21,8 +22,8 @@ theorem sumLevels_correct (samples : List Int16) (gains : List Float32) :
   change (backend.withAccumulator (t := .u64) (fun _ => .ok (0 : UInt64)) _ ()).map Prod.fst = _
   rw [Semantics.withAccumulator_eq_ok (t := .u64) 0 _ () () (Spec.sumLevels samples gains) ?_]
   · rfl
-  change Semantics.loop _ 0 ((min samples.toArray.size gains.toArray.size) - 0) (0, ()) = _
-  rw [List.size_toArray, List.size_toArray, Nat.sub_zero, ← length_eq, ← fold]
+  change Semantics.loop _ 0 ((min samples.length gains.length) - 0) (0, ()) = _
+  rw [Nat.sub_zero, ← length_eq, ← fold]
   refine Semantics.loop_eq_foldl values _ update ?_ values 0 (0, ()) (by simp)
   intro i v s hv
   simp only [values, List.getElem?_zipWith] at hv

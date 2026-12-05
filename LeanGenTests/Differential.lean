@@ -1,5 +1,6 @@
 import LeanGen.Testing.Differential
 import LeanGenTests.Scalars
+import LeanGenTests.Memory
 
 set_option autoImplicit false
 
@@ -172,7 +173,8 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
     let bytes ← checkPairs directory mode config .byte (Plausible.Gen.listOf byte) bytePairs bytePairInputs
     let naturalChecked ← checkNaturalAdapter compiled mode { config with seed := seed + 1 }
     let scalarChecked ← checkScalars directory mode config
+    let memoryChecked ← Memory.check directory mode config
     IO.println (s!"{mode.name}: {count} unary + {words} word-pair + {bytes} byte-pair + {closedExamples.size} closed + " ++
-      s!"{naturalChecked} Nat adapter + {scalarChecked} typed scalar checks passed (compiled C vs Lean specs, Plausible seed {seed})")
+      s!"{naturalChecked} Nat adapter + {scalarChecked} typed scalar + {memoryChecked} memory checks passed (compiled C vs Lean specs, Plausible seed {seed})")
 
 end LeanGenTests

@@ -26,13 +26,14 @@ shorter of the two array lengths. The casts mark where arithmetic changes
 type. [Kernel](../../LeanGen/Examples/MixedScalars/Kernel.lean)
 
 ```lean
-def sumLevels (C : Cde) (samples : C.Arr .i16) (gains : C.Arr .f32) :
+def sumLevels (C : Cde) {n m : Cde.Extent}
+    (samples : C.Exp Unit (.array n .i16)) (gains : C.Exp Unit (.array m .f32)) :
     C.Stm Unit .u64 :=
   cde {
     let mut total : .u64 := 0
-    for i in [:C.indexMin (C.arrayLen samples) (C.arrayLen gains)] do
-      let sample := C.cast .f32 samples[i]
-      let level := C.cast .u8 (sample * gains[i])
+    for i in [:C.indexMin (C.extent n) (C.extent m)] do
+      let sample := C.cast .f32 (C.getAtIndex samples i)
+      let level := C.cast .u8 (sample * C.getAtIndex gains i)
       total += C.cast .u64 level
     return total
   }
@@ -56,7 +57,8 @@ two original lists, including lists of different lengths.
 
 ```lean
 example (samples : List Int16) (gains : List Float32) :
-    Semantics.execute (sumLevels Semantics.backend samples.toArray gains.toArray) =
+    Semantics.execute (sumLevels Semantics.backend (Semantics.array (t := .i16) samples.toArray)
+      (Semantics.array (t := .f32) gains.toArray)) =
       .ok (Spec.sumLevels samples gains) :=
   sumLevels_correct samples gains
 ```

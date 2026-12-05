@@ -20,40 +20,42 @@ scoped infix:25 " += " => Cde.addAssign _
 
 namespace Block
 
+universe u
+
 /-- A path from a local's defining scope to the scope in which it is used. -/
 private class Scope (outer inner : Type) where
   exp (C : Cde) {t : Ty} : C.Exp outer t → C.Exp inner t
-  loc (C : Cde) {t : Ty} : C.Mut outer t → C.Mut inner t
+  loc (C : Cde) {t : Ty} : C.Local outer t → C.Local inner t
 
 private instance {σ : Type} : Scope σ σ := ⟨fun _ => id, fun _ => id⟩
 
 private instance (priority := low) {σ τ β : Type} [s : Scope σ τ] : Scope σ (β × τ) :=
-  ⟨fun C {_} x => C.weaken (s.exp C x), fun C {_} x => C.weakenMut (s.loc C x)⟩
+  ⟨fun C {_} x => C.weaken (s.exp C x), fun C {_} x => C.weakenLocal (s.loc C x)⟩
 
 -- Both endpoint types are known at each use. These coercions apply only inside a block.
-scoped instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] (x : C.Mut σ t) :
-    CoeDep (C.Mut σ t) x (C.Exp τ t) := ⟨C.dref (s.loc C x)⟩
+scoped instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] [ByValue t] (x : C.Local σ t) :
+    CoeDep (C.Local σ t) x (C.Exp τ t) := ⟨C.dref (s.loc C x)⟩
 
-scoped instance (C : Cde) {σ τ β : Type} {t : Ty} [s : Scope σ τ] (x : C.Mut σ t) :
-    CoeDep (C.Mut σ t) x (C.Mut (β × τ) t) := ⟨C.weakenMut (s.loc C x)⟩
+scoped instance (C : Cde) {σ τ β : Type} {t : Ty} [s : Scope σ τ] (x : C.Local σ t) :
+    CoeDep (C.Local σ t) x (C.Local (β × τ) t) := ⟨C.weakenLocal (s.loc C x)⟩
 
 scoped instance (C : Cde) {σ τ β : Type} {t : Ty} [s : Scope σ τ] (x : C.Exp σ t) :
     CoeDep (C.Exp σ t) x (C.Exp (β × τ) t) := ⟨C.weaken (s.exp C x)⟩
 
 /-- The source determines the element type even for an unannotated local binding. -/
-private class Value (C : Cde) (σ source : Type) (t : outParam Ty) where
+private class Value (C : Cde) (σ : Type) (source : Type u) (t : outParam Ty) where
   read : source → C.Exp σ t
 
-private instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] : Value C τ (C.Mut σ t) t :=
+private instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] [ByValue t] : Value C τ (C.Local σ t) t :=
   ⟨fun x => C.dref (s.loc C x)⟩
 
 private instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] : Value C τ (C.Exp σ t) t :=
   ⟨s.exp C⟩
 
-private abbrev read (C : Cde) {σ source : Type} {t : Ty} [v : Value C σ source t] (x : source) : C.Exp σ t :=
+private abbrev read (C : Cde) {σ : Type} {source : Type u} {t : Ty} [v : Value C σ source t] (x : source) : C.Exp σ t :=
   v.read x
 
-private abbrev target (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] (x : C.Mut σ t) : C.Mut τ t :=
+private abbrev target (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] (x : C.Local σ t) : C.Local τ t :=
   s.loc C x
 
 scoped instance (C : Cde) {σ : Type} {k : Scalar} (n : Nat) :
@@ -121,7 +123,11 @@ private partial def value (e : Term) : MacroM Term := withRef e do
   | `($x > $y) => `(Comparison.gt (C := _) $(← value x) $(← value y))
   | `($x && $y) => `(Cde.and _ $(← value x) $(← value y))
   | `($x || $y) => `(Cde.or _ $(← value x) $(← value y))
-  | `($xs[$i]) => `(Cde.arrayGet' _ $xs $(← value i))
+  | `($xs[$i]) =>
+    let idx ← match i with
+      | `($n:num) => `(Cde.fin _ ⟨$n, by decide⟩)
+      | _ => value i
+    `(Cde.arrayGet' _ $(← value xs) $idx)
   | `($x:ident) => `(read _ $x)
   | _ => arguments e
 
@@ -148,7 +154,7 @@ private partial def sequence (statements : List DoElem) (mayReturn : Bool) : Mac
   withRef first do
     match first with
     | `(doElem| let mut $x:ident $[: $ty]? := $v) =>
-      `(Cde.newRef _ $(← initializer ty v) fun $x => $(← sequence rest mayReturn))
+      `(Cde.withLocal _ $(← initializer ty v) fun $x => $(← sequence rest mayReturn))
     | `(doElem| let $x:ident $[: $ty]? := $v) =>
       `(Cde.letL _ $(← initializer ty v) fun $x => $(← sequence rest mayReturn))
     | `(doElem| $x:ident := $v) => next (← `(Cde.assign _ (target _ $x) $(← value v)))
@@ -158,7 +164,7 @@ private partial def sequence (statements : List DoElem) (mayReturn : Bool) : Mac
       match input with
       | `([:$hi]) => next (← `(Cde.for_ _ (Cde.index _ 0) $(← value hi) fun $x => $loopBody))
       | `([$lo : $hi]) => next (← `(Cde.for_ _ $(← value lo) $(← value hi) fun $x => $loopBody))
-      | _ => next (← `(Cde.forArray _ $input fun $x => $loopBody))
+      | _ => next (← `(Cde.forArray _ $(← value input) fun $x => $loopBody))
     | `(doElem| do $actions) => next (← body actions)
     | `(doElem| if $cond then $yes $[else if $conds then $branches]* $[else $no]?) =>
       let mut alt ← match no with | some actions => body actions | none => `(Cde.unit _)

@@ -23,12 +23,12 @@ def checkReport {Input Output Args Result : Type} [Repr Input] [Repr Output]
       s!"\n{repr failure}\nExecutable: {compiled.executable}\nRequest: {request}"))
   return report.checked
 
-private def count (C : Cde) (input : C.Arr .u32) : C.Stm Unit .u32 :=
+private def count (C : Cde) {size : Cde.Extent} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
   C.withAccumulator (C.u32 0) fun acc =>
-    C.forArray input fun _ => C.addAssign acc (C.u32 1)
+    C.forArray (C.weaken input) fun _ => C.addAssign acc (C.u32 1)
 
 private def writeOnly (C : Cde) : C.Stm Unit .u32 :=
-  C.newRef (C.u32 0) fun x => C.seq (C.assign x (C.u32 7)) (C.ret (C.u32 42))
+  C.withLocal (C.u32 0) fun x => C.seq (C.assign x (C.u32 7)) (C.ret (C.u32 42))
 
 private def lastIteration (C : Cde) (hi : Nat) (fits : hi < USize.size) : C.Stm Unit .u32 :=
   let lo := C.index (hi - 1) (Nat.lt_of_le_of_lt (Nat.sub_le hi 1) fits)
@@ -52,7 +52,7 @@ private def wordArithmetic (C : Cde) : C.Stm Unit .u32 :=
   }
 
 /-- The loop keeps its original bound when its body changes the source local. -/
-private def boundSnapshot (C : Cde) (input : C.Arr .u32) : C.Stm Unit .u32 :=
+private def boundSnapshot (C : Cde) {size : Cde.Extent} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
   cde {
     let mut upper : .index := C.arrayLen input
     let mut count : .u32 := 0
@@ -63,10 +63,10 @@ private def boundSnapshot (C : Cde) (input : C.Arr .u32) : C.Stm Unit .u32 :=
   }
 
 /-- Exercise index arithmetic at SIZE_MAX without allocating a large input. -/
-private def indexBoundaries (C : Cde) (input : C.Arr .u32) : C.Stm Unit .u32 :=
+private def indexBoundaries (C : Cde) {size : Cde.Extent} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
   C.withAccumulator (C.u32 0) fun passed =>
     let largest := C.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
-    let n := C.arrayLen input
+    let n := C.arrayLen (C.weaken input)
     let zero := C.index 0
     let check := fun x y => C.if_ (C.indexEq x y) (C.addAssign passed (C.u32 1)) C.unit
     C.seq (check (C.indexProductUpTo largest n largest) largest) <|

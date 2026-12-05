@@ -31,14 +31,14 @@ def Spec.sumOfSquares (xs : List UInt64) : UInt64 :=
 
 ## The tagless-final kernel
 
-The kernel works on an array. Its backend argument `(C : Cde)` supplies the
+The array type carries its length `n`. The traversal supplies an index of object type `.fin n` for each element. Its backend argument `(C : Cde)` supplies the
 operations used by the `cde` block. In `C.Stm Unit .u64`, `Unit` is the initial
 local state and `.u64` is the result's object type. Its Lean denotation is
 `UInt64`, and the C backend emits `uint64_t`.
 [Object types](../../LeanGen/Cde/Ty.lean) · [Benchmark kernels](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean)
 
 ```lean
-def Kernel.sumOfSquares (C : Cde) (input : C.Arr .u64) :
+def Kernel.sumOfSquares (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n .u64)) :
     C.Stm Unit .u64 :=
   cde {
     let mut sum : .u64 := 0
@@ -52,15 +52,15 @@ The block expands to calls on `C`. The two definitions are equal by `rfl` for
 every backend.
 
 ```lean
-def desugared (C : Cde) (input : C.Arr .u64) :
+def desugared (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n .u64)) :
     C.Stm Unit .u64 :=
-  C.newRef (C.lit (k := .u64) 0) fun sum =>
+  C.withLocal (C.lit (k := .u64) 0) fun sum =>
     C.seq
-      (C.forArray input fun x =>
+      (C.forArray (C.weaken input) fun x =>
         C.addAssign sum (C.mul x x))
       (C.ret (C.dref sum))
 
-example (C : Cde) (xs : C.Arr .u64) :
+example (C : Cde) {n : Cde.Extent} (xs : C.Exp Unit (.array n .u64)) :
     Kernel.sumOfSquares C xs = desugared C xs := rfl
 ```
 
@@ -68,16 +68,16 @@ example (C : Cde) (xs : C.Arr .u64) :
 <summary>Expand the loop and assignment into primitive operations</summary>
 
 ```lean
-def primitives (C : Cde) (input : C.Arr .u64) :
+def primitives (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n .u64)) :
     C.Stm Unit .u64 :=
-  C.newRef (C.lit (k := .u64) 0) fun sum =>
+  C.newRef (C.lit (k := .u64) 0) fun p =>
     C.seq
-      (C.for_ (C.index 0) (C.arrayLen input) fun i =>
-        C.letL (C.arrayGet' input i) fun x =>
-          C.assign sum (C.add (C.dref sum) (C.mul x x)))
-      (C.ret (C.dref sum))
+      (C.forFin n fun i =>
+        C.letL (C.arrayGet' (C.weaken input) i) fun x =>
+          C.store p (C.add (C.load p) (C.mul x x)))
+      (C.ret (C.load p))
 
-example (C : Cde) (xs : C.Arr .u64) :
+example (C : Cde) {n : Cde.Extent} (xs : C.Exp Unit (.array n .u64)) :
     desugared C xs = primitives C xs := rfl
 ```
 
@@ -86,7 +86,7 @@ example (C : Cde) (xs : C.Arr .u64) :
 A `let x := e` captures the current value of `e`. A `let mut` local can be read
 by name and updated with `:=` or `+=`, including in nested scopes. For indexed
 loops, `for i in [lo:hi] do` excludes the upper bound, and `xs[i]` reads an
-element. Blocks also support `while`, `if`/`else`, calls to Lean helpers, and a
+element with a matching bounded index. Use `C.checkFin n i` to validate a raw index. Blocks also support `while`, `if`/`else`, calls to Lean helpers, and a
 final `return`. [Kernel notation](../../LeanGen/Cde/Notation.lean)
 
 ## Proving equivalence in Lean
@@ -100,6 +100,7 @@ value computed by the spec. [Equivalence proof](../../LeanGen/Examples/Strymonas
 def runLean (xs : List UInt64) : Except Fault UInt64 :=
   xs
     |>.toArray
+    |> Semantics.array (t := .u64)
     |> Kernel.sumOfSquares Semantics.backend
     |> Semantics.execute
 
@@ -121,7 +122,7 @@ Passing `CCde.backend` to the same kernel selects the C interpretation.
 [Code generator](../../LeanGen/CCde.lean)
 
 ```lean
-def cKernel := Kernel.sumOfSquares CCde.backend
+def cKernel := Kernel.sumOfSquares CCde.backend (n := .param 0)
 def generatedC := CCde.preamble ++ CCde.renderArray .u64 .u64 "sum_squares_u64" cKernel
 ```
 

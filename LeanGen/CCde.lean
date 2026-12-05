@@ -9,6 +9,7 @@ namespace LeanGen.CCde
 private structure RenderState where
   names : Std.HashMap String Nat := {}
   helpers : Std.HashMap String String := {}
+  dimensions : Array String := #[]
   largestIndex : Nat := 0
   reads : Std.HashSet String := {}
 
@@ -28,8 +29,10 @@ private def WordOp.precedence : WordOp → Nat
 
 private inductive CExpr where
   | raw (text : String)
+  | flatArray (base : String) (offset : Option String)
   | bound (name : String) (wideUnsigned : Bool := false)
   | mutableVar (name : String)
+  | address (place : String)
   | uint (kind : Cde.IntType) (n : Nat)
   | index (n : Nat)
   | arith (kind : Cde.IntType) (op : WordOp) (left right : CExpr)
@@ -50,6 +53,9 @@ private def Operand.asUnsigned (x : Operand) : Operand :=
 prevents signed integer promotions. -/
 private def CExpr.operand : CExpr → Operand
   | .raw text | .mutableVar text => { text }
+  | .flatArray base none => { text := base }
+  | .flatArray base (some off) => { text := s!"({base} + ({off}))" }
+  | .address place => ⟨"&" ++ place, 14, false⟩
   | .bound name wide => { text := name, wideUnsigned := wide }
   | .uint k n => { text := toString n ++ (if k == .u64 then "ULL" else "UL"), wideUnsigned := true }
   | .index n => { text := s!"((size_t)UINT64_C({n}))" }
@@ -90,33 +96,38 @@ private def Exp.code {σ : Type} {t : Cde.Ty} (x : Exp σ t) : Code := do
 private def rawExp {σ : Type} {t : Cde.Ty} (base : Cde.TBase t) (src : Code) : Exp σ t :=
   ⟨base, do return .raw (← src)⟩
 
-/-- An assignable C local in scope `σ`. -/
-structure Mut (σ : Type) (t : Cde.Ty) where
-  private mk ::
-  private base : Cde.TBase t
-  private name : String
-
 /-- A C statement with its object scope and result type. -/
 structure Stm (σ : Type) (t : Cde.Ty) where
   private mk ::
   private code : Code
 
 /-- A C array parameter and its length, indexed by element type. -/
-structure ArrayView (t : Cde.Ty) where
-  private mk ::
-  private base : Cde.TBase t
-  private data : String
-  private size : String
+private structure ArrayParam (t : Cde.Ty) where
+  base : Cde.TBase t
+  data : String
+  size : String
 
-/-- The read-only array parameter of the current kernel calling convention. -/
-def input : ArrayView .u32 := ⟨.word, "input", "n"⟩
+/-- Render the declarator recursively. A qualifier on a pointer binding belongs after its star. -/
+def declaration {t : Cde.Ty} (base : Cde.TBase t) (name : String) (constant := false) (dims : Array String := #[]) : String :=
+  let atom (spelling : String) :=
+    (if constant then "const " else "") ++ spelling ++ (if name.isEmpty then "" else " " ++ name)
+  match base with
+  | .int k => atom ((if k.isSigned then "int" else "uint") ++ s!"{k.width}_t")
+  | .scalar .f32 => atom "float"
+  | .scalar .f64 => atom "double"
+  | .index | .fin _ => atom "size_t"
+  | .bool => atom "_Bool"
+  | @Cde.TBase.array _ n elem =>
+    let bound := match n with
+      | .fixed k => toString k
+      | .param k => dims[k]?.getD s!"lean_gen_unbound_dimension_{k}"
+    declaration elem s!"{name}[{bound}]" constant dims
+  | .ptr elem =>
+    let ptr := (if constant then "*const " else "*") ++ name
+    let ptr := match elem with | @Cde.TBase.array _ _ _ => "(" ++ ptr ++ ")" | _ => ptr
+    declaration elem ptr false dims
 
-def scalarName {t : Cde.Ty} : Cde.TBase t → String
-  | .int k => (if k.isSigned then "int" else "uint") ++ s!"{k.width}_t"
-  | .scalar .f32 => "float"
-  | .scalar .f64 => "double"
-  | .index => "size_t"
-  | .bool => "_Bool"
+def scalarName {t : Cde.Ty} (base : Cde.TBase t) : String := declaration base ""
 
 private def fresh (stem : String) : Code := do
   let n ← modifyGet fun s =>
@@ -142,7 +153,7 @@ private def indent (s : String) : String :=
 
 private def localDecl (decl name value body : String) : Code := do
   let unused := (← get) |>.discardUnused name
-  return lines [s!"{decl} {name} = {value};", unused, body]
+  return lines [s!"{decl} = {value};", unused, body]
 
 /-- A translation unit can contain several generated functions sharing the same helpers. -/
 private def definition (name body : String) : Code := do
@@ -243,11 +254,66 @@ private def convert {σ : Type} (src dst : Cde.Scalar)
   | none, some i => floatToInt i a
   | _, none => rounded t s!"({t})({a})"
 
+private def checkBound (index extent : String) : Code := do
+  let _ ← definition "include_stdlib" "#include <stdlib.h>"
+  let f ← helper "lean_gen_bound" "size_t" "size_t i, size_t n"
+    "if (i >= n) abort();\nreturn i;"
+  return s!"{f}({index}, {extent})"
+
+private def CExpr.pointee : CExpr → String
+  | .address place => place
+  | e => "*" ++ e.operand.atPrecedence 14
+
+private def pointeeType {t : Cde.Ty} {r : Cde.Region} : Cde.TBase (.ptr t r) → Cde.TBase t
+  | .ptr elem => elem
+
+private def arrayElement {t : Cde.Ty} {n : Cde.Extent} : Cde.TBase (.array n t) → Cde.TBase t
+  | .array elem => elem
+
+private def initializerCode {σ : Type} {t : Cde.Ty} : Cde.Initializer (Exp σ) t → Code
+  | @Cde.Initializer.value _ _ _ x => do return (← x.value).stored
+  | .array elements => do
+    let items ← Vector.ofFnM fun i => initializerCode (elements i)
+    return "{" ++ (items.toList |> String.intercalate ", ") ++ "}"
+
+private def extentValue : Cde.Extent → StateM RenderState CExpr
+  | .fixed n => do
+    modify fun s => { s with largestIndex := max n s.largestIndex }
+    return .index n
+  | .param k => do
+    if let some name := (← get).dimensions[k]? then return .bound (← readName name)
+    let _ ← definition s!"unbound_dimension_{k}" s!"#error unbound procedure dimension {k}"
+    return .index 0
+
+/-- The stride of a flat row-major buffer is the product of its remaining dimensions. -/
+private def arrayStride {t : Cde.Ty} : Cde.TBase t → Code
+  | @Cde.TBase.array _ n elem => do
+    let size := (← extentValue n).stored
+    let inner ← arrayStride elem
+    return if inner == "1" then size else s!"{size} * {inner}"
+  | _ => pure "1"
+
+private def isArray {t : Cde.Ty} : Cde.TBase t → Bool
+  | .array _ => true
+  | _ => false
+
+private def subscript {σ : Type} {n : Cde.Extent} {t : Cde.Ty}
+    (xs : Exp σ (.array n t)) (i : Exp σ (.fin n)) : Exp σ t :=
+  let elem := arrayElement xs.base
+  ⟨elem, do
+    let base ← xs.value
+    let idx := (← i.value).stored
+    match base with
+    | .flatArray name offset =>
+      let addOffset (term : String) := offset.elim term (fun off => s!"{off} + {term}")
+      if isArray elem then
+        return .flatArray name (some (addOffset s!"{idx} * {← arrayStride elem}"))
+      return .raw s!"{name}[{addOffset idx}]"
+    | _ => return .raw s!"{base.stored}[{idx}]"⟩
+
 /-- Direct C interpretation with modular word arithmetic and once-only loop bounds. -/
 abbrev backend : Cde where
   Exp := Exp
-  Mut := Mut
-  Arr := ArrayView
   Stm := Stm
   num k {_} := {
     lit := literal k
@@ -291,10 +357,48 @@ abbrev backend : Cde where
     let cap ← k.code
     return s!"(({a}) < ({cap}) ? ({a}) + (size_t)1 : ({cap}))"
   byteIndex x := rawExp .index do return s!"((size_t)({← x.code}))"
-  arrayLen array := ⟨.index, do return .bound (← readName array.size)⟩
-  arrayGet' array i := rawExp array.base do return s!"{← readName array.data}[{(← i.value).stored}]"
-  dref loc := ⟨loc.base, do return .mutableVar (← readName loc.name)⟩
-  assign loc value := ⟨do return (← value.value).assignment loc.name⟩
+  indexBound i n := rawExp .index do checkBound (← i.value).stored (← n.value).stored
+  indexSpan lo hi extent := rawExp .index do
+    let _ ← definition "include_stdlib" "#include <stdlib.h>"
+    let f ← helper "lean_gen_span" "size_t" "size_t start, size_t stop, size_t n"
+      "if (start > stop || stop > n) abort();\nreturn stop - start;"
+    return s!"{f}({(← lo.value).stored}, {(← hi.value).stored}, {(← extent.value).stored})"
+  indexMulAdd a b c limit := rawExp .index do
+    let _ ← definition "include_stdlib" "#include <stdlib.h>"
+    let f ← helper "lean_gen_index_mul_add" "size_t" "size_t a, size_t b, size_t c, size_t limit"
+      "if (c > limit || (a && b > (limit - c) / a)) abort();\nreturn a * b + c;"
+    return s!"{f}({(← a.value).stored}, {(← b.value).stored}, {(← c.value).stored}, {(← limit.value).stored})"
+  extent n := ⟨.index, extentValue n⟩
+  fin { _ n } i := ⟨.fin (.fixed n), extentValue (.fixed i.val)⟩
+  checkFin n i := rawExp (.fin n) do checkBound (← i.value).stored (← extentValue n).stored
+  forFin n body := ⟨do
+    let hi ← extentValue n
+    let i ← fresh "i"
+    let b ← (body ⟨.fin n, pure (.bound i)⟩).code
+    let (decl, limit) ← match hi with
+      | .index 0 => do
+        let bound ← fresh "hi"
+        pure (s!"const size_t {bound} = 0;", bound)
+      | _ => pure ("", hi.stored)
+    return lines [decl, s!"for (size_t {i} = 0; {i} < {limit}; ++{i}) \{\n{indent b}\n}"]⟩
+  arrayGet' := subscript
+  borrow p := ⟨.ptr (pointeeType p.base), p.value⟩
+  load p := ⟨pointeeType p.base, do
+    let e ← p.value
+    match e with
+    | .address place => return .mutableVar place
+    | _ => return .raw (if isArray (pointeeType p.base) then s!"({e.pointee})" else e.pointee)⟩
+  store p x := ⟨do
+    let before := (← get).reads
+    let target ← p.value
+    -- A direct assignment alone does not count as a read of the local in C.
+    if let .address name := target then
+      unless before.contains name do modify fun s => { s with reads := s.reads.erase name }
+    return (← x.value).assignment target.pointee⟩
+  elementAddr p i := ⟨.ptr (arrayElement (pointeeType p.base)), do
+    let e ← p.value
+    let array := match e with | .address place => place | _ => "(" ++ e.pointee ++ ")"
+    return .address s!"{array}[{(← i.value).stored}]"⟩
   unit := ⟨pure ""⟩
   seq p q := ⟨do return lines [← p.code, ← q.code]⟩
   if_ p yes no := ⟨do
@@ -312,21 +416,25 @@ abbrev backend : Cde where
     let name ← fresh "x"
     -- Narrow arithmetic results at the declaration. Other word values already fit
     -- and can become unsigned operands for later arithmetic.
-    let (typeName, wide) := match x.base, value with
-      | .int k, .arith .. => (scalarName (.int k), false)
+    let (decl, wide) : String × Bool := match x.base, value with
+      | .int k, .arith .. => (declaration (.int k) name true, false)
       | .int k, _ =>
-        if k.isSigned then (scalarName (.int k), false)
-        else (if k == .u64 then "uintmax_t" else "unsigned long", true)
-      | base, _ => (scalarName base, false)
+        if k.isSigned then (declaration (.int k) name true, false)
+        else ("const " ++ (if k == .u64 then "uintmax_t" else "unsigned long") ++ " " ++ name, true)
+      | base, _ => (declaration base name true, false)
     let b ← body ⟨x.base, do return .bound (← readName name) wide⟩ |>.code
-    localDecl ("const " ++ typeName) name value.stored b⟩
+    localDecl decl name value.stored b⟩
   newRef initial body := ⟨do
     let value ← initial.value
     let name ← fresh (match initial.base with | .index => "idx" | _ => "acc")
-    let b ← body ⟨initial.base, name⟩ |>.code
-    localDecl (scalarName initial.base) name value.stored b⟩
+    let b ← body ⟨.ptr initial.base, do return .address (← readName name)⟩ |>.code
+    localDecl (declaration initial.base name) name value.stored b⟩
+  newArray {_ _ _ n} _ _ _ _ base initial body := ⟨do
+    let name ← fresh "array"
+    let values ← initializerCode initial
+    let b ← (body ⟨.ptr (.array base), do return .address (← readName name)⟩).code
+    localDecl (declaration (.array (n := .fixed n) base) name) name values b⟩
   weaken x := ⟨x.base, x.value⟩
-  weakenMut x := ⟨x.base, x.name⟩
   for_ lower upper body := ⟨do
     let lowerBound ← lower.value
     let upperBound ← upper.value
@@ -349,49 +457,131 @@ abbrev backend : Cde where
     return s!"while ({test}) \{\n{indent statements}\n}"⟩
   ret value := ⟨do return s!"return {(← value.value).stored};"⟩
 
+/-- The array expression for a parameter whose length occupies this ABI slot. -/
+abbrev ArrayArg (slot : Nat) (t : Cde.Ty) := backend.Exp Unit (.array (.param slot) t)
+
+private def ArrayParam.input {t : Cde.Ty} (p : ArrayParam t) (slot : Nat) : ArrayArg slot t :=
+  ⟨.array p.base, do return .bound (← readName p.data)⟩
+
+private def wordParam : ArrayParam .u32 := ⟨.word, "input", "n"⟩
+
+def input : ArrayArg 0 .u32 := wordParam.input 0
+
 private def isFloat {t : Cde.Ty} : Cde.TBase t → Bool
   | .scalar .f32 | .scalar .f64 => true
   | _ => false
 
 private def renderFunction {t : Cde.Ty} (result : Cde.TBase t) (name : String)
-    (params : List ((u : Cde.Ty) × ArrayView u)) (program : backend.Stm Unit t) : String :=
+    (params : List ((u : Cde.Ty) × ArrayParam u)) (program : backend.Stm Unit t)
+    (indices : List String := []) : String :=
   let emit := do
     if isFloat result || params.any (fun p => isFloat p.2.base) then requireFloat
     program.code
-  let (body, state) := emit |>.run {}
+  let dimensions := ((params.map fun p => p.2.size) ++ indices).toArray
+  let (body, state) := emit |>.run { dimensions }
   let check := if state.largestIndex == 0 then "" else
     s!"_Static_assert(SIZE_MAX >= UINT64_C({state.largestIndex}), \"index literal exceeds SIZE_MAX\");"
-  let names := params |>.flatMap fun ⟨_, v⟩ => [v.size, v.data]
+  let names := (params |>.flatMap fun ⟨_, v⟩ => [v.size, v.data]) ++ indices
   let contents := lines ([check] ++ (names |>.map state.discardUnused) ++ [body])
   let helpers := state.helpers.toList |>.mergeSort (fun a b => a.1 ≤ b.1)
   let guards := helpers |>.map fun (key, decl) =>
     s!"#ifndef LEAN_GEN_DEFINED_{key}\n#define LEAN_GEN_DEFINED_{key}\n{decl}\n#endif\n"
-  let signature := params |>.map (fun ⟨_, v⟩ => s!"size_t {v.size}, const {scalarName v.base} *{v.data}")
-    |> String.intercalate ", "
+  let arrays := params |>.map fun ⟨_, v⟩ =>
+    let ptr := match v.base with | @Cde.TBase.array _ _ _ => "(*" ++ v.data ++ ")" | _ => "*" ++ v.data
+    s!"size_t {v.size}, {declaration v.base ptr true dimensions}"
+  let signature := (arrays ++ (indices |>.map ("size_t " ++ ·))) |> String.intercalate ", "
   String.join guards ++ s!"{scalarName result} {name}({signature}) \{\n" ++ indent contents ++ "\n}\n"
 
 /-- Emit a scalar-returning kernel over one read-only word array. -/
 def render (name : String) (program : backend.Stm Unit .u32) : String :=
-  renderFunction .word name [⟨_, input⟩] program
+  renderFunction .word name [⟨_, wordParam⟩] program
 
 /-- The input array and the result have independently chosen scalar types. -/
 def renderArray (element result : Cde.Scalar) (name : String)
-    (program : backend.Arr (.scalar element) → backend.Stm Unit (.scalar result)) : String :=
-  let view : ArrayView (.scalar element) := ⟨.scalar element, "input", "n"⟩
-  renderFunction (.scalar result) name [⟨_, view⟩] (program view)
+    (program : ArrayArg 0 (.scalar element) → backend.Stm Unit (.scalar result)) : String :=
+  let view : ArrayParam (.scalar element) := ⟨.scalar element, "input", "n"⟩
+  renderFunction (.scalar result) name [⟨_, view⟩] (program (view.input 0))
+
+private def indexNames (count : Nat) := Vector.ofFn fun i : Fin count => s!"arg{i.val}"
+
+private def indexArgs {count : Nat} (names : Vector String count) : Vector (Exp Unit .index) count :=
+  names.map fun arg => ⟨.index, do return .bound (← readName arg)⟩
+
+/-- A read-only array followed by a fixed number of independent runtime size_t parameters. -/
+def renderIndexedArray (element result : Cde.Scalar) {count : Nat} (name : String)
+    (program : ArrayArg 0 (.scalar element) → Vector (backend.Exp Unit .index) count →
+      backend.Stm Unit (.scalar result)) : String :=
+  let view : ArrayParam (.scalar element) := ⟨.scalar element, "input", "n"⟩
+  let names := indexNames count
+  renderFunction (.scalar result) name [⟨_, view⟩] (program (view.input 0) (indexArgs names)) names.toList
+
+/-- Row and column extents supplied by specialization or by the C caller. -/
+inductive MatrixShape where
+  | fixed (rows cols : Nat)
+  | dynamic
+
+def MatrixShape.rows : MatrixShape → Cde.Extent
+  | .fixed r _ => .fixed r
+  | .dynamic => .param 1
+
+def MatrixShape.cols : MatrixShape → Cde.Extent
+  | .fixed _ c => .fixed c
+  | .dynamic => .param 2
+
+def MatrixShape.indexCount : MatrixShape → Nat
+  | .fixed .. => 2
+  | .dynamic => 4
+
+abbrev MatrixKernel (C : Cde) (shape : MatrixShape) (element result : Cde.Scalar) :=
+  C.Exp Unit (.array shape.rows (.array shape.cols (.scalar element))) →
+    C.Exp Unit (.fin shape.rows) → C.Exp Unit (.fin shape.cols) → C.Stm Unit (.scalar result)
+
+/-- Establish the matrix and coordinate bounds once when crossing the flat-buffer ABI. -/
+def renderMatrix (element result : Cde.Scalar) (shape : MatrixShape) (name : String)
+    (kernel : MatrixKernel backend shape element result) : String :=
+  let data : ArrayParam (.scalar element) := ⟨.scalar element, "input", "n"⟩
+  let (rowArg, colArg, args) := match shape with
+    | .fixed .. => ("row_index", "col_index", ["row_index", "col_index"])
+    | .dynamic => ("row_index", "col_index", ["rows", "cols", "row_index", "col_index"])
+  renderFunction (.scalar result) name [⟨_, data⟩] ⟨do
+    let _ ← definition "include_stdlib" "#include <stdlib.h>"
+    let check ← helper "lean_gen_matrix_bounds" "void" "size_t n, size_t rows, size_t cols"
+      "if (rows && cols > n / rows) abort();"
+    let rows := (← extentValue shape.rows).stored
+    let cols := (← extentValue shape.cols).stored
+    let capacity ← readName data.size
+    let row ← fresh "row"
+    let col ← fresh "col"
+    let checkRow ← checkBound (← readName rowArg) rows
+    let checkCol ← checkBound (← readName colArg) cols
+    let body ← (kernel ⟨.array (.array data.base), do return .flatArray (← readName data.data) none⟩
+      ⟨.fin shape.rows, do return .bound (← readName row)⟩
+      ⟨.fin shape.cols, do return .bound (← readName col)⟩).code
+    let boundCol ← localDecl s!"const size_t {col}" col checkCol body
+    let boundRow ← localDecl s!"const size_t {row}" row checkRow boundCol
+    return lines [s!"{check}({capacity}, {rows}, {cols});", boundRow]⟩ args
 
 private def renderTwo {α β γ : Cde.Ty} (l : Cde.TBase α) (r : Cde.TBase β)
     (result : Cde.TBase γ) (name : String)
-    (program : backend.Arr α → backend.Arr β → backend.Stm Unit γ) : String :=
-  let left : ArrayView α := ⟨l, "left", "nl"⟩
-  let right : ArrayView β := ⟨r, "right", "nr"⟩
-  renderFunction result name [⟨_, left⟩, ⟨_, right⟩] (program left right)
+    (program : ArrayArg 0 α → ArrayArg 1 β → backend.Stm Unit γ) (indices : List String := []) : String :=
+  let left : ArrayParam α := ⟨l, "left", "nl"⟩
+  let right : ArrayParam β := ⟨r, "right", "nr"⟩
+  renderFunction result name [⟨_, left⟩, ⟨_, right⟩] (program (left.input 0) (right.input 1)) indices
 
 /-- Two array parameters with independent lengths and element types. -/
 def renderArrays (left right result : Cde.Scalar) (name : String)
-    (program : backend.Arr (.scalar left) → backend.Arr (.scalar right) →
+    (program : ArrayArg 0 (.scalar left) → ArrayArg 1 (.scalar right) →
       backend.Stm Unit (.scalar result)) : String :=
   renderTwo (.scalar left) (.scalar right) (.scalar result) name program
+
+/-- Two input buffers and independent runtime index parameters. -/
+def renderIndexedArrays {α β : Cde.Ty} (left : Cde.TBase α) (right : Cde.TBase β)
+    (result : Cde.Scalar) {count : Nat} (name : String)
+    (program : ArrayArg 0 α → ArrayArg 1 β →
+      Vector (backend.Exp Unit .index) count → backend.Stm Unit (.scalar result)) : String :=
+  let names := indexNames count
+  renderTwo left right (.scalar result) name
+    (fun l r => program l r (indexArgs names)) names.toList
 
 /-- The word-returning pair convention. An empty array may be passed as a null pointer. -/
 def renderPair {α : Cde.Ty} (base : Cde.TBase α) (name : String) (program : Cde.PairKernel α) : String :=

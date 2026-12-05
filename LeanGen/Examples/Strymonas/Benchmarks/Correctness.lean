@@ -9,17 +9,18 @@ open Semantics (backend)
 
 private abbrev Acc (α : Type) := α × Unit
 
-private def acc {α : Type} : Semantics.Location (Acc α) α :=
-  { get := Prod.fst, set := fun value s => (value, s.2) }
+private abbrev acc {k : Cde.Scalar} : backend.Local (Acc k.denote) (.scalar k) :=
+  Semantics.localOf
+    { get := Prod.fst, set := fun value s => (value, s.2) }
 
 /-- Discharge one element update to prove the whole array reduction. -/
 private theorem fold_correct {k : Cde.Scalar} (xs : List k.denote) (initial : k.denote)
     (update : k.denote → k.denote → k.denote)
-    (step : backend.Mut (Acc k.denote) (.scalar k) → backend.Exp (Acc k.denote) (.scalar k) →
+    (step : backend.Local (Acc k.denote) (.scalar k) → backend.Exp (Acc k.denote) (.scalar k) →
       backend.Stm (Acc k.denote) .unit)
     (hstep : ∀ a x, step acc (fun _ => .ok x) (a, ()) = .ok ((), (update a x, ()))) :
     ((backend.withAccumulator (t := .scalar k) (fun _ => .ok initial) fun sum =>
-      backend.forArray (t := .scalar k) (xs |>.toArray) (step sum))
+      backend.forArray (Semantics.array (t := .scalar k) xs.toArray) (step sum))
       |> Semantics.execute) = .ok (xs |>.foldl update initial) := by
   let updateState := fun (s : Acc k.denote) x => (update s.1 x, s.2)
   have loop := Semantics.forArray_eq_foldl (t := .scalar k) (xs |>.toArray) (step acc) updateState
@@ -32,7 +33,7 @@ private theorem fold_correct {k : Cde.Scalar} (xs : List k.denote) (initial : k.
   rfl
 
 theorem sum_correct (xs : List UInt32) :
-    (xs |>.toArray |> Kernel.sum backend |> Semantics.execute) = .ok (Spec.sum xs) := by
+    (xs |>.toArray |> Semantics.array (t := .u32) |> Kernel.sum backend |> Semantics.execute) = .ok (Spec.sum xs) := by
   apply fold_correct (k := .u32) xs 0 (· + ·)
   intros; rfl
 
@@ -42,19 +43,19 @@ theorem sumOfSquares_correct {k : Cde.Scalar} (xs : List k.denote) :
     letI : OfNat k.denote 0 := ⟨k.ofNat 0⟩
     letI : Add k.denote := ⟨(Semantics.scalarNum k).add⟩
     letI : Mul k.denote := ⟨(Semantics.scalarNum k).mul⟩
-    (xs |>.toArray |> Kernel.sumOfSquares (k := k) backend |> Semantics.execute) =
+    (xs |>.toArray |> Semantics.array (t := .scalar k) |> Kernel.sumOfSquares backend |> Semantics.execute) =
       .ok (Spec.sumOfSquares xs) := by
   simp only [Spec.sumOfSquares, List.foldl_map]
   apply fold_correct (k := k) xs (k.ofNat 0)
   intros; rfl
 
 theorem sumOfSquares64_correct (xs : List UInt64) :
-    (xs |>.toArray |> Kernel.sumOfSquares (k := .u64) backend |> Semantics.execute) =
+    (xs |>.toArray |> Semantics.array (t := .scalar .u64) |> Kernel.sumOfSquares backend |> Semantics.execute) =
       .ok (Spec.sumOfSquares xs) :=
   sumOfSquares_correct (k := .u64) xs
 
 theorem sumOfSquaresEven_correct (xs : List UInt32) :
-    (xs |>.toArray |> Kernel.sumOfSquaresEven backend |> Semantics.execute) =
+    (xs |>.toArray |> Semantics.array (t := .u32) |> Kernel.sumOfSquaresEven backend |> Semantics.execute) =
       .ok (Spec.sumOfSquaresEven xs) := by
   simp only [Spec.sumOfSquaresEven, Spec.sumOfSquares, List.foldl_map, List.foldl_filter]
   apply fold_correct (k := .u32) xs 0

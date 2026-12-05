@@ -63,7 +63,7 @@ private theorem sumIndices_correct (values : List UInt32) (count : backend.Exp A
   unfold Semantics.execute
   rw [Semantics.withAccumulator_eq_ok (t := .u32) 0 _ () () (Spec.sum values) ?_]
   · rfl
-  let loc : Semantics.Location Acc UInt32 := ⟨Prod.fst, fun v s => (v, s.2)⟩
+  let loc : backend.Local Acc .u32 := Semantics.localOf ⟨Prod.fst, fun v s => (v, s.2)⟩
   let body := fun i => backend.addAssign loc (value (fun _ => .ok i))
   change (count (0, ()) >>= fun n => Semantics.loop body 0 (n - 0) (0, ())) = _
   rw [hlen]
@@ -77,7 +77,8 @@ private theorem sumIndices_correct (values : List UInt32) (count : backend.Exp A
 private theorem sumRows_correct (xs ys : List UInt32) (f : UInt32 → UInt32 → UInt32)
     (op : backend.Exp Acc .u32 → backend.Exp Acc .u32 → backend.Exp Acc .u32)
     (hop : ∀ x y s, op (fun _ => .ok x) (fun _ => .ok y) s = .ok (f x y)) :
-    Semantics.execute (Kernel.sumRows backend xs.toArray ys.toArray op) =
+    Semantics.execute (Kernel.sumRows backend
+      (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray) op) =
       .ok (Spec.sum (rows f xs ys)) := by
   let row := fun a x => ys |>.foldl (fun z y => z + f x y) a
   change Semantics.execute (backend.withAccumulator (backend.u32 0) _) = _
@@ -85,13 +86,13 @@ private theorem sumRows_correct (xs ys : List UInt32) (f : UInt32 → UInt32 →
   rw [Semantics.withAccumulator_eq_ok (t := .u32) 0 _ () () (xs |>.foldl row 0) ?_]
   · simp [row, rows, Spec.sum, List.foldl_flatMap, List.foldl_map]
   let update := fun (s : Acc) x => (row s.1 x, s.2)
-  let loc : Semantics.Location Acc UInt32 := ⟨Prod.fst, fun v s => (v, s.2)⟩
+  let loc : backend.Local Acc .u32 := Semantics.localOf ⟨Prod.fst, fun v s => (v, s.2)⟩
   let step := fun x y => backend.addAssign loc (op x y)
   have outer := Semantics.forArray_eq_foldl (t := .u32) xs.toArray
-    (fun x => backend.forArray (t := .u32) ys.toArray (step x)) update ?_ (0, ())
+    (fun x => backend.forArray (Semantics.array (t := .u32) ys.toArray) (step x)) update ?_ (0, ())
   · have hfold := List.foldl_hom (fun a : UInt32 => (a, ())) (g₁ := row) (g₂ := update)
       (l := xs) (init := 0) (by intros; rfl)
-    simpa only [List.foldl_toArray, hfold] using outer
+    simpa only [List.foldl_toArray, hfold, Semantics.array] using outer
   intro x s
   let inner := fun (s : Acc) y => (s.1 + f x y, s.2)
   have loop := Semantics.forArray_eq_foldl (t := .u32) ys.toArray (step (fun _ => .ok x)) inner (fun y st => by
@@ -101,11 +102,14 @@ private theorem sumRows_correct (xs ys : List UInt32) (f : UInt32 → UInt32 →
   simpa only [List.foldl_toArray, hfold, update, row] using loop
 
 theorem cart_correct (xs ys : List UInt32) :
-    Semantics.execute (Kernel.cart backend xs.toArray ys.toArray) = .ok (Spec.cart xs ys) :=
+    Semantics.execute (Kernel.cart backend
+      (Semantics.array (t := .u32) xs.toArray)
+      (Semantics.array (t := .u32) ys.toArray)) = .ok (Spec.cart xs ys) :=
   sumRows_correct xs ys (· * ·) _ (by intros; rfl)
 
 theorem flatMapAfterZipWith_correct (xs ys : List UInt32) :
-    Semantics.execute (Kernel.flatMapAfterZipWith backend xs.toArray ys.toArray) =
+    Semantics.execute (Kernel.flatMapAfterZipWith backend
+      (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray)) =
       .ok (Spec.flatMapAfterZipWith xs ys) := by
   simpa [Kernel.flatMapAfterZipWith, HAdd.hAdd, Add.add, Spec.flatMapAfterZipWith,
     List.zipWith_self, List.flatMap_map, rows] using
@@ -113,17 +117,20 @@ theorem flatMapAfterZipWith_correct (xs ys : List UInt32) :
       (fun x y => backend.add y (backend.add x x)) (by intros; rfl)
 
 theorem dotProduct_correct (xs ys : List UInt32) :
-    Semantics.execute (Kernel.dotProduct backend xs.toArray ys.toArray) = .ok (Spec.dotProduct xs ys) := by
+    Semantics.execute (Kernel.dotProduct backend
+      (Semantics.array (t := .u32) xs.toArray)
+      (Semantics.array (t := .u32) ys.toArray)) = .ok (Spec.dotProduct xs ys) := by
   apply sumIndices_correct (xs.zipWith (· * ·) ys)
   · simp [List.length_zipWith]
   · intro i x s h
     simpa [get_zip, read_combine] using congrArg readElement h
 
 theorem zipWithAfterFlatMap_correct (xs ys : List UInt32) :
-    Semantics.execute (Kernel.zipWithAfterFlatMap backend xs.toArray ys.toArray) =
+    Semantics.execute (Kernel.zipWithAfterFlatMap backend
+      (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray)) =
       .ok (Spec.zipWithAfterFlatMap xs ys) := by
   apply sumIndices_correct (xs.zipWith (· + ·) (rows (fun x y => y + x) xs ys))
-  · simp only [List.length_zipWith, length_rows, List.size_toArray, Nat.min_comm]
+  · simp only [List.length_zipWith, length_rows, Nat.min_comm]
     intro s
     rfl
   · intro i x s h
@@ -132,10 +139,11 @@ theorem zipWithAfterFlatMap_correct (xs ys : List UInt32) :
         using congrArg readElement h
 
 theorem flatMapTakeUpTo_correct (limit : Nat) (xs ys : List UInt32) :
-    Semantics.execute (Kernel.flatMapTakeUpTo backend (fun _ => .ok limit) xs.toArray ys.toArray) =
+    Semantics.execute (Kernel.flatMapTakeUpTo backend (fun _ => .ok limit)
+      (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray)) =
       .ok (Spec.flatMapTakeUpTo limit xs ys) := by
   apply sumIndices_correct ((rows (· * ·) xs ys).take limit)
-  · simp only [List.length_take, length_rows, Nat.min_comm, List.size_toArray]
+  · simp only [List.length_take, length_rows, Nat.min_comm]
     intro s
     rfl
   · intro i x s h
@@ -145,16 +153,19 @@ theorem flatMapTakeUpTo_correct (limit : Nat) (xs ys : List UInt32) :
     · contradiction
 
 theorem flatMapTake_correct (xs ys : List UInt32) :
-    Semantics.execute (Kernel.flatMapTake backend xs.toArray ys.toArray) = .ok (Spec.flatMapTake xs ys) :=
+    Semantics.execute (Kernel.flatMapTake backend
+      (Semantics.array (t := .u32) xs.toArray)
+      (Semantics.array (t := .u32) ys.toArray)) = .ok (Spec.flatMapTake xs ys) :=
   flatMapTakeUpTo_correct _ xs ys
 
 theorem zipFlatFlatUpTo_correct (limit : Nat) (xs ys : List UInt32) :
-    Semantics.execute (Kernel.zipFlatFlatUpTo backend (fun _ => .ok limit) xs.toArray ys.toArray) =
+    Semantics.execute (Kernel.zipFlatFlatUpTo backend (fun _ => .ok limit)
+      (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray)) =
       .ok (Spec.zipFlatFlatUpTo limit xs ys) := by
   apply sumIndices_correct (rows (· * ·) xs ys
     |>.zipWith (· + ·) (rows (· - ·) ys xs) |>.take limit)
   · simp only [List.length_take, List.length_zipWith, length_rows, Nat.mul_comm ys.length,
-      Nat.min_self, Nat.min_comm, List.size_toArray]
+      Nat.min_self, Nat.min_comm]
     intro s
     rfl
   · intro i x s h
@@ -165,7 +176,9 @@ theorem zipFlatFlatUpTo_correct (limit : Nat) (xs ys : List UInt32) :
     · contradiction
 
 theorem zipFlatFlat_correct (xs ys : List UInt32) :
-    Semantics.execute (Kernel.zipFlatFlat backend xs.toArray ys.toArray) = .ok (Spec.zipFlatFlat xs ys) :=
+    Semantics.execute (Kernel.zipFlatFlat backend
+      (Semantics.array (t := .u32) xs.toArray)
+      (Semantics.array (t := .u32) ys.toArray)) = .ok (Spec.zipFlatFlat xs ys) :=
   zipFlatFlatUpTo_correct _ xs ys
 
 end LeanGen.Examples.Strymonas.Benchmarks

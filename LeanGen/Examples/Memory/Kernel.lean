@@ -1,0 +1,63 @@
+import LeanGen.Cde.Notation
+
+set_option autoImplicit false
+
+namespace LeanGen.Examples.Memory.Kernel
+open scoped LeanGen.Cde
+
+/-- Each lookup consumes the index belonging to that dimension. -/
+def matrixAt (C : Cde) {σ : Type} {rows cols : Cde.Extent}
+    (a : C.Exp σ (.array rows (.array cols .u64)))
+    (i : C.Exp σ (.fin rows)) (j : C.Exp σ (.fin cols)) : C.Stm σ .u64 :=
+  cde { return a[i][j] }
+
+/-- Offset tables describe ragged rows at the calling boundary. -/
+def raggedAt (C : Cde) {n m : Cde.Extent} (data : C.Exp Unit (.array n .u64))
+    (offsets : C.Exp Unit (.array m .index))
+    (i j : C.Exp Unit .index) : C.Stm Unit .u64 :=
+  cde {
+    let lo := C.getAtIndex offsets i
+    let hi := C.getAtIndex offsets (C.indexNext i (C.extent m))
+    let width := C.indexSpan lo hi (C.extent n)
+    let pos := C.indexMulAdd lo (C.index 1) (C.indexBound j width) (C.extent n)
+    return C.getAtIndex data pos
+  }
+
+/-- The same lookup in an initialized inline uint64_t[2][3]. -/
+def inlineAt (C : Cde) (cell : Fin 2 → Fin 3 → C.Exp Unit .u64)
+    (i : C.Exp Unit (.fin 2)) (j : C.Exp Unit (.fin 3)) : C.Stm Unit .u64 :=
+  let init := Cde.Initializer.array fun r =>
+    .array fun c => .value (cell r c)
+  C.newArray (.array (.scalar .u64)) init fun matrix =>
+    matrixAt C (C.load matrix) (C.weaken i) (C.weaken j)
+
+/-- Follow a pointer to a pointer, retarget it, and observe both locals through a single C result. -/
+def retarget (C : Cde) (first second : C.Exp Unit .u32) : C.Stm Unit .u64 :=
+  cde {
+    let mut x : .u32 := 1
+    let mut z : .u32 := 10
+    let toZ := C.addr z
+    let mut p := C.addr x
+    let pp := C.addr p
+    C.store (C.load pp) first
+    C.store pp toZ
+    C.store (C.load pp) second
+    return C.cast .u64 x * 4294967296 + C.cast .u64 z
+  }
+
+/-- Supply six row-major values to the fixed-size initializer. -/
+def inlineEntry (C : Cde) {n : Cde.Extent} (data : C.Exp Unit (.array n .u64)) (args : Vector (C.Exp Unit .index) 2) :=
+  inlineAt C (fun r c =>
+    let i := C.index (r.val * 3 + c.val) (by have := USize.le_size; omega)
+    C.getAtIndex data i) (C.checkFin 2 args[0]) (C.checkFin 3 args[1])
+
+def raggedEntry (C : Cde) {n m : Cde.Extent} (data : C.Exp Unit (.array n .u64))
+    (offsets : C.Exp Unit (.array m .index))
+    (args : Vector (C.Exp Unit .index) 2) :=
+  raggedAt C data offsets args[0] args[1]
+
+def retargetEntry (C : Cde) {n : Cde.Extent} (data : C.Exp Unit (.array n .u32)) :=
+  let word (i : C.Exp Unit .index) := C.getAtIndex data i
+  retarget C (word (C.index 0)) (word (C.index 1))
+
+end LeanGen.Examples.Memory.Kernel

@@ -39,16 +39,16 @@ private def observe (k : Cde.Scalar) : k.denote → Nat :=
   | .f32 => fun x => if x.isNaN then 0x7fc00000 else x.toBits.toNat
   | .f64 => fun x => if x.isNaN then 0x7ff8000000000000 else x.toBits.toNat
 
-private def lastValue {k : Cde.Scalar} (C : Cde)
-    (input : C.Arr (.scalar k)) : C.Stm Unit (.scalar k) :=
+private def lastValue {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
+    (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
   cde {
     let mut last : .scalar k := 0
     for x in input do last := x
     return last
   }
 
-private def arithmetic {k : Cde.Scalar} (C : Cde)
-    (input : C.Arr (.scalar k)) : C.Stm Unit (.scalar k) :=
+private def arithmetic {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
+    (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
   cde {
     let mut acc : .scalar k := 0
     for x in input do
@@ -58,20 +58,20 @@ private def arithmetic {k : Cde.Scalar} (C : Cde)
     return acc
   }
 
-private def divide {k : Cde.Scalar} (C : Cde)
-    (input : C.Arr (.scalar k)) : C.Stm Unit (.scalar k) :=
+private def divide {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
+    (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
   cde {
     let mut acc : .scalar k := 0
     for i in [:C.arrayLen input] do
-      if i == 0 then acc := input[i]
-      else acc := acc / input[i]
+      if i == 0 then acc := C.getAtIndex input i
+      else acc := acc / C.getAtIndex input i
     return acc
   }
 
 /-- With x equal to one ulp at 1, the product rounds to 1. Contracting the
 multiplication and subtraction would give a nonzero result. -/
-private def rounding {k : Cde.Scalar} (C : Cde)
-    (input : C.Arr (.scalar k)) : C.Stm Unit (.scalar k) :=
+private def rounding {k : Cde.Scalar} (C : Cde) {n : Cde.Extent}
+    (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
   cde {
     let mut result : .scalar k := 0
     for x in input do result := (1 + x) * (1 - x) - 1
@@ -79,7 +79,7 @@ private def rounding {k : Cde.Scalar} (C : Cde)
   }
 
 private def convertLast (src dst : Cde.Scalar)
-    (C : Cde) (input : C.Arr (.scalar src)) : C.Stm Unit (.scalar dst) :=
+    (C : Cde) {n : Cde.Extent} (input : C.Exp Unit (.array n (.scalar src))) : C.Stm Unit (.scalar dst) :=
   cde {
     let mut last : .scalar dst := C.lit (dst.ofBits 0)
     for x in input do last := C.cast dst x
@@ -105,7 +105,7 @@ private def targets : List Cde.Scalar :=
 
 private structure Case (k : Cde.Scalar) where
   name : String
-  kernel : CCde.backend.Arr (.scalar k) → CCde.backend.Stm Unit (.scalar k)
+  kernel : CCde.ArrayArg 0 (.scalar k) → CCde.backend.Stm Unit (.scalar k)
   spec : List k.denote → k.denote
   bits : k.denote → Nat
 
@@ -128,7 +128,7 @@ private def checkFamily (directory : System.FilePath) (mode : CCall.CompilerMode
       fun xs => xs.getLast? |>.map (fun x => (1 + x) * (1 - x) - 1) |>.getD 0, observe k⟩
   let sample := edges k
   let constants := sample.toArray.zipIdx |>.map fun (x, i) =>
-    (s!"literal_{i}", fun _ : C.Arr (.scalar k) => C.ret (C.lit x))
+    (s!"literal_{i}", fun _ : CCde.ArrayArg 0 (.scalar k) => C.ret (C.lit x))
   let kernels := cases |>.map fun c => (c.name, c.kernel)
   let compiled ← CCall.compileArray directory mode k k (kernels ++ constants)
   let args := constants.zipIdx |>.map fun (_, i) => CCall.ArrayArgs.ofList (cases.size + i) []

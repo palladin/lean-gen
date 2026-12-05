@@ -11,15 +11,25 @@ namespace LeanGen.Examples.Strymonas.Benchmarks
 
 open Semantics (backend)
 
-private abbrev here {α σ : Type} : Semantics.Location (α × σ) α :=
-  ⟨Prod.fst, fun v s => (v, s.2)⟩
+private abbrev here (home : Cde.Region) (t : Cde.Ty) : backend.Local (t.denote × home.denote) t :=
+  ⟨.local t home, .here, fun _ => .ok ⟨Prod.fst, fun v s => (v, s.2)⟩⟩
 
-private abbrev outer {α σ τ : Type} (loc : Semantics.Location σ α) :
-    Semantics.Location (τ × σ) α := loc.weaken
+private abbrev outer {t : Cde.Ty} {σ τ : Type} (loc : backend.Local σ t) :
+    backend.Local (τ × σ) t := backend.weakenLocal loc
+
+private abbrev total := here .root .u32
+private abbrev cursorRegion : Nat → Cde.Region
+  | 0 => .local .u32 .root
+  | n + 1 => .local .index (cursorRegion n)
+private abbrev cursor (n : Nat) := here (cursorRegion n) .index
+
+attribute [local simp] Cde.dref Cde.assign Cde.withLocal Cde.weakenLocal Semantics.localOf
+  Cde.Suffix.location
 
 private abbrev filterAt (xs ys : List UInt32) :=
-  Kernel.filterLoop (σ := Nat × Nat × UInt32 × Unit) backend xs.toArray ys.toArray
-    (outer (outer here)) (outer here) here
+  Kernel.filterLoop (σ := Nat × Nat × UInt32 × Unit) backend
+    (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray)
+    (outer (outer total)) (outer (cursor 0)) (cursor 1)
 
 private def filteredSum (xs ys : List UInt32) (a : UInt32) :=
   xs
@@ -33,8 +43,8 @@ private theorem filterAt_correct (xs ys : List UInt32) (i j : Nat) (a : UInt32) 
   by_cases hi : i < xs.length
   · by_cases hj : j < ys.length
     · have hcond : backend.and
-          (backend.indexLt (backend.dref (outer here)) (backend.arrayLen (t := .u32) xs.toArray))
-          (backend.indexLt (backend.dref here) (backend.arrayLen (t := .u32) ys.toArray))
+          (backend.indexLt (backend.dref (outer (cursor 0))) (backend.extent (.fixed xs.length)))
+          (backend.indexLt (backend.dref (cursor 1)) (backend.extent (.fixed ys.length)))
           (j, i, a, ()) = .ok true := by simp [hi, hj]
       have ni : min (i + 1) xs.length = i + 1 := Nat.min_eq_left hi
       have nj : min (j + 1) ys.length = j + 1 := Nat.min_eq_left hj
@@ -76,12 +86,14 @@ termination_by (xs.length - i) + (ys.length - j)
 decreasing_by all_goals omega
 
 theorem zipFilterFilter_correct (xs ys : List UInt32) :
-    Semantics.execute (Kernel.zipFilterFilter backend xs.toArray ys.toArray) =
+    Semantics.execute (Kernel.zipFilterFilter backend
+      (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray)) =
       .ok (Spec.zipFilterFilter xs ys) := by
   obtain ⟨i, j, h⟩ := filterAt_correct xs ys 0 0 0
-  unfold filterAt at h
-  simp [Semantics.execute, Kernel.zipFilterFilter, h, filteredSum,
-    Spec.zipFilterFilter, Spec.sum]
+  simp [Semantics.execute, Kernel.zipFilterFilter]
+  change (do let s ← filterAt xs ys (0, 0, 0, ()); return s.2.2.2.1) = _
+  rw [h]
+  simp [filteredSum, Spec.zipFilterFilter, Spec.sum]
 
 private def block (b : UInt8) : List Bool :=
   List.replicate b.toNat false ++ (if b == 255 then [] else [true])
@@ -153,10 +165,13 @@ private theorem bits_cons (bytes : List UInt8) (i o : Nat) (hi : i < bytes.lengt
       omega
     · rw [view, List.drop_append_of_le_length (by omega)]
 
-private abbrev decodeAt (xs ys : List UInt8) :=
-  Kernel.decodeLoop (σ := Nat × Nat × Nat × Nat × UInt32 × Unit) backend xs.toArray ys.toArray
-    (outer (outer (outer (outer here)))) (outer (outer (outer here))) (outer (outer here))
-    (outer here) here
+private abbrev DecodeState := Nat × Nat × Nat × Nat × UInt32 × Unit
+
+private noncomputable abbrev decodeAt (xs ys : List UInt8) : Semantics.Stm DecodeState .unit :=
+  Kernel.decodeLoop (σ := DecodeState) backend
+    (Semantics.array (t := .u8) xs.toArray) (Semantics.array (t := .u8) ys.toArray)
+    (outer (outer (outer (outer total)))) (outer (outer (outer (cursor 0)))) (outer (outer (cursor 1)))
+    (outer (cursor 2)) (cursor 3)
 
 private def orCount (xs ys : List Bool) : UInt32 :=
   UInt32.ofNat ((xs.zipWith (· || ·) ys).count true)
@@ -165,10 +180,11 @@ private theorem orCount_cons (x y : Bool) (xs ys : List Bool) :
     orCount (x :: xs) (y :: ys) = (if x || y then 1 else 0) + orCount xs ys := by
   cases x <;> cases y <;> simp [orCount, UInt32.ofNat_add, UInt32.add_comm]
 
-private abbrev decodeStepAt (xs ys : List UInt8) :=
-  Kernel.decodeStep (σ := Nat × Nat × Nat × Nat × UInt32 × Unit) backend xs.toArray ys.toArray
-    (outer (outer (outer (outer here)))) (outer (outer (outer here))) (outer (outer here))
-    (outer here) here
+private noncomputable abbrev decodeStepAt (xs ys : List UInt8) : Semantics.Stm DecodeState .unit :=
+  Kernel.decodeStep (σ := DecodeState) backend
+    (Semantics.array (t := .u8) xs.toArray) (Semantics.array (t := .u8) ys.toArray)
+    (outer (outer (outer (outer total)))) (outer (outer (outer (cursor 0)))) (outer (outer (cursor 1)))
+    (outer (cursor 2)) (cursor 3)
 
 private theorem decodeStep_correct (xs ys : List UInt8) (i j u v : Nat) (a : UInt32)
     (hi : i < xs.length) (hj : j < ys.length)
@@ -226,11 +242,14 @@ termination_by (bitsRemaining xs i u).length
 decreasing_by rw [leftBits]; exact Nat.lt_succ_self _
 
 theorem decoding_correct (xs ys : List UInt8) :
-    Semantics.execute (Kernel.decoding backend xs.toArray ys.toArray) = .ok (Spec.decoding xs ys) := by
+    Semantics.execute (Kernel.decoding backend
+      (Semantics.array (t := .u8) xs.toArray)
+      (Semantics.array (t := .u8) ys.toArray)) = .ok (Spec.decoding xs ys) := by
   obtain ⟨i, j, u, v, h⟩ := decodeAt_correct xs ys 0 0 0 0 0
     (fun b _ => width_pos b) (fun b _ => width_pos b)
-  unfold decodeAt at h
-  simp [Semantics.execute, Kernel.decoding, h, bitsRemaining, orCount,
-    Spec.decoding]
+  simp [Semantics.execute, Kernel.decoding]
+  change (do let s ← decodeAt xs ys (0, 0, 0, 0, 0, ()); return s.2.2.2.2.2.1) = _
+  rw [h]
+  simp [bitsRemaining, orCount, Spec.decoding]
 
 end LeanGen.Examples.Strymonas.Benchmarks

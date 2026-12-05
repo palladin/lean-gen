@@ -2,14 +2,13 @@ import LeanGen.Cde.Ty
 
 /-! A small implemented fragment of the Strymonas Cde interface.
 
-Names follow upstream concepts using Lean casing. This is not yet a complete
-port: guarded for-loops, mutable arrays, procedures,
-and PkCde are tracked in docs/PORTING.md. UInt32 and Nat indexing remain explicit
-prototype extensions, not replacements for upstream's signed `int`.
+Names follow upstream concepts using Lean casing. The backlog for guarded loops,
+mutable array arguments, procedures, and PkCde is tracked in docs/PORTING.md.
+UInt32 and Nat indexing are prototype extensions to upstream's signed `int`.
 
 `σ` describes the local state available at a program point. Introducing a local of object type `t`
-extends the state to `t.denote × σ`. Expressions and mutable locations are separate
-categories. Arrays are read-only views. Kernels use these capabilities directly.
+extends the state to `t.denoteIn C.sizes × σ`. Arrays, bounded indices and scoped
+pointers are object types. A scalar write requires a pointer to live storage.
 -/
 set_option autoImplicit false
 
@@ -31,9 +30,9 @@ structure Cde.Num (Exp : Cde.Ty → Type) (k : Cde.Scalar) where
 
 structure Cde where
   Exp : Type → Cde.Ty → Type
-  Mut : Type → Cde.Ty → Type
-  Arr : Cde.Ty → Type
   Stm : Type → Cde.Ty → Type
+  /-- Interpretation of procedure size parameters in the Lean types of local states. -/
+  sizes : Cde.Extent.Env := fun _ => 0
   /-- Select a scalar's operations, usable at each local scope of the kernel. -/
   num : (k : Cde.Scalar) → ⦃σ : Type⦄ → Cde.Num (Exp σ) k
   convert : {σ : Type} → (src dst : Cde.Scalar) → Exp σ (.scalar src) → Exp σ (.scalar dst)
@@ -59,30 +58,84 @@ structure Cde where
   /-- Advance an index by one up to its exclusive end. -/
   indexNext : {σ : Type} → Exp σ .index → Exp σ .index → Exp σ .index
   byteIndex : {σ : Type} → Exp σ .u8 → Exp σ .index
-  arrayLen : {σ : Type} → {t : Cde.Ty} → Arr t → Exp σ .index
-  arrayGet' : {σ : Type} → {t : Cde.Ty} → Arr t → Exp σ .index → Exp σ t
-  dref : {σ : Type} → {t : Cde.Ty} → Mut σ t → Exp σ t
-  assign : {σ : Type} → {t : Cde.Ty} → Mut σ t → Exp σ t → Stm σ .unit
+  /-- Check a dynamic index against an exclusive extent. -/
+  indexBound : {σ : Type} → Exp σ .index → Exp σ .index → Exp σ .index
+  /-- Length of the half-open interval [start, stop) within a buffer of the supplied extent. -/
+  indexSpan : {σ : Type} → Exp σ .index → Exp σ .index → Exp σ .index → Exp σ .index
+  /-- Compute `a * b + c` if it is at most the supplied inclusive limit. -/
+  indexMulAdd : {σ : Type} → Exp σ .index → Exp σ .index → Exp σ .index → Exp σ .index → Exp σ .index
+  extent : {σ : Type} → Cde.Extent → Exp σ .index
+  fin : {σ : Type} → {n : Nat} → Fin n → Exp σ (.fin (.fixed n))
+  checkFin : {σ : Type} → (n : Cde.Extent) → Exp σ .index → Exp σ (.fin n)
+  forFin : {σ : Type} → (n : Cde.Extent) → (Exp σ (.fin n) → Stm σ .unit) → Stm σ .unit
+  arrayGet' : {σ : Type} → {n : Cde.Extent} → {t : Cde.Ty} →
+    Exp σ (.array n t) → Exp σ (.fin n) → Exp σ t
+  /-- Shorten a pointer's lifetime to the current scope. -/
+  borrow : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteIn sizes) σ] →
+    [here : Cde.RegionOf sizes σ] → Exp σ (.ptr t r) → Exp σ (.ptr t here.region)
+  /-- Read through a live pointer. An array lvalue can be subscripted in place. -/
+  load : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteIn sizes) σ] →
+    Exp σ (.ptr t r) → Exp σ t
+  store : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteIn sizes) σ] →
+    [Cde.ByValue t] → Exp σ (.ptr t r) → Exp σ t → Stm σ .unit
+  elementAddr : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → {n : Cde.Extent} →
+    Exp σ (.ptr (.array n t) r) → Exp σ (.fin n) → Exp σ (.ptr t r)
   unit : {σ : Type} → Stm σ .unit
   seq : {σ : Type} → {t : Cde.Ty} → Stm σ .unit → Stm σ t → Stm σ t
   if_ : {σ : Type} → Exp σ .bool → Stm σ .unit → Stm σ .unit → Stm σ .unit
-  letL : {σ : Type} → {t u : Cde.Ty} → Exp σ t → (Exp σ t → Stm σ u) → Stm σ u
-  newRef : {σ : Type} → {t u : Cde.Ty} → Exp σ t →
-    (Mut (t.denote × σ) t → Stm (t.denote × σ) u) → Stm σ u
+  letL : {σ : Type} → {t u : Cde.Ty} → [Cde.ByValue t] → Exp σ t → (Exp σ t → Stm σ u) → Stm σ u
+  newRef : {σ : Type} → {t u : Cde.Ty} → [Cde.ByValue t] → [Cde.Live σ sizes t] → [Cde.Live σ sizes u] →
+    [r : Cde.RegionOf sizes (t.denoteIn sizes × σ)] → Exp σ t →
+    (Exp (t.denoteIn sizes × σ) (.ptr t r.region) → Stm (t.denoteIn sizes × σ) u) → Stm σ u
+  /-- The initialized inline array lives in the body of this binder. -/
+  newArray : {σ : Type} → {t u : Cde.Ty} → {n : Nat} → [NeZero n] →
+    [Cde.Live σ sizes t] → [Cde.Live σ sizes u] → [r : Cde.RegionOf sizes (Vector (t.denoteIn sizes) n × σ)] →
+    Cde.TBase t → Cde.Initializer (Exp σ) (.array (.fixed n) t) →
+    (Exp (Vector (t.denoteIn sizes) n × σ) (.ptr (.array (.fixed n) t) r.region) →
+      Stm (Vector (t.denoteIn sizes) n × σ) u) → Stm σ u
   weaken : {σ τ : Type} → {t : Cde.Ty} → Exp σ t → Exp (τ × σ) t
-  weakenMut : {σ τ : Type} → {t : Cde.Ty} → Mut σ t → Mut (τ × σ) t
   for_ : {σ : Type} → Exp σ .index → Exp σ .index →
     (Exp σ .index → Stm σ .unit) → Stm σ .unit
   /-- Reevaluate the condition before each iteration, including the first. -/
   while_ : {σ : Type} → Exp σ .bool → Stm σ .unit → Stm σ .unit
-  ret : {σ : Type} → {t : Cde.Ty} → Exp σ t → Stm σ t
+  ret : {σ : Type} → {t : Cde.Ty} → [Cde.ByValue t] → Exp σ t → Stm σ t
 
 namespace Cde
 
-/-- A word-returning final kernel over two read-only arrays of the same element type. -/
-abbrev PairKernel (t : Ty) := (C : Cde) → C.Arr t → C.Arr t → C.Stm Unit .u32
-
 variable {σ : Type} {t u : Ty}
+
+/-- A named mutable binder in kernel notation carries its pointer and scope evidence. -/
+structure Local (C : Cde) (σ : Type) (t : Ty) where
+  home : Region
+  path : Suffix (home.denoteIn C.sizes) σ
+  pointer : C.Exp σ (.ptr t home)
+
+abbrev dref (C : Cde) [ByValue t] (x : Local C σ t) : C.Exp σ t :=
+  @C.load σ t x.home x.path x.pointer
+
+abbrev assign (C : Cde) [ByValue t] (x : Local C σ t) (v : C.Exp σ t) : C.Stm σ .unit :=
+  @C.store σ t x.home x.path _ x.pointer v
+
+abbrev addr (C : Cde) [r : RegionOf C.sizes σ] (x : Local C σ t) : C.Exp σ (.ptr t r.region) :=
+  @C.borrow σ t x.home x.path r x.pointer
+
+abbrev weakenLocal (C : Cde) {τ : Type} (x : Local C σ t) : Local C (τ × σ) t :=
+  ⟨x.home, .under x.path, C.weaken x.pointer⟩
+
+abbrev withLocal (C : Cde) [ByValue t] [Live σ C.sizes t] [Live σ C.sizes u]
+    [r : RegionOf C.sizes (t.denoteIn C.sizes × σ)] (initial : C.Exp σ t)
+    (body : Local C (t.denoteIn C.sizes × σ) t → C.Stm (t.denoteIn C.sizes × σ) u) : C.Stm σ u :=
+  C.newRef initial fun p => body ⟨r.region, r.denotes.symm ▸ .here, p⟩
+
+def arrayLen (C : Cde) {n : Extent} (_ : C.Exp σ (.array n t)) : C.Exp σ .index := C.extent n
+
+/-- Use a computed cursor after checking it against this array's dimension. -/
+def getAtIndex (C : Cde) {n : Extent} (xs : C.Exp σ (.array n t)) (i : C.Exp σ .index) : C.Exp σ t :=
+  C.arrayGet' xs (C.checkFin n i)
+
+/-- A word-returning kernel over two independently sized arguments. -/
+abbrev PairKernel (t : Ty) := (C : Cde) → {n m : Extent} →
+  C.Exp Unit (.array n t) → C.Exp Unit (.array m t) → C.Stm Unit .u32
 
 section
 variable (C : Cde) {k : Scalar}
@@ -110,18 +163,18 @@ def cast (C : Cde) (dst : Scalar) {src : Scalar} (x : C.Exp σ (.scalar src)) :
 def index? (C : Cde) (n : Nat) : Option (C.Exp σ .index) :=
   if h : n < USize.size then some (C.index n h) else none
 
-/-- Like upstream `array_get`: bind a load before continuing. -/
-def arrayGet (C : Cde) (input : C.Arr t) (i : C.Exp σ .index)
+/-- Like upstream array_get, bind an element load before continuing. -/
+def arrayGet (C : Cde) {n : Extent} [ByValue t] (xs : C.Exp σ (.array n t)) (i : C.Exp σ (.fin n))
     (body : C.Exp σ t → C.Stm σ u) : C.Stm σ u :=
-  C.arrayGet' input i |> (C.letL · body)
+  C.letL (C.arrayGet' xs i) body
 
-/-- Traverse a read-only array with an indexed loop, binding each loaded value. -/
-def forArray (C : Cde) (input : C.Arr t)
+/-- The loop supplies a bounded index at each iteration, including for symbolic extents. -/
+def forArray (C : Cde) {n : Extent} [ByValue t] (xs : C.Exp σ (.array n t))
     (body : C.Exp σ t → C.Stm σ .unit) : C.Stm σ .unit :=
-  C.for_ (C.index 0) (C.arrayLen input) fun i => C.arrayGet input i body
+  C.forFin n fun i => C.arrayGet xs i body
 
 /-- Add to a mutable variable, evaluating both operands before the assignment. -/
-def addAssign (C : Cde) {k : Scalar} (target : C.Mut σ (.scalar k))
+def addAssign (C : Cde) {k : Scalar} (target : Local C σ (.scalar k))
     (value : C.Exp σ (.scalar k)) : C.Stm σ .unit :=
   target
     |> C.dref
@@ -129,9 +182,9 @@ def addAssign (C : Cde) {k : Scalar} (target : C.Mut σ (.scalar k))
     |> C.assign target
 
 /-- Initialize a local accumulator, execute its body, and return its final value. -/
-def withAccumulator (C : Cde) (initial : C.Exp σ t)
-    (body : C.Mut (t.denote × σ) t → C.Stm (t.denote × σ) .unit) : C.Stm σ t :=
-  C.newRef initial fun sum => C.seq (body sum) (sum |> C.dref |> C.ret)
+def withAccumulator (C : Cde) [ByValue t] [Live σ C.sizes t] [RegionOf C.sizes (t.denoteIn C.sizes × σ)] (initial : C.Exp σ t)
+    (body : Local C (t.denoteIn C.sizes × σ) t → C.Stm (t.denoteIn C.sizes × σ) .unit) : C.Stm σ t :=
+  C.withLocal initial fun sum => C.seq (body sum) (sum |> C.dref |> C.ret)
 
 end Cde
 end LeanGen
