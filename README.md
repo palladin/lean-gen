@@ -20,7 +20,6 @@ with the same Lean specification.
 | Guide | What it shows |
 | --- | --- |
 | [Sum of squares](docs/examples/sum-of-squares.md) | Follow the kernel in the diagram through desugaring, the equivalence proof, C generation, and a differential test. |
-| [Mixed scalar types](docs/examples/mixed-scalars.md) | Scale signed 16-bit samples by floating-point gains and sum the resulting byte levels in a 64-bit accumulator. |
 | [Strymonas v2 examples](docs/examples/strymonas.md) | Explore 11 microbenchmarks, from dot products to decoding, plus introductory kernels and signal-processing specs. |
 
 Run `lake exe lean-gen-demo` to write the example functions to `build/example/kernel.c`.
