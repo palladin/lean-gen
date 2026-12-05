@@ -4,9 +4,12 @@
 # Generated C, test binaries, requests, and failure replays (all reproducible).
 /build/
 
-# Keep Markdown notes local; publish only the root README.
+# Publish the README and its linked example guides. Keep other Markdown notes local.
 *.md
 !/README.md
+!/docs/examples/sum-of-squares.md
+!/docs/examples/mixed-scalars.md
+!/docs/examples/strymonas.md
 
 # Artifacts from invoking Lean directly, outside Lake.
 *.olean
