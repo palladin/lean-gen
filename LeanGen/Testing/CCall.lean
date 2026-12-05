@@ -75,10 +75,8 @@ abbrev InputElement.ty : InputElement → Cde.Ty
   | .scalar k => .scalar k
   | .index => .index
 
-def InputElement.base (e : InputElement) : Cde.TBase e.ty :=
-  match e with
-  | .scalar k => .scalar k
-  | .index => .index
+instance (e : InputElement) : Cde.IsBase e.ty := by
+  cases e <;> infer_instance
 
 abbrev InputElement.native : InputElement → Type
   | .scalar k => k.denote
@@ -110,8 +108,6 @@ abbrev Element.scalar : Element → Cde.Scalar
   | .word => .u32
   | .byte => .u8
 
-def Element.base (k : Element) := Cde.TBase.scalar k.scalar
-
 private def decode (k : Cde.Scalar) (text : String) : IO (Array k.denote) := do
   let mut result := #[]
   for line in text |>.splitOn "\n" do
@@ -126,7 +122,7 @@ private structure Parameter where
   name : String
   element : InputElement
 
-private def Parameter.typeName (p : Parameter) : String := CCde.scalarName p.element.base
+private def Parameter.typeName (p : Parameter) : String := CCde.scalarName p.element.ty
 
 private def parameter (name : String) (k : Cde.Scalar) : Parameter :=
   ⟨name, .scalar k⟩
@@ -269,7 +265,7 @@ def compilePairs (directory : System.FilePath) (mode : CompilerMode)
     (element : Element)
     (kernels : Array (String × Cde.PairKernel (.scalar element.scalar))) :
     IO (Compiled (PairArgs element.scalar.denote)) :=
-  let definitions := kernels |>.map fun (name, body) => (name, CCde.renderPair element.base name body)
+  let definitions := kernels |>.map fun (name, body) => (name, CCde.renderPair name body)
   compileSource .u32 directory mode definitions
     (mainSource .u32 [parameter "left" element.scalar, parameter "right" element.scalar] 0)
     (encodeArrays element.scalar element.scalar)
@@ -317,8 +313,7 @@ def compileIndexedArrays (directory : System.FilePath) (mode : CompilerMode)
     (kernels : Array (String × (CCde.ArrayArg 0 l.ty → CCde.ArrayArg 1 r.ty →
       Vector (CCde.backend.Exp Unit .index) count → CCde.backend.Stm Unit (.scalar result)))) :
     IO (Compiled (IndexedPairArgs l.native r.native count) result.denote) := do
-  let definitions := kernels |>.map fun (name, body) =>
-    (name, CCde.renderIndexedArrays l.base r.base result name body)
+  let definitions := kernels |>.map fun (name, body) => (name, CCde.renderIndexedArrays name body)
   compileSource result directory mode definitions
     (mainSource result [⟨"left", l⟩, ⟨"right", r⟩] count) (encodeIndexedPairs l r)
 

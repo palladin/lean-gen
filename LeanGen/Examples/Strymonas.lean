@@ -53,8 +53,8 @@ def bytePairs : Array (PairExample .u8) :=
 /-- All runnable kernels, rendered with their corresponding C signatures. -/
 def renderKernels : Array String :=
   let unary := kernels |>.map fun (name, body) => CCde.render name body
-  let words := wordPairs |>.map fun e => CCde.renderPair .word e.name e.program
-  let bytes := bytePairs |>.map fun e => CCde.renderPair .byte e.name e.program
+  let words := wordPairs |>.map fun e => CCde.renderPair e.name e.program
+  let bytes := bytePairs |>.map fun e => CCde.renderPair e.name e.program
   let squares64 := CCde.renderArray .u64 .u64 "sum_squares_u64" (Benchmarks.Kernel.sumOfSquares CCde.backend)
   #[squares64] ++ unary ++ words ++ bytes
 

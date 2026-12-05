@@ -79,18 +79,25 @@ namespace Ty
 
 end Ty
 
-/-- Object types available for C value declarations and array elements. -/
-inductive TBase : Ty → Type
-  | scalar (kind : Scalar) : TBase (.scalar kind)
-  | index : TBase .index
-  | bool : TBase .bool
-  | ptr {t : Ty} {r : Region} : TBase t → TBase (.ptr t r)
-  | fin (n : Dim) : TBase (.fin n)
-  | array {t : Ty} {n} : TBase t → TBase (.array n t)
+/-- Object types that can occupy storage. Arrays and pointers require admissible elements.
+`Ty.unit` is reserved for statement results. -/
+class inductive IsBase : Ty → Prop
+  | scalar (k : Scalar) : IsBase (.scalar k)
+  | index : IsBase .index
+  | bool : IsBase .bool
+  | fin (n : Dim) : IsBase (.fin n)
+  | ptr {t : Ty} {r : Region} : IsBase t → IsBase (.ptr t r)
+  | array {n : Dim} {t : Ty} : IsBase t → IsBase (.array n t)
 
-@[match_pattern] abbrev TBase.int (k : IntType) := scalar (.int k)
-@[match_pattern] abbrev TBase.word := scalar .u32
-@[match_pattern] abbrev TBase.byte := scalar .u8
+attribute [instance] IsBase.scalar IsBase.index IsBase.bool IsBase.fin
+instance {t : Ty} {r : Region} [h : IsBase t] : IsBase (.ptr t r) := .ptr h
+instance {n : Dim} {t : Ty} [h : IsBase t] : IsBase (.array n t) := .array h
+
+theorem IsBase.pointee {t : Ty} {r : Region} : IsBase (.ptr t r) → IsBase t
+  | .ptr h => h
+
+theorem IsBase.element {n : Dim} {t : Ty} : IsBase (.array n t) → IsBase t
+  | .array h => h
 
 /-- C scalar and pointer values admit whole-value reads and writes. -/
 class inductive ByValue : Ty → Prop

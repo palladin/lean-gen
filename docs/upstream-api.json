@@ -957,7 +957,7 @@
     "stm": "Stm",
     "mut": "Ty.ptr",
     "arr": "Ty.array",
-    "tbase": "TBase",
+    "tbase": "IsBase",
     "proc_t": "Proc",
     "ff": "FF"
   },

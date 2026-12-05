@@ -9,6 +9,14 @@ namespace LeanGenTests.Memory
 open LeanGen LeanGen.Testing LeanGen.Examples.Memory
 open scoped LeanGen.Cde
 
+-- A table of row pointers is declarable whenever its row elements are.
+example {t : Cde.Ty} {rows cols : Cde.Dim} {r : Cde.Region} [Cde.IsBase t] :
+    Cde.IsBase (.array rows (.ptr (.array cols t) r)) := inferInstance
+
+example {n : Cde.Dim} {r : Cde.Region} : ¬ Cde.IsBase (.ptr (.array n .unit) r) := by
+  fail_if_success have _ := CCde.declaration (.ptr (.array n .unit) r) "p"
+  exact fun h => nomatch h.pointee.element
+
 -- A freshly allocated cell's region cannot appear in the result of its binder.
 example (C : Cde) : C.Stm Unit .u32 := by
   fail_if_success
@@ -85,13 +93,13 @@ private def rowPointerLocals : Cde.PairKernel RowPtr := fun C {_ _} xs _ =>
   C.letL (C.getAtIndex xs (C.index 0)) fun row =>
     C.newRef row fun p =>
       let initial := Cde.Initializer.array (n := 0) fun _ => .value (C.load p)
-      C.newArray (.ptr (.array (.scalar .u32))) initial fun table =>
+      C.newArray initial fun table =>
         let saved := C.arrayGet' (C.load table) (C.fin (0 : Fin 1))
         C.ret (C.getAtIndex (C.load saved) (C.index 0))
 
 private def checkRowPointerLocals (mode : CCall.CompilerMode) : IO Unit := do
   let code := CCde.preamble ++
-    CCde.renderPair (α := RowPtr) (.ptr (.array (.scalar .u32))) "row_pointer_locals" rowPointerLocals
+    CCde.renderPair "row_pointer_locals" rowPointerLocals
   let compiler := (← IO.getEnv "CC").getD "cc"
   let output ← IO.Process.output {
     cmd := compiler
@@ -107,7 +115,7 @@ private def cubeEntry (C : Cde) {n} (input : C.Exp Unit (.array n .u64))
     .array fun j : Fin 2 => .array fun k : Fin 2 =>
       let offset := C.index (4 * i.val + 2 * j.val + k.val) (by have := USize.le_size; omega)
       .value (C.getAtIndex input offset)
-  C.newArray (.array (.array (.scalar .u64))) init fun cube =>
+  C.newArray init fun cube =>
     C.newRef cube fun p => nestedLookup C (C.load (C.load p))
 
 private structure Lookup (rows cols : Nat) where
@@ -188,7 +196,7 @@ private def RaggedCase.lower (x : RaggedCase) : CCall.IndexedPairArgs UInt64 USi
 private def writeElement (C : Cde) {n} (input : C.Exp Unit (.array n .u64)) (args : Vector (C.Exp Unit .index) 2) :
     C.Stm Unit .u64 :=
   let init := Cde.Initializer.array (n := 1) fun _ => .value (C.lit (k := .u64) 0)
-  C.newArray (.scalar .u64) init fun cells =>
+  C.newArray init fun cells =>
     let element (i : C.Exp Unit .index) := C.elementAddr cells (C.checkFin 2 (C.weaken i))
     let value := C.getAtIndex (C.weaken input) (C.index 0)
     C.seq (C.store (element args[0]) value) (C.ret (C.load (element args[1])))

@@ -28,7 +28,7 @@ def inlineAt (C : Cde) (cell : Fin 2 → Fin 3 → C.Exp Unit .u64)
     (i : C.Exp Unit (.fin 2)) (j : C.Exp Unit (.fin 3)) : C.Stm Unit .u64 :=
   let init := Cde.Initializer.array fun r =>
     .array fun c => .value (cell r c)
-  C.newArray (.array (.scalar .u64)) init fun matrix =>
+  C.newArray init fun matrix =>
     matrixAt C (C.load matrix) (C.weaken i) (C.weaken j)
 
 /-- Follow a pointer to a pointer, retarget it, and observe both locals through a single C result. -/

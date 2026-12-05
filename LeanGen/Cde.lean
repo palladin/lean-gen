@@ -130,10 +130,11 @@ structure Cde where
   newRef : {σ : Type} → {t u : Cde.Ty} → [Cde.ByValue t] → [Cde.Live σ sizes t] → [Cde.Live σ sizes u] →
     [r : Cde.RegionOf sizes (t.denoteIn sizes × σ)] → Exp σ t →
     (Exp (t.denoteIn sizes × σ) (.ptr t r.region) → Stm (t.denoteIn sizes × σ) u) → Stm σ u
-  /-- Initialize a nonempty inline array and pass its address to the body for the same lifetime. -/
+  /-- Initialize a nonempty inline array and pass its address to the body.
+  The initializer determines the element type and extent. The array lives for the body. -/
   newArray : {σ : Type} → {t u : Cde.Ty} → {n : Nat} → [NeZero n] →
     [Cde.Live σ sizes t] → [Cde.Live σ sizes u] → [r : Cde.RegionOf sizes (Vector (t.denoteIn sizes) n × σ)] →
-    Cde.TBase t → Cde.Initializer (Exp σ) (.array (.fixed n) t) →
+    [Cde.IsBase t] → Cde.Initializer (Exp σ) (.array (.fixed n) t) →
     (Exp (Vector (t.denoteIn sizes) n × σ) (.ptr (.array (.fixed n) t) r.region) →
       Stm (Vector (t.denoteIn sizes) n × σ) u) → Stm σ u
   /-- Use an outer expression under one more local. In state `(local, outer)` it reads `outer`. -/
