@@ -414,6 +414,7 @@ abbrev backend : Cde where
   letL x body := ⟨do
     let value ← x.value
     let name ← fresh "x"
+    let dims := (← get).dimensions
     -- Narrow arithmetic results at the declaration. Other word values already fit
     -- and can become unsigned operands for later arithmetic.
     let (decl, wide) : String × Bool := match x.base, value with
@@ -421,19 +422,21 @@ abbrev backend : Cde where
       | .int k, _ =>
         if k.isSigned then (declaration (.int k) name true, false)
         else ("const " ++ (if k == .u64 then "uintmax_t" else "unsigned long") ++ " " ++ name, true)
-      | base, _ => (declaration base name true, false)
+      | base, _ => (declaration base name true dims, false)
     let b ← body ⟨x.base, do return .bound (← readName name) wide⟩ |>.code
     localDecl decl name value.stored b⟩
   newRef initial body := ⟨do
     let value ← initial.value
     let name ← fresh (match initial.base with | .index => "idx" | _ => "acc")
     let b ← body ⟨.ptr initial.base, do return .address (← readName name)⟩ |>.code
-    localDecl (declaration initial.base name) name value.stored b⟩
+    let decl := declaration initial.base name (dims := (← get).dimensions)
+    localDecl decl name value.stored b⟩
   newArray {_ _ _ n} _ _ _ _ base initial body := ⟨do
     let name ← fresh "array"
     let values ← initializerCode initial
     let b ← (body ⟨.ptr (.array base), do return .address (← readName name)⟩).code
-    localDecl (declaration (.array (n := .fixed n) base) name) name values b⟩
+    let decl := declaration (.array (n := .fixed n) base) name (dims := (← get).dimensions)
+    localDecl decl name values b⟩
   weaken x := ⟨x.base, x.value⟩
   for_ lower upper body := ⟨do
     let lowerBound ← lower.value

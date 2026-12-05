@@ -11,7 +11,7 @@ abbrev Location := Cde.Location
 
 /-- Access an outer local after a new local has extended the state. -/
 abbrev Location.weaken {τ : Type} (loc : Location σ α) : Location (τ × σ) α :=
-  { get := fun s => loc.get s.2, set := fun x s => (s.1, loc.set x s.2) }
+  Cde.Suffix.location (.under .here) loc
 
 /-- Faults in the semantic interpretation of a kernel. -/
 inductive Fault where

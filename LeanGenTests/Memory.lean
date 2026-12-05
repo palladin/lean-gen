@@ -78,6 +78,28 @@ example (env : Cde.Dim.Env) (k : Nat) :
     (Semantics.backendWith env).checkFin (.param k) (fun _ : Unit => .ok (env k)) () =
       .error .outOfBounds := by simp; rfl
 
+private abbrev RowPtr := Cde.Ty.ptr (.array (.param 0) .u32) .root
+
+/-- The row length is a procedure parameter throughout all three local declarations. -/
+private def rowPointerLocals : Cde.PairKernel RowPtr := fun C {_ _} xs _ =>
+  C.letL (C.getAtIndex xs (C.index 0)) fun row =>
+    C.newRef row fun p =>
+      let initial := Cde.Initializer.array (n := 0) fun _ => .value (C.load p)
+      C.newArray (.ptr (.array (.scalar .u32))) initial fun table =>
+        let saved := C.arrayGet' (C.load table) (C.fin (0 : Fin 1))
+        C.ret (C.getAtIndex (C.load saved) (C.index 0))
+
+private def checkRowPointerLocals (mode : CCall.CompilerMode) : IO Unit := do
+  let code := CCde.preamble ++
+    CCde.renderPair (α := RowPtr) (.ptr (.array (.scalar .u32))) "row_pointer_locals" rowPointerLocals
+  let compiler := (← IO.getEnv "CC").getD "cc"
+  let output ← IO.Process.output {
+    cmd := compiler
+    args := mode.flags ++ #["-std=c11", "-pedantic-errors", "-fsyntax-only", "-x", "c", "-"]
+  } (some code)
+  unless output.exitCode == 0 do
+    throw <| IO.userError s!"row_pointer_locals ({mode.name}) failed to compile\n{output.stderr}"
+
 /-- Exercise three subscripts through a stored pointer to an inline array. -/
 private def cubeEntry (C : Cde) {n} (input : C.Exp Unit (.array n .u64))
     (_ : Vector (C.Exp Unit .index) 2) : C.Stm Unit .u64 :=
@@ -270,6 +292,7 @@ private def checkRetarget (dir : System.FilePath) (mode : CCall.CompilerMode) (c
   checkReport "retarget" compiled (CCall.encodeTyped .u32) mode config prop report
 
 def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) : IO Nat := do
+  checkRowPointerLocals mode
   let matrix ← checkMatrix dir mode config
   let fixed ← checkInline dir mode config
   let ragged ← checkRagged dir mode config
