@@ -86,10 +86,10 @@ example (env : Cde.Dim.Env) (k : Nat) :
     (Semantics.backendWith env).checkFin (.param k) (fun _ : Unit => .ok (env k)) () =
       .error .outOfBounds := by simp
 
-private abbrev RowPtr := Cde.Ty.ptr (.array (.param 0) .u32) .root
+private abbrev RowPtr (width : Cde.Dim) := Cde.Ty.ptr (.array width .u32) .root
 
 /-- The row length is a procedure parameter throughout all three local declarations. -/
-private def rowPointerLocals : Cde.PairKernel RowPtr := fun C {_ _} xs _ =>
+private def rowPointerLocals (width : Cde.Dim) : Cde.PairKernel (RowPtr width) := fun C {_ _} xs _ =>
   C.letL (C.getAtIndex xs (C.index 0)) fun row =>
     C.newRef row fun p =>
       let initial := Cde.Initializer.array (n := 0) fun _ => .value (C.load p)
@@ -106,7 +106,10 @@ private def largeFixedCell (C : Cde) : CCde.MatrixKernel C (.fixed 50_000 50_000
 
 private def checkMemoryDeclarations (mode : CCall.CompilerMode) : IO Unit := do
   let code := CCde.preamble ++
-    CCde.renderPair "row_pointer_locals" rowPointerLocals ++
+    CCde.renderPair "row_pointer_locals" (rowPointerLocals (.param 0)) ++
+    CCde.renderPair "later_row_bound" (rowPointerLocals (.param 1)) ++
+    (CCde.renderIndexedArrays (count := 1) "indexed_row_bound" fun xs ys _ =>
+      rowPointerLocals (.param 2) CCde.backend xs ys) ++
     CCde.renderMatrix .u8 .u8 (.fixed 50_000 50_000) "large_fixed_cell" (largeFixedCell CCde.backend)
   let compiler := (← IO.getEnv "CC").getD "cc"
   let output ← IO.Process.output {
@@ -315,8 +318,9 @@ private def checkRows (dir : System.FilePath) (mode : CCall.CompilerMode) (confi
   let C := CCde.top
   let length := C.argArray (k := .u32) "row" fun xs =>
     C.procBody (C.ret (C.cast .u32 (C.sizeOps.toUInt64 (C.arrayLen xs))))
-  let lengthRef ← IO.ofExcept ((C.define "row_length" length).run)
-  let lengthSource ← IO.ofExcept (CCde.ppProc "row_length" length)
+  -- The raw caller normally names its left buffer length nl.
+  let lengthRef ← IO.ofExcept ((C.define "nl" length).run)
+  let lengthSource ← IO.ofExcept (CCde.ppProc "nl" length)
   let forward (width : Cde.Dim) (name : String) := CCde.renderIndexedArrays
     (α := .array width .u32) (β := .array width .u32) (count := 0) name fun xs _ _ =>
       C.ret (lengthRef (C.getAtIndex xs (C.index 0)))

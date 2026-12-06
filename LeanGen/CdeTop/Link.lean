@@ -55,7 +55,7 @@ private def Term.closedFrom (base : Nat) : Term → Bool
 
 def contains {S : List Param → Cde.Scalar → Type}
     (scope : Array (Entry (Symbol S))) (defn : Definition) : Bool :=
-  scope.any (·.symbol.definition == defn)
+  scope.any fun e => e.name == defn.name && e.symbol.definition == defn
 
 structure Scope where
   level : Nat := 0
@@ -193,7 +193,7 @@ abbrev Bind (C : CdeTop) := {ps : List Param} → {r : Cde.Scalar} →
 def bind {C : CdeTop} (interpret : Bind C) {ps : List Param} {r : Cde.Scalar}
     (scope : Array (Entry (Symbol C.Symbol))) (name : String) (proc : Recorded (C.Proc ps r)) :
     Except String (Symbol C.Symbol ps r) := do
-  C11.validateProcedureName name
+  C11.validateProcedure name (isNullaryInt32 := ps.isEmpty && r == .i32)
   let body := proc.describe {}
   let base ← body.validate (contains scope) name (ps.countP fun | .array _ => true | _ => false)
   -- Move the procedure's own binders above all observed levels. A value captured
@@ -215,7 +215,7 @@ abbrev top (C : CdeTop) (vars : Variables C.toCde) (interpret : Bind C) : CdeTop
     fun s => C.argArray hint fun x => (next (atom (.var s.level) x)).lower
       {level := s.level + 1, arrays := s.arrays + 1}⟩
   bindProc := bind (C := C) @interpret
-  registered scope _ f := contains scope f.definition
+  registered scope name f := name == f.definition.name && contains scope f.definition
   call {ps _ _} f := call ps (atom (.reference f.definition.name f.definition.params f.definition.result
     f.definition.body) (C.call f.value))
 

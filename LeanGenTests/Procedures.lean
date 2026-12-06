@@ -113,6 +113,14 @@ private def hostedMain (C : CdeTop) : C.Module (CdeTop.Ref C [] .i32) := do
     C.procBody (C.ret x)
   C.define "main" (C.procBody (C.ret (echo (C.lit (-513)))))
 
+private def wrongMainResult (C : CdeTop) : C.Proc [] .u64 := C.procBody (C.ret (C.lit 7))
+
+#guard !(Semantics.runProc "main" wrongMainResult).isOk
+#guard !(CCde.ppProc "main" (wrongMainResult CCde.top)).isOk
+#guard !(Semantics.runProc "main" plusTwo).isOk
+#guard !(CCde.ppProc "main" (plusTwo CCde.top)).isOk
+#guard (CCde.render "main" (CCde.backend.ret (CCde.backend.u32 7))).startsWith "#error"
+
 /-- The callee observes its own slots, including when a caller swaps two different lengths. -/
 private def swappedDimensions (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8, .array .u8] .u64) := do
   let shape ← C.define "shape" <|
@@ -197,6 +205,26 @@ private def copied (C : CdeTop) (alterLeaf alterCaller : Bool) : C.Module (CdeTo
 private def wrongExport (C : CdeTop) : C.Module (CdeTop.Ref C [] .u32) := do
   let registered ← C.define "chosen" (C.procBody (C.ret (C.u32 1)))
   return (C.define "chosen" (C.procBody (C.ret (C.u32 2)))).run.toOption.getD registered
+
+-- A custom traversal can place a registered symbol under another registered name.
+private def renamedExport (C : CdeTop) : C.Module (CdeTop.Ref C [] .u32) := do
+  let one ← C.define "one" (C.procBody (C.ret (C.u32 1)))
+  let proc := C.procBody (C.ret (C.u32 2))
+  let _ ← C.define "two" proc
+  let renamed := (C.define "one" proc).linkWith fun scope _ p => C.bindProc scope "two" p
+  return (renamed.map Prod.fst).toOption.getD one
+
+private def rawExport (C : CdeTop) (outside : Bool) : C.Module (C.Symbol [] .u32) := do
+  let f ← if outside then wrongExport C else C.define "chosen" (C.procBody (C.ret (C.u32 1)))
+  return f.symbol
+
+#guard !(Semantics.runModule renamedExport).isOk
+#guard !(CCde.moduleEntry (renamedExport CCde.top)).isOk
+#guard !(Semantics.runModule (fun C => rawExport C true)).isOk
+#guard !(CCde.ppModule (rawExport CCde.top true)).isOk
+#guard !(CCde.ppModule (some <$> rawExport CCde.top true)).isOk
+#guard (CCde.ppModule (rawExport CCde.top false)).isOk
+example : ((Semantics.runModule (fun C => rawExport C false)).map (·.value ())) = .ok (.ok 1) := by rfl'
 
 private def wrongPair (C : CdeTop) : C.Module (Bool × CdeTop.Ref C [] .u32) := do
   return (true, ← wrongExport C)

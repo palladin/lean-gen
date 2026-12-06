@@ -77,4 +77,10 @@ def validateProcedureName (name : String) : Except String Unit := do
   unless usableIdentifier name && !reservedExternal name do
     throw s!"Invalid or reserved C procedure name '{name}'"
 
+/-- Of the hosted entry signatures, the object language can express int main(void). -/
+def validateProcedure (name : String) (isNullaryInt32 : Bool) : Except String Unit := do
+  validateProcedureName name
+  if name == "main" && !isNullaryInt32 then
+    throw "The hosted C entry point 'main' requires a nullary procedure returning Int32"
+
 end LeanGen.C11

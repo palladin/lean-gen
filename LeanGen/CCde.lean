@@ -13,6 +13,7 @@ private structure EmittedFunction (_ : List CdeTop.Param) (_ : Cde.Scalar) where
 private structure RenderState where
   names : Std.HashMap String Nat := {}
   occupied : Std.HashSet String := {}
+  formals : Std.HashMap String String := {}
   helpers : Std.HashMap String String := {}
   dimensions : Array String := #[]
   largestIndex : Nat := 0
@@ -38,7 +39,7 @@ private inductive CExpr where
   | bound (name : String) (wideUnsigned : Bool := false)
   | mutableVar (name : String)
   | address (place : String)
-  | uint (kind : Cde.IntType) (n : Nat)
+  | uint (n : Nat)
   | index (n : Nat)
   | arith (kind : Cde.IntType) (op : WordOp) (left right : CExpr)
 
@@ -54,8 +55,8 @@ private def Operand.asUnsigned (x : Operand) : Operand :=
   if x.wideUnsigned then x
   else ⟨s!"(uintmax_t){x.atPrecedence 14}", 14, true⟩
 
-/-- In a chain of unsigned operations the low bits suffice. One wide unsigned operand
-prevents signed integer promotions. -/
+/-- In a chain of unsigned operations the low bits suffice. A uintmax_t operand keeps
+the operation unsigned even when unsigned long is narrower than a decimal literal. -/
 private def CExpr.operand : CExpr → Operand
   | .raw text | .mutableVar text => { text }
   | .flatArray base none => { text := base }
@@ -65,7 +66,7 @@ private def CExpr.operand : CExpr → Operand
     { text := s!"(({stride}) ? {base} + ({offset}) : ((void)({offset}), {base}))" }
   | .address place => ⟨"&" ++ place, 14, false⟩
   | .bound name wide => { text := name, wideUnsigned := wide }
-  | .uint k n => { text := toString n ++ (if k == .u64 then "ULL" else "UL"), wideUnsigned := true }
+  | .uint n => { text := s!"UINTMAX_C({n})", wideUnsigned := true }
   | .index n => { text := s!"((size_t)UINT64_C({n}))" }
   | .arith _ op left right =>
     let a := left.operand
@@ -77,7 +78,7 @@ private def CExpr.operand : CExpr → Operand
 /-- Narrow a completed unsigned operation at a typed destination. The operands inside
 the operation still use unsigned arithmetic wide enough to avoid signed promotion. -/
 private def CExpr.stored : CExpr → String
-  | .uint _ n => if n < 2 ^ 63 then toString n else s!"UINT64_C({n})"
+  | .uint n => if n < 2 ^ 63 then toString n else s!"UINT64_C({n})"
   | .index n => if n < 2 ^ 63 then toString n else s!"UINT64_C({n})"
   | e@(.arith k ..) => s!"(uint{k.width}_t)({e.operand.text})"
   | e => e.operand.text
@@ -165,6 +166,11 @@ private def readName (name : String) : Code := do
   modify fun s => { s with reads := s.reads.insert name }
   return name
 
+private def RenderState.formal (state : RenderState) (key : String) : String :=
+  state.formals[key]?.getD key
+
+private def readFormal (key : String) : Code := do readName ((← get).formal key)
+
 private def RenderState.discardUnused (state : RenderState) (name : String) : String :=
   if state.reads.contains name then "" else s!"(void){name};"
 
@@ -223,7 +229,7 @@ private def literal {σ : Type} (k : Cde.Scalar) (x : k.denote) : EmittedExp σ 
       if v == -(2 ^ (i.width - 1) : Int) then return s!"INT{i.width}_MIN"
       if v < 0 then return s!"(-INT{i.width}_C({v.natAbs}))"
       return s!"INT{i.width}_C({v.natAbs})"
-    else ⟨pure (.uint i (i.toInt x).toNat)⟩
+    else ⟨pure (.uint (i.toInt x).toNat)⟩
   | .f32 | .f64 => floatLiteral _ x
 
 /-- A volatile store is a rounding boundary, including under multiply-add contraction. -/
@@ -442,19 +448,26 @@ private abbrev emitter : Cde where
       match e with
       | .address place => return .mutableVar place
       | _ => return .raw (if isArray t then s!"({e.pointee})" else e.pointee)⟩
-  store p x := ⟨do
-    let before := (← get).reads
-    let target ← p.value
-    -- A direct assignment alone does not count as a read of the local in C.
-    if let .address name := target then
-      unless before.contains name do modify fun s => { s with reads := s.reads.erase name }
-    return (← x.value).assignment target.pointee⟩
+  store {_ t r} _ _ p x :=
+    haveI := p.isBase
+    ⟨do
+      let before := (← get).reads
+      let target ← p.value
+      if let .address localName := target then
+        -- A direct assignment alone does not count as a read of the local in C.
+        unless before.contains localName do modify fun s => { s with reads := s.reads.erase localName }
+        return (← x.value).assignment localName
+      -- A C assignment can evaluate its right operand first. Finish evaluating the
+      -- destination (including its checks) before starting the value to store.
+      let name ← fresh "dest"
+      let decl := declaration (.ptr t r) name true (← get).dimensions
+      return lines [s!"{decl} = {target.stored};", (← x.value).assignment ("*" ++ name)]⟩
   elementAddr p i :=
     haveI := p.isBase.pointee.element
     ⟨do
       let e ← p.value
       let array := match e with | .address place => place | _ => "(" ++ e.pointee ++ ")"
-      return .address s!"{array}[{(← i.value).stored}]"⟩
+      return .raw s!"(&{array}[{(← i.value).stored}])"⟩
   unit := ⟨pure ""⟩
   seq p q := ⟨do return lines [← p.code, ← q.code]⟩
   if_ p yes no := ⟨do
@@ -478,8 +491,7 @@ private abbrev emitter : Cde where
       let (decl, wide) : String × Bool := Id.run do
         if let .scalar (.int k) := t then
           if !k.isSigned && !(value matches .arith ..) then
-            let typeName := if k == .u64 then "uintmax_t" else "unsigned long"
-            return (s!"const {typeName} {name}", true)
+            return (s!"const uintmax_t {name}", true)
         return (declaration t name true dims, false)
       let b ← body ⟨do return .bound (← readName name) wide⟩ |>.code
       localDecl decl name value.stored b⟩
@@ -546,7 +558,7 @@ abbrev ArrayArg (slot : Nat) (t : Cde.Ty) := backend.Exp Unit (.array (.param sl
 private def ArrayParam.input (p : ArrayParam) (slot : Nat) : ArrayArg slot p.element :=
   haveI := p.isBase
   external p.data (do
-    let name ← readName p.data
+    let name ← readFormal p.data
     return if p.flat then .flatArray name none else .bound name)
 
 private def wordParam : ArrayParam := ⟨.u32, "input", "n", false⟩
@@ -564,6 +576,20 @@ private def flatDeclarator (name : String) (dims : Array String) (t : Cde.Ty) [h
   | t, h => declaration t ("*" ++ name) true dims (h := h)
 
 private def ArrayParam.capacity (p : ArrayParam) := p.size ++ "_capacity"
+
+/-- Flattening removes leading rectangular dimensions. A bound behind a pointer
+still occurs in the C declarator, including for a table of row pointers. -/
+private def declaratorDimensions (flat : Bool) : Cde.Ty → List Cde.Dim
+  | .array d t =>
+    let inner := declaratorDimensions flat t
+    if flat then inner else d :: inner
+  | .ptr t _ => declaratorDimensions false t
+  | _ => []
+
+private def calledNames : CdeTop.Link.Term → Std.HashSet String → Std.HashSet String
+  | .reference name .., names => names.insert name
+  | .app f x, names => calledNames x (calledNames f names)
+  | _, names => names
 
 /-- Check a rectangular shape by division, including products larger than SIZE_MAX.
 Any zero extent makes the required storage zero. -/
@@ -589,44 +615,59 @@ private def functionSource (result name signature body : String) (names : List S
   String.join guards ++ s!"{result} {name}({signature}) \{\n" ++ indent contents ++ "\n}\n"
 
 private def renderFunction {t : Cde.Ty} [Cde.IsBase t] (name : String)
-    (params : List ArrayParam) (program : EmittedStm Unit t)
-    (indices : List String := []) : String := Id.run do
-  unless (C11.validateProcedureName name).isOk do
-    return "#error invalid or reserved C procedure name\n"
+    (params : List ArrayParam) (program : Stm Unit t)
+    (indices : List String := []) (prepare : Code → Code := id) : String := Id.run do
+  unless (C11.validateProcedure name (isNullaryInt32 := false)).isOk do
+    return "#error invalid C entry point for an array kernel\n"
   let flatParams := params.filter ArrayParam.flat
+  let shapeArgs := flatParams.map ArrayParam.size ++ indices
+  let lengthKey (p : ArrayParam) := if p.flat then p.capacity else p.size
+  let keys := (params.flatMap fun p => [lengthKey p, p.data]) ++ shapeArgs
   let emit : Code := do
+    let formals ← keys.mapM fun key => do return (key, ← fresh key)
+    modify fun s => { s with formals := .ofList formals }
+    let state ← get
+    let dimensions := (params.map (·.size) ++ indices).map state.formal
+    modify fun s => { s with dimensions := dimensions.toArray }
     if isFloat t || params.any (fun p => isFloat p.element) then requireFloat
     let checks ← flatParams.mapM fun (p : ArrayParam) => do
       let inner ← (rowDimensions p.element).mapM fun d => do return (← dimValue d).exact
-      checkCapacity (← readName p.capacity) (← readName p.size) inner
-    return lines (checks ++ [← program.code])
-  let dimensions := (params.map (·.size) ++ indices).toArray
-  let shapes := flatParams.map ArrayParam.size
-  let names := (params.flatMap fun p => [if p.flat then p.capacity else p.size, p.data]) ++ shapes ++ indices
-  let (body, state) := emit |>.run { dimensions, occupied := .ofList (name :: names) }
-  let arrays := params.map fun (p : ArrayParam) =>
+      checkCapacity (← readFormal p.capacity) (← readFormal p.size) inner
+    return lines (checks ++ [← prepare (program.lower {}).code])
+  let occupied := calledNames (program.describe {}) ({name} : Std.HashSet String)
+  let (body, state) := emit.run { occupied }
+  let sizeArg (key : String) := "size_t " ++ state.formal key
+  let lengths := params.map fun p => sizeArg (lengthKey p)
+  let pointers := params.map fun (p : ArrayParam) =>
+    let data := state.formal p.data
     if p.flat then
-      s!"size_t {p.capacity}, {flatDeclarator p.data dimensions p.element (h := p.isBase)}"
+      flatDeclarator data state.dimensions p.element (h := p.isBase)
     else
-      let ptr := if isArray p.element then "(*" ++ p.data ++ ")" else "*" ++ p.data
-      s!"size_t {p.size}, {declaration p.element (h := p.isBase) ptr true dimensions}"
-  let signature := (arrays ++ (shapes ++ indices).map ("size_t " ++ ·)) |> String.intercalate ", "
-  return functionSource (scalarName t) name signature body names state
+      let ptr := if isArray p.element then "(*" ++ data ++ ")" else "*" ++ data
+      declaration p.element (h := p.isBase) ptr true state.dimensions
+  let needsLaterSize := params.zipIdx.any fun (p, slot) =>
+    (declaratorDimensions p.flat p.element).any fun
+      | .param k => k > slot || (params[k]?.any ArrayParam.flat)
+      | .fixed _ => false
+  let sizes := shapeArgs.map sizeArg
+  let args := if needsLaterSize then lengths ++ sizes ++ pointers
+    else (lengths.zipWith (fun len ptr => s!"{len}, {ptr}") pointers) ++ sizes
+  return functionSource (scalarName t) name (String.intercalate ", " args) body (keys.map state.formal) state
 
 /-- Emit a scalar-returning kernel over one read-only word array. -/
 def render (name : String) (program : backend.Stm Unit .u32) : String :=
-  renderFunction name [wordParam] (program.lower {})
+  renderFunction name [wordParam] program
 
 /-- The input array and the result have independently chosen scalar types. -/
 def renderArray (element result : Cde.Scalar) (name : String)
     (program : ArrayArg 0 (.scalar element) → backend.Stm Unit (.scalar result)) : String :=
   let view : ArrayParam := ⟨.scalar element, "input", "n", false⟩
-  renderFunction name [view] ((program (view.input 0)).lower {})
+  renderFunction name [view] (program (view.input 0))
 
 private def indexNames (count : Nat) := Vector.ofFn fun i : Fin count => s!"arg{i.val}"
 
 private def indexArgs {count : Nat} (names : Vector String count) : Vector (Exp Unit .index) count :=
-  names.map fun arg => external arg (do return .bound (← readName arg))
+  names.map fun arg => external arg (do return .bound (← readFormal arg))
 
 /-- A read-only array followed by a fixed number of independent runtime size_t parameters. -/
 def renderIndexedArray (element result : Cde.Scalar) {count : Nat} (name : String)
@@ -634,7 +675,7 @@ def renderIndexedArray (element result : Cde.Scalar) {count : Nat} (name : Strin
       backend.Stm Unit (.scalar result)) : String :=
   let view : ArrayParam := ⟨.scalar element, "input", "n", false⟩
   let names := indexNames count
-  renderFunction name [view] ((program (view.input 0) (indexArgs names)).lower {}) names.toList
+  renderFunction name [view] (program (view.input 0) (indexArgs names)) names.toList
 
 /-- Row and column extents supplied by specialization or by the C caller. -/
 inductive MatrixShape where
@@ -661,25 +702,25 @@ abbrev MatrixKernel (C : Cde) (shape : MatrixShape) (element result : Cde.Scalar
 def renderMatrix (element result : Cde.Scalar) (shape : MatrixShape) (name : String)
     (kernel : MatrixKernel backend shape element result) : String :=
   let data : ArrayParam := ⟨.scalar element, "input", "n", false⟩
-  let (rowArg, colArg, args) := match shape with
-    | .fixed .. => ("row_index", "col_index", ["row_index", "col_index"])
-    | .dynamic => ("row_index", "col_index", ["rows", "cols", "row_index", "col_index"])
-  renderFunction (t := .scalar result) name [data] ⟨do
+  let args := match shape with
+    | .fixed .. => ["row_index", "col_index"]
+    | .dynamic => ["rows", "cols", "row_index", "col_index"]
+  let matrix := external data.data (do return .flatArray (← readFormal data.data) none)
+  let row := "lean_gen_row"
+  let col := "lean_gen_col"
+  let i := external row (do return .bound (← readName row))
+  let j := external col (do return .bound (← readName col))
+  renderFunction name [data] (kernel matrix i j) args fun emit => do
     let rows := (← dimValue shape.rows).stored
     let cols := (← dimValue shape.cols).stored
-    let capacity ← readName data.size
+    let capacity ← readFormal data.size
     let check ← checkCapacity capacity rows [cols]
-    let row ← fresh "row"
-    let col ← fresh "col"
-    let checkRow ← checkBound (← readName rowArg) rows
-    let checkCol ← checkBound (← readName colArg) cols
-    let matrix := external data.data (do return .flatArray (← readName data.data) none)
-    let i := external row (do return .bound (← readName row))
-    let j := external col (do return .bound (← readName col))
-    let body ← ((kernel matrix i j).lower {}).code
+    let checkRow ← checkBound (← readFormal "row_index") rows
+    let checkCol ← checkBound (← readFormal "col_index") cols
+    let body ← emit
     let boundCol ← localDecl s!"const size_t {col}" col checkCol body
     let boundRow ← localDecl s!"const size_t {row}" row checkRow boundCol
-    return lines [check, boundRow]⟩ args
+    return lines [check, boundRow]
 
 private def renderTwo {α β γ : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β] [Cde.IsBase γ] (name : String)
     (program : ArrayArg 0 α → ArrayArg 1 β → backend.Stm Unit γ) (indices : List String := []) : String :=
@@ -689,7 +730,7 @@ private def renderTwo {α β γ : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β] [Cde.I
   let flat := needsFlat 0 α || needsFlat 1 β
   let left : ArrayParam := { element := α, data := "left", size := "nl", flat := flat && isArray α }
   let right : ArrayParam := { element := β, data := "right", size := "nr", flat := flat && isArray β }
-  renderFunction name [left, right] ((program (left.input 0) (right.input 1)).lower {}) indices
+  renderFunction name [left, right] (program (left.input 0) (right.input 1)) indices
 
 /-- Two array parameters with independent lengths and element types. -/
 def renderArrays (left right result : Cde.Scalar) (name : String)
@@ -698,7 +739,8 @@ def renderArrays (left right result : Cde.Scalar) (name : String)
   renderTwo name program
 
 /-- Use the same rectangular buffer convention as `renderPair`. Independent runtime
-indices follow all buffer and shape arguments. -/
+indices follow all buffer and shape arguments, unless a pointer declarator needs
+a later dimension. In that case all sizes and indices precede the pointers. -/
 def renderIndexedArrays {α β : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β]
     {result : Cde.Scalar} {count : Nat} (name : String)
     (program : ArrayArg 0 α → ArrayArg 1 β →
@@ -710,7 +752,8 @@ def renderIndexedArrays {α β : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β]
 /-- The word-returning pair convention. An empty buffer may be null. If a row
 has fixed width zero or depends on a later parameter, rectangular inputs use
 flat leaf buffers. Each flat buffer takes its leaf capacity and data pointer.
-Their logical outer lengths follow the two buffers in parameter order. -/
+Their logical outer lengths follow the two buffers in parameter order. If a
+pointer declarator needs a later bound, all sizes precede the data pointers. -/
 def renderPair {α : Cde.Ty} [Cde.IsBase α] (name : String) (program : Cde.PairKernel α) : String :=
   renderTwo name (program backend)
 
@@ -730,11 +773,15 @@ private def bindFunction {ps : List CdeTop.Param} {r : Cde.Scalar}
     EmittedFunction ps r := Id.run do
   let emit := do
     if isFloat (.scalar r) || ps.any (fun | .base k | .array k => isFloat (.scalar k)) then requireFloat
+    if name == "main" then
+      let _ ← definition "hosted_main" <| "#include <limits.h>\n" ++
+        "_Static_assert(INT_MIN <= INT32_MIN && INT_MAX >= INT32_MAX, \"main must represent Int32\");"
     proc.emit
   let ((formals, body), state) := emit.run { occupied := .ofList (name :: scopeNames) }
   let signature := if formals.isEmpty then "void" else
     formals |>.map (·.declaration) |> String.intercalate ", "
-  let source := functionSource (scalarName (.scalar r)) name signature body (formals.map (·.name)) state
+  let result := if name == "main" then "int" else scalarName (.scalar r)
+  let source := functionSource result name signature body (formals.map (·.name)) state
   return ⟨name, source⟩
 
 private def callFunction {σ : Type} {r : Cde.Scalar} (name : String) (ps : List CdeTop.Param)

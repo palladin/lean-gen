@@ -129,6 +129,11 @@ instance : CheckExport C (Ref C ps r) where
   check scope f := unless C.registered scope f.name f.symbol do
     throw s!"Entry point '{f.name}' is outside its module"
 
+/-- A concrete interpreter may unfold `C.Symbol` to its own type before instance search. -/
+instance (priority := low+1) : CheckExport C (no_index (C.Symbol ps r)) where
+  check scope f := unless scope.any (fun e => C.registered scope e.name f) do
+    throw "Exported procedure symbol is outside its module"
+
 instance {α β : Type} [CheckExport C α] [CheckExport C β] : CheckExport C (α × β) where
   check scope pair := do
     CheckExport.check (C := C) scope pair.1

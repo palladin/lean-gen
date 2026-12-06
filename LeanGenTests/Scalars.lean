@@ -182,10 +182,37 @@ private def checkMixed (directory : System.FilePath) (mode : CCall.CompilerMode)
     ([1, 1, 1], [Float32.ofBits 0x7f800000, Float32.ofBits 0xff800000, Float32.ofBits 0x7fc00001])]
   checkReport "sum_levels" compiled (CCall.encodeArrays .i16 .f32) mode config test report
 
+/-- Both a literal and a bound word must force unsigned arithmetic on ILP32 and LLP64. -/
+private def wideProduct (C : CdeTop) : C.Proc [.base .u32] .u32 :=
+  C.argBase "flag" fun flag =>
+    let m := C.u32 0xffffffff
+    let chosen := C.cond (C.equal flag (C.u32 0)) m (C.u32 0xfffffffe)
+    C.procBody <| C.letL (C.mul (C.cast .u32 m) m) fun square =>
+      C.letL m fun factor => C.ret (C.add square (C.mul chosen factor))
+
+example : ((Semantics.runProc "wide_product" wideProduct).map (fun f => (f 0, f 1))) =
+    .ok (.ok 2, .ok 3) := by rfl'
+
+private def checkWideProduct (directory : System.FilePath) (mode : CCall.CompilerMode) : IO Nat := do
+  let proc := wideProduct CCde.top
+  let compiled ← CCall.compileProc directory mode "wide_product" proc
+  unless (← compiled.invokeMany #[0, 1]) == #[2, 3] do
+    throw (IO.userError s!"Incorrect UInt32 product ({mode.name})")
+  -- Clang's freestanding headers let the native suite also check 32-bit long targets.
+  if mode.name == "O2" then
+    let cc := (← IO.getEnv "CC").getD "cc"
+    if (← IO.Process.output {cmd := cc, args := #["--version"]}).stdout.contains "clang" then
+      let source := CCde.preamble ++ (← IO.ofExcept (CCde.ppProc "wide_product" proc))
+      for target in ["i386-unknown-none", "x86_64-pc-windows-msvc"] do
+        let output ← IO.Process.output {cmd := cc, args := #["-target", target, "-ffreestanding",
+          "-std=c11", "-Werror", "-pedantic-errors", "-fsyntax-only", "-x", "c", "-"]} (some source)
+        unless output.exitCode == 0 do throw (IO.userError s!"{target}: {output.stderr}")
+  return 2
+
 def checkScalars (directory : System.FilePath) (mode : CCall.CompilerMode)
     (config : Configuration) : IO Nat := do
   let generated ← WordPrograms.check directory mode config
-  let mut count := generated + (← checkMixed directory mode config)
+  let mut count := generated + (← checkMixed directory mode config) + (← checkWideProduct directory mode)
   for run in #[checkFamily directory mode config .u8,
       checkFamily directory mode config .u16, checkFamily directory mode config .u32,
       checkFamily directory mode config .u64, checkFamily directory mode config .i8,

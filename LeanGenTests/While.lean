@@ -58,6 +58,24 @@ private def countedCaller (C : CdeTop) (useFin : Bool) : C.Module (CdeTop.Ref C 
       else C.for_ (C.index 0) (C.arrayLen xs) fun i => visit (C.getAtIndex xs i)
     C.procBody (C.seq loop (C.ret (C.u32 17)))
 
+/-- On the odd input the destination faults before the divergent value is evaluated. -/
+private def checkedStore (C : CdeTop) (element : Bool) : C.Module (CdeTop.Ref C [.base .u8] .u32) := do
+  let cycle ← C.define "byte_cycle" (loopProc C)
+  C.define "checked_store" <| C.argBase "x" fun x =>
+    C.procBody <| if element then
+      C.newArray (.array fun _ : Fin 1 => .value (C.u32 4)) fun p =>
+        let x := C.weaken x
+        let dest := C.elementAddr p (C.checkFin 1 (C.sizeOps.ofByte x))
+        C.seq (C.store dest (cycle x)) (C.ret (C.arrayGet' (C.load p) (C.fin (0 : Fin 1))))
+    else
+      C.newRef (C.u32 4) fun p =>
+        let x := C.weaken x
+        let dest := C.check (C.equal x (C.lit 0)) p
+        C.seq (C.store dest (cycle x)) (C.ret (C.load p))
+
+example (element : Bool) : ((Semantics.runModule (fun C => checkedStore C element)).map (·.symbol 1)) =
+    .ok (.error .outOfBounds) := by cases element <;> rfl'
+
 /-- The semantic proof supplies the divergent input. Bound the executable observation
 with a child process and reap it even when the regression fails. -/
 private def checkCycle {α : Type} (compiled : CCall.Compiled α UInt32) (encode : Array α → String)
@@ -66,17 +84,8 @@ private def checkCycle {α : Type} (compiled : CCall.Compiled α UInt32) (encode
     throw (IO.userError s!"Incorrect terminating byte cycle: {compiled.executable}")
   let request := compiled.executable.withFileName "odd-cycle.txt"
   IO.FS.writeFile request (encode #[oddInput])
-  let child ← IO.Process.spawn {
-    cmd := compiled.executable.toString
-    args := #[request.toString]
-    stdin := .null, stdout := .null, stderr := .null }
-  try
-    IO.sleep 400
-    if let some rc ← child.tryWait then
-      throw (IO.userError s!"Divergent byte cycle exited with {rc}: {compiled.executable}")
-  finally
-    if (← child.tryWait).isNone then child.kill
-    discard child.wait
+  if let some rc ← exitWithin compiled.executable request 400 then
+    throw (IO.userError s!"Divergent byte cycle exited with {rc}: {compiled.executable}")
   IO.FS.removeFile request
   return even.size + 1
 
@@ -85,6 +94,11 @@ def check (dir : System.FilePath) (mode : CCall.CompilerMode) : IO Nat := do
   let indirect ← CCall.compileModule dir mode (caller CCde.top)
   let scalar c := checkCycle c (CCall.encodeProc [.base .u8]) #[0, 2, 254] 1
   let mut count := (← scalar direct 7) + (← scalar indirect 17)
+  for element in [false, true] do
+    let store ← CCall.compileModule dir mode (checkedStore CCde.top element)
+    unless (← store.invokeMany #[0]) == #[7] do throw (IO.userError "Incorrect value in checked store")
+    checkRejected store (CCall.encodeProc [.base .u8]) "store-destination-before-value" 1
+    count := count + 2
   for useFin in [false, true] do
     let compiled ← CCall.compileModule dir mode (countedCaller CCde.top useFin)
     count := count + (← checkCycle compiled (CCall.encodeProc [.array .u8]) #[#[], #[2], #[0, 254]] #[1] 17)

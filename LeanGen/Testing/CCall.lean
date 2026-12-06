@@ -180,7 +180,11 @@ private structure Driver where
 /-- The kernel translation unit exports a typed dispatch table. The runner imports only that
 table, so names from its I/O headers cannot collide with user procedures. -/
 private def driverSource (result : Cde.Scalar) (args : List Argument) (names : Array String) : Driver :=
-  let entries := names.toList |> String.intercalate ", "
+  -- The hosted entry returns C int. The typed dispatch table carries Int32.
+  let mainAdapter := if names.contains "main" then
+    "static int32_t lean_gen_main_result(void) { return (int32_t)main(); }\n" else ""
+  let entries := names.toList.map (fun n => if n == "main" then "lean_gen_main_result" else n)
+    |> String.intercalate ", "
   let signature := if args.isEmpty then "void" else args |>.map Argument.signature |> String.intercalate ", "
   let arguments := args |>.map Argument.actual |> String.intercalate ", "
   let buffers := args.filterMap fun | .buffer p => some p | _ => none
@@ -209,7 +213,7 @@ private def driverSource (result : Cde.Scalar) (args : List Argument) (names : A
     "    if (which >= sizeof lean_gen_kernels / sizeof lean_gen_kernels[0]) return 4;\n" ++
     "    if ((err = lean_gen_run_case(cases, which)) != 0) return err;\n  }\n" ++
     "  fclose(cases);\n  return scanned == EOF ? 0 : 8;\n}\n"
-  ⟨table ++ " = {" ++ entries ++ "};\n", runner⟩
+  ⟨mainAdapter ++ table ++ " = {" ++ entries ++ "};\n", runner⟩
 
 private def mainSource (result : Cde.Scalar) (params : List Parameter) (indexCount : Nat) :
     Array String → Driver :=

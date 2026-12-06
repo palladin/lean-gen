@@ -23,15 +23,35 @@ def checkReport {Input Output Args Result : Type} [Repr Input] [Repr Output]
       s!"\n{repr failure}\nExecutable: {compiled.executable}\nRequest: {request}"))
   return report.checked
 
+/-- Reap the child even when a kernel takes the divergent path. -/
+def exitWithin (executable request : System.FilePath) (timeoutMs : Nat) : IO (Option UInt32) := do
+  let child ← IO.Process.spawn {
+    cmd := executable.toString, args := #[request.toString]
+    stdin := .null, stdout := .null, stderr := .inherit }
+  let poll : IO (Option UInt32) := do
+    let deadline := (← IO.monoMsNow) + timeoutMs
+    repeat
+      if let some rc ← child.tryWait then return some rc
+      let now ← IO.monoMsNow
+      if now >= deadline then return none
+      IO.sleep (min 10 (deadline - now)).toUInt32
+  let (status, _) ← tryFinally' poll fun result => do
+    -- tryWait reaps a child as soon as it reports its exit code.
+    if result.join.isNone then
+      child.kill
+      discard child.wait
+  return status
+
 /-- Run a single invalid request and verify that the generated bounds check aborts. -/
 def checkRejected {Args Result : Type} (compiled : CCall.Compiled Args Result)
     (encode : Array Args → String) (name : String) (args : Args) : IO Unit := do
   let request := compiled.executable.withFileName s!"reject-{name}.txt"
   IO.FS.writeFile request (encode #[args])
-  let output ← IO.Process.output { cmd := compiled.executable.toString, args := #[request.toString] }
+  let some rc ← exitWithin compiled.executable request 5000
+    | throw <| IO.userError s!"{name} timed out before the expected bounds fault: {request}"
   let aborted := if System.Platform.isWindows then 3 else 134
-  unless output.exitCode == aborted do
-    throw <| IO.userError s!"{name}: expected SIGABRT, received exit {output.exitCode}\n{output.stderr}"
+  unless rc == aborted do
+    throw <| IO.userError s!"{name}: expected SIGABRT, received exit {rc}: {request}"
   IO.FS.removeFile request
 
 private def count (C : Cde) {size} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
