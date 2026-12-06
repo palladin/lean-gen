@@ -7,7 +7,7 @@ set_option autoImplicit false
 def main (args : List String) : IO Unit := do
   let directory : System.FilePath := args.headD "build/example"
   IO.FS.createDirAll directory
-  let functions := LeanGen.Examples.renderKernels.toList |> String.intercalate "\n"
+  let source ← IO.ofExcept LeanGen.Examples.renderModule
   let path := directory / "kernel.c"
-  IO.FS.writeFile path (LeanGen.CCde.preamble ++ functions)
+  IO.FS.writeFile path source
   IO.println s!"Generated {path}"

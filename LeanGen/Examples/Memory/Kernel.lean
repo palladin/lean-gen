@@ -1,4 +1,5 @@
 import LeanGen.Cde.Notation
+import LeanGen.CdeTop
 
 set_option autoImplicit false
 
@@ -44,6 +45,12 @@ def retarget (C : Cde) (first second : C.Exp Unit .u32) : C.Stm Unit .u64 :=
     C.store (C.load pp) second
     return C.cast .u64 x * 4294967296 + C.cast .u64 z
   }
+
+/-- Export the two writes as ordinary scalar parameters of a C function. -/
+def retargetProc (C : CdeTop) : C.Proc [.base .u32, .base .u32] .u64 :=
+  C.argBase "first" fun first =>
+    C.argBase "second" fun second =>
+      C.procBody (retarget C first second)
 
 /-- Supply six row-major values to the fixed-size initializer. -/
 def inlineEntry (C : Cde) {n} (data : C.Exp Unit (.array n .u64)) (args : Vector (C.Exp Unit .index) 2) :=

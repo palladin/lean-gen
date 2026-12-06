@@ -280,13 +280,13 @@ private def checkRagged (dir : System.FilePath) (mode : CCall.CompilerMode) (con
 
 private def checkRetarget (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) :
     IO Nat := do
-  let compiled ← CCall.compileArray dir mode .u32 .u64 #[("retarget", Kernel.retargetEntry CCde.backend)]
-  let prop : Differential (UInt32 × UInt32) (UInt32 × UInt32) (CCall.ArrayArgs UInt32) UInt64 := {
+  let compiled ← CCall.compileProc dir mode "retarget" (Kernel.retargetProc CCde.top)
+  let prop : Differential (UInt32 × UInt32) (UInt32 × UInt32) (UInt32 × UInt32) UInt64 := {
     spec := fun (a, b) => Spec.retarget a b
-    adapter := { lower := fun (a, b) => ⟨0, #[a, b]⟩, liftResult := fun raw => .ok (unpack raw) }
+    adapter := { lower := id, liftResult := fun raw => .ok (unpack raw) }
     invokeMany := compiled.invokeMany }
   let report ← prop.run config #[(41, 0), (0, 0xffffffff), (0xffffffff, 7)]
-  checkReport "retarget" compiled (CCall.encodeTyped .u32) mode config prop report
+  checkReport "retarget" compiled (CCall.encodeProc [.base .u32, .base .u32]) mode config prop report
 
 def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) : IO Nat := do
   checkRowPointerLocals mode

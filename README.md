@@ -24,6 +24,7 @@ with the same Lean specification.
 | Guide | What it shows |
 | --- | --- |
 | [Sum of squares](docs/examples/sum-of-squares.md) | Follow the kernel in the diagram through desugaring, the equivalence proof, C generation, and a differential test. |
+| [Named procedures](LeanGen/Examples/Procedures/Kernel.lean) | Define `square` once and call it from `square_plus_one` and the loop in `sum_of_squares`. [Lean proofs](LeanGen/Examples/Procedures/Correctness.lean) · [Compiled-C tests](LeanGenTests/Procedures.lean) |
 | [Strymonas v2 examples](docs/examples/strymonas.md) | Explore 11 microbenchmarks, from dot products to decoding, plus introductory kernels and signal-processing specs. |
 | [Arrays and pointers](LeanGen/Examples/Memory/Kernel.lean) | Read a matrix with `a[i][j]`, where each index has its dimension’s bound. The examples also cover ragged rows, inline C arrays, and pointer-to-pointer writes. [Lean proofs](LeanGen/Examples/Memory/Correctness.lean) · [Compiled-C tests](LeanGenTests/Memory.lean) |
 
