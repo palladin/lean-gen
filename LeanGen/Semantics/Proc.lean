@@ -1,4 +1,4 @@
-import LeanGen.CdeTop
+import LeanGen.CdeTop.Link
 import LeanGen.Semantics
 
 set_option autoImplicit false
@@ -39,20 +39,30 @@ private def failed {r : Cde.Scalar} (fault : Fault) : (ps : List CdeTop.Param) �
   | [] => .error fault
   | _ :: ps => fun _ => failed fault ps
 
-private abbrev Definitions := Array (CdeTop.Entry Function)
-private abbrev Bind := {ps : List CdeTop.Param} → {r : Cde.Scalar} →
-  Definitions → String → Function ps r → Except String (Function ps r)
+private abbrev Linked := CdeTop.Link.Symbol Function
+private abbrev Definitions := Array (CdeTop.Entry Linked)
 
-private def lookup {ps : List CdeTop.Param} {r : Cde.Scalar} (defs : Definitions)
-    (slot : Nat) (name : String) : Except String (Function ps r) := do
+instance {ps : List CdeTop.Param} {r : Cde.Scalar} : CoeFun (Linked ps r) (fun _ => Function ps r) :=
+  ⟨CdeTop.Link.Symbol.value⟩
+
+private def matching {ps : List CdeTop.Param} {r : Cde.Scalar} (key : CdeTop.Link.Definition)
+    (e : CdeTop.Entry Linked) : Option (Function ps r) :=
+  if h : e.params = ps ∧ e.result = r then
+    if e.symbol.definition == key then some (h.1 ▸ h.2 ▸ e.symbol.value) else none
+  else none
+
+/-- Replay of an already checked prefix reuses the linked symbols by position.
+Separately obtained references still go through structural matching. -/
+private def linkedAt {ps : List CdeTop.Param} {r : Cde.Scalar} (defs : Definitions)
+    (slot : Nat) (name : String) : Except String (Linked ps r) := do
   if let some e := defs[slot]? then
     if h : e.name = name ∧ e.params = ps ∧ e.result = r then
       return h.2.1 ▸ h.2.2 ▸ e.symbol
   throw s!"Expected procedure '{name}' with its declared signature at position {slot}"
 
-/-- In both interpreters an array formal has dimension `.param slot`. Only arrays consume
-dimension slots. The environment supplies the corresponding vector and finite-index bounds. -/
-private abbrev frame (env : Cde.Dim.Env) (bindDef : Bind) : CdeTop where
+/-- Only array parameters consume dimension slots. The concrete frame interprets
+each formal in the calling convention shared by the structural linker and C. -/
+private abbrev target (env : Cde.Dim.Env) : CdeTop where
   toCde := backendWith env
   Proc := fun ps r => Nat → Proc r ps
   Symbol := Function
@@ -62,8 +72,18 @@ private abbrev frame (env : Cde.Dim.Env) (bindDef : Bind) : CdeTop where
     if h : xs.size = env slot then
       next (n := .param slot) (fun _ => .ok (xs.toVector.cast h)) (slot + 1)
     else failed (.invalidProcedure s!"Array length disagrees with dimension slot {slot}") ps
-  bindProc {ps _} scope name body := bindDef scope name (suspend ps fun () => body 0)
+  bindProc {ps _} _ _ body := pure (suspend ps fun () => body 0)
   call {ps _ _} f := applyProc ps fun _ => .ok (enter ps f)
+
+private def variables (env : Cde.Dim.Env) : CdeTop.Link.Variables (backendWith env) where
+  input := fun _ => .error (.invalidProcedure "Unbound symbolic variable")
+  address _ := fun _ => .error (.invalidProcedure "Unbound symbolic address")
+
+private def resolve (env : Cde.Dim.Env) (callees : Definitions) : CdeTop.Link.Bind (target env) :=
+  fun {ps _} _ key body => pure ((callees.findSome? (matching key)).getD (suspend ps fun () => body 0))
+
+private abbrev frame (env : Cde.Dim.Env) (callees : Definitions := #[]) : CdeTop :=
+  CdeTop.Link.top (target env) (variables env) (@resolve env callees)
 
 /-- Collect the actual lengths before interpreting the body. Curried scalar parameters
 remain in their original positions and each array gets its own slot. -/
@@ -74,38 +94,45 @@ private def withSizes {r : Cde.Scalar} (ps : List CdeTop.Param) (lengths : Array
   | .base _ :: rest => fun x => withSizes rest lengths (fun env => body env x)
   | .array _ :: rest => fun xs => withSizes rest (lengths.push xs.size) (fun env => body env xs)
 
-/-- During a call, keep the already linked callees. Interpret the requested definition in
-its own dimension environment, even when it receives a caller's arrays in a different order. -/
-private def inFrame (earlier : Definitions) : Bind := fun scope name body =>
-  if scope.size < earlier.size then lookup earlier scope.size name else .ok body
-
-/-- The semantic procedure interpreter for a module builder. Scalar-only procedures use
-their closed body directly. Each array procedure binds its actual extents at application. -/
-private abbrev moduleBackend {Exports : CdeTop → Type}
-    (program : (C : CdeTop) → C.Module (Exports C)) : CdeTop :=
-  frame (fun _ => 0) fun {ps _} scope name body =>
+/-- Link a scalar-only body once. Specialize an array body when its arguments supply the extents. -/
+private abbrev bindDefinition {Exports : CdeTop → Type}
+    (program : (C : CdeTop) → C.Module (Exports C)) : CdeTop.BindProc (frame (fun _ => 0)) :=
+  CdeTop.Link.bind (C := target (fun _ => 0)) fun {ps r} scope key body => do
+    let specialize (env : Cde.Dim.Env) : Except String (Function ps r) := do
+      let p ← (program (frame env scope)).procedureAfter (ps := ps) (r := r) scope key.name
+      return suspend ps fun () => p.lower {} 0
     if ps.any (fun | .array _ => true | .base _ => false) then
-      .ok <| suspend ps fun () => withSizes ps #[] fun env =>
-        let specialized := (program (frame env (inFrame scope))).link >>= fun (_, defs) =>
-          lookup defs scope.size name
-        match specialized with
+      return suspend ps fun () => withSizes ps #[] fun env =>
+        match specialize env with
         | .ok f => enter ps f
         | .error msg => failed (.invalidProcedure msg) ps
-    else .ok body
+    if scope.isEmpty then return suspend ps fun () => body 0
+    specialize (fun _ => 0)
+
+private def linkDefinitions {Exports : CdeTop → Type}
+    (program : (C : CdeTop) → C.Module (Exports C)) : Except String Definitions :=
+  ((program (frame (fun _ => 0))).linkWith (@bindDefinition _ program)).map Prod.snd
 
 /-- The typed exports of this builder under the semantic interpretation. -/
 abbrev ModuleExports {Exports : CdeTop → Type} (program : (C : CdeTop) → C.Module (Exports C)) :=
-  Exports (moduleBackend program)
+  Exports (frame (fun _ => 0) ((linkDefinitions program).toOption.getD #[]))
 
 /-- Interpret a module and return its exports as curried Lean functions. -/
-def runModule {Exports : CdeTop → Type} (program : (C : CdeTop) → C.Module (Exports C)) :
-    Except String (ModuleExports program) :=
-  (program (moduleBackend program)).run
+def runModule {Exports : CdeTop → Type} (program : (C : CdeTop) → C.Module (Exports C))
+    [CdeTop.CheckExport (frame (fun _ => 0) ((linkDefinitions program).toOption.getD #[]))
+      (ModuleExports program)] : Except String (ModuleExports program) := do
+  let linked := linkDefinitions program
+  let _ ← linked
+  -- The builder can also select a separately obtained reference to a registered definition.
+  let defs := linked.toOption.getD #[]
+  let (result, scope) ← (program (frame (fun _ => 0) defs)).linkWith (fun scope name _ => linkedAt defs scope.size name)
+  CdeTop.CheckExport.check (C := frame (fun _ => 0) defs) scope result
+  return result
 
 /-- Interpret one standalone named procedure through the same module runner. -/
 def runProc {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
     (p : (C : CdeTop) → C.Proc ps r) : Except String (Function ps r) :=
   let program (C : CdeTop) := C.define name (p C)
-  (runModule (Exports := fun C => CdeTop.Ref C ps r) program).map (·.symbol)
+  (runModule (Exports := fun C => CdeTop.Ref C ps r) program).map (·.symbol.value)
 
 end LeanGen.Semantics

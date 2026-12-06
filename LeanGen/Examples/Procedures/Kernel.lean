@@ -35,6 +35,10 @@ structure Exports (C : CdeTop) where
   sumOfSquares : CdeTop.Ref C [.array .u64] .u64
   retarget : CdeTop.Ref C [.base .u32, .base .u32] .u64
 
+instance (C : CdeTop) : CdeTop.CheckExport C (Exports C) where
+  check scope e := CdeTop.CheckExport.check (C := C) scope
+    (e.square, e.squarePlusOne, e.sumOfSquares, e.retarget)
+
 /-- Both callers receive the same typed reference to the single definition of square. -/
 def procedures (C : CdeTop) : C.Module (Exports C) := do
   let square ← C.define "square" (Kernel.square C)

@@ -50,6 +50,10 @@ structure CdeTop extends Cde where
   /-- Interpret a definition in the context of earlier declarations. -/
   bindProc : {ps : List CdeTop.Param} → {r : Cde.Scalar} → Array (CdeTop.Entry Symbol) →
     String → Proc ps r → Except String (Symbol ps r)
+  /-- Check a selected entry against the definitions in this particular link. -/
+  registered : {ps : List CdeTop.Param} → {r : Cde.Scalar} → Array (CdeTop.Entry Symbol) →
+    String → Symbol ps r → Bool := fun {ps r} scope name _ =>
+      scope.any fun e => e.name == name && e.params == ps && e.result == r
   /-- Apply a named, scalar-returning procedure in the caller's local scope. -/
   call : {ps : List CdeTop.Param} → {r : Cde.Scalar} → {σ : Type} →
     Symbol ps r → CdeTop.Call (Exp σ) r ps
@@ -58,23 +62,53 @@ instance : Coe CdeTop Cde := ⟨CdeTop.toCde⟩
 
 namespace CdeTop
 
-/-- A sequence of named definitions. Only `define` extends the module's scope. -/
-structure Module (C : CdeTop) (α : Type) where
-  private mk ::
-  private build : StateT (Array (Entry C.Symbol)) (Except String) α
+/-- Interpret a declaration against the definitions already linked in this module. -/
+abbrev BindProc (C : CdeTop) := {ps : List Param} → {r : Cde.Scalar} →
+  Array (Entry C.Symbol) → String → C.Proc ps r → Except String (C.Symbol ps r)
+
+/-- A sequence of named definitions. The continuation receives the linked symbol.
+Keeping the continuation suspended also lets an interpreter request just one body. -/
+inductive Module (C : CdeTop) (α : Type) where
+  | private result (value : α)
+  | private declare {ps : List Param} {r : Cde.Scalar} (name : String) (proc : C.Proc ps r)
+      (next : C.Symbol ps r → Module C α)
+
+private def Module.andThen {C : CdeTop} {α β : Type} (next : α → Module C β) :
+    Module C α → Module C β
+  | .result a => next a
+  | .declare n p k => .declare n p fun f => (k f).andThen next
 
 instance {C : CdeTop} : Monad (Module C) where
-  pure a := ⟨pure a⟩
-  bind m f := ⟨m.build >>= fun a => (f a).build⟩
+  pure := .result
+  bind m f := m.andThen f
 
-/-- Resolve a module's exports together with their definitions in declaration order. -/
-def Module.link {C : CdeTop} {α : Type} (m : Module C α) :
+/-- Use a declaration interpreter for this traversal. A nested `Module.run` starts a fresh link. -/
+def Module.linkWith {C : CdeTop} {α : Type} (m : Module C α) (link : BindProc C) :
     Except String (α × Array (Entry C.Symbol)) :=
-  m.build.run #[]
+  visit m #[]
+where
+  visit : Module C α → Array (Entry C.Symbol) → Except String (α × Array (Entry C.Symbol))
+    | .result a, scope => pure (a, scope)
+    | .declare name proc next, scope => do
+      if scope.any (·.name == name) then throw s!"Duplicate procedure name '{name}'"
+      let f ← link scope name proc
+      visit (next f) (scope.push ⟨name, f⟩)
 
-/-- Evaluate the builder and return its selected exports. -/
-def Module.run {C : CdeTop} {α : Type} (m : Module C α) : Except String α :=
-  m.link.map Prod.fst
+/-- Specialize a previously linked definition in a new invocation frame. Earlier
+symbols are supplied at their declared types. Later definitions are never built. -/
+def Module.procedureAfter {C : CdeTop} {α : Type} {ps : List Param} {r : Cde.Scalar}
+    (m : Module C α) (earlier : Array (Entry C.Symbol)) (name : String) : Except String (C.Proc ps r) :=
+  visit m 0
+where
+  visit : Module C α → Nat → Except String (C.Proc ps r)
+    | .result _, _ => throw s!"Missing procedure '{name}'"
+    | @Module.declare _ _ qs k n p next, i => do
+      if let some e := earlier[i]? then
+        if h : e.name = n ∧ e.params = qs ∧ e.result = k then
+          return ← visit (next (h.2.1 ▸ h.2.2 ▸ e.symbol)) (i + 1)
+      else if h : n = name ∧ qs = ps ∧ k = r then
+        return h.2.1 ▸ h.2.2 ▸ p
+      throw s!"Unexpected declaration '{n}' while specializing '{name}'"
 
 /-- A typed reference returned by `define`. Applying it builds an object-language call. -/
 structure Ref (C : CdeTop) (ps : List Param) (r : Cde.Scalar) where
@@ -84,6 +118,49 @@ structure Ref (C : CdeTop) (ps : List Param) (r : Cde.Scalar) where
 
 variable {C : CdeTop} {ps : List Param} {r : Cde.Scalar}
 
+/-- A selected procedure entry must be registered. Containers check their elements
+and custom export records can check their fields with the product instance. -/
+class CheckExport (C : CdeTop) (α : Type) where
+  check : Array (Entry C.Symbol) → α → Except String Unit
+
+instance (priority := low) {α : Type} : CheckExport C α := ⟨fun _ _ => pure ()⟩
+
+instance : CheckExport C (Ref C ps r) where
+  check scope f := unless C.registered scope f.name f.symbol do
+    throw s!"Entry point '{f.name}' is outside its module"
+
+instance {α β : Type} [CheckExport C α] [CheckExport C β] : CheckExport C (α × β) where
+  check scope pair := do
+    CheckExport.check (C := C) scope pair.1
+    CheckExport.check (C := C) scope pair.2
+
+private abbrev checkEach {ρ α : Type} [ForM (Except String) ρ α] [CheckExport C α] : CheckExport C ρ where
+  check scope xs := ForM.forM xs (CheckExport.check (C := C) scope)
+
+instance {α : Type} [CheckExport C α] : CheckExport C (Option α) := checkEach
+instance {α : Type} [CheckExport C α] : CheckExport C (List α) := checkEach
+instance {α : Type} [CheckExport C α] : CheckExport C (Array α) := checkEach
+instance {α : Type} {n : Nat} [CheckExport C α] : CheckExport C (Vector α n) := checkEach
+
+instance {α β : Type} [CheckExport C α] [CheckExport C β] : CheckExport C (Sum α β) where
+  check scope := Sum.elim (CheckExport.check (C := C) scope) (CheckExport.check (C := C) scope)
+
+instance {ε α : Type} [CheckExport C ε] [CheckExport C α] : CheckExport C (Except ε α) where
+  check scope
+    | .error e => CheckExport.check (C := C) scope e
+    | .ok a => CheckExport.check (C := C) scope a
+
+/-- Resolve a module's exports together with their definitions in declaration order. -/
+def Module.link {α : Type} (m : Module C α) [CheckExport C α] :
+    Except String (α × Array (Entry C.Symbol)) := do
+  let (value, scope) ← m.linkWith @C.bindProc
+  CheckExport.check (C := C) scope value
+  return (value, scope)
+
+/-- Evaluate the builder and return its selected exports. -/
+def Module.run {α : Type} (m : Module C α) [CheckExport C α] : Except String α :=
+  m.link.map Prod.fst
+
 /-- Apply a reference in the current expression scope. With zero parameters this is the call. -/
 abbrev Ref.invoke (f : Ref C ps r) {σ : Type} : Call (C.Exp σ) r ps :=
   C.call f.symbol
@@ -92,10 +169,8 @@ instance : CoeFun (Ref C ps r) (fun _ => {σ : Type} → Call (C.Exp σ) r ps) :
   ⟨fun f {_} => f.invoke⟩
 
 /-- Register one definition. Later kernels in the module can share the returned reference. -/
-def define (C : CdeTop) (name : String) (proc : C.Proc ps r) : C.Module (Ref C ps r) := ⟨fun scope => do
-  if scope.any (·.name == name) then throw s!"Duplicate procedure name '{name}'"
-  let symbol ← C.bindProc scope name proc
-  return (⟨name, symbol⟩, scope.push { name, symbol })⟩
+def define (C : CdeTop) (name : String) (proc : C.Proc ps r) : C.Module (Ref C ps r) :=
+  .declare name proc fun f => pure ⟨name, f⟩
 
 end CdeTop
 end LeanGen

@@ -1,5 +1,5 @@
 import LeanGen.Examples.Procedures.Correctness
-import LeanGenTests.CCall
+import LeanGenTests.While
 
 set_option autoImplicit false
 
@@ -48,8 +48,22 @@ private def foreignCaller : Except String String := do
     CCde.top.define "caller" (Kernel.squarePlusOne CCde.top square))
 
 #guard !foreignCaller.isOk
+#guard !(CCde.ppProc "" (Kernel.square CCde.top)).isOk
 #guard !(CCde.ppProc "return" (Kernel.square CCde.top)).isOk
 #guard !(CCde.ppProc "PTRDIFF_MAX" (Kernel.square CCde.top)).isOk
+#guard !(CCde.ppProc "bad_capture" <| CCde.top.argArray (k := .u32) "xs" fun _ =>
+  CCde.top.procBody (CCde.top.ret (CCde.top.getAtIndex CCde.input (CCde.top.index 0)))).isOk
+
+-- A hosted C compiler can replace calls to abs with its built-in implementation.
+private def plusTwo (C : CdeTop) : C.Proc [.base .i32] .i32 :=
+  C.argBase "x" fun x => C.procBody (C.ret (C.add x (C.lit 2)))
+
+#guard !(CCde.ppProc "abs" (plusTwo CCde.top)).isOk
+#guard !(CCde.ppProc "div" (plusTwo CCde.top)).isOk
+#guard !(CCde.ppProc "sqrtf" (plusTwo CCde.top)).isOk
+#guard !(Semantics.runProc "abs" plusTwo).isOk
+#guard (CCde.ppProc "abs_offset" (plusTwo CCde.top)).isOk
+#guard (CCde.render "abs" (CCde.backend.ret (CCde.backend.u32 7))).startsWith "#error"
 
 private abbrev Mixed : List CdeTop.Param := [.base .i16, .array .u64, .base .f32, .array .u64]
 
@@ -116,7 +130,137 @@ private def swappedDimensions (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8,
 example : ((Semantics.runModule swappedDimensions).map (fun f => f.symbol #[0, 0, 0] #[0])) =
     .ok (.ok 103) := by rfl'
 
+private def independentModule (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8] .u64) := do
+  let zero := C.procBody (C.ret (C.u32 0))
+  let _ ← C.define "first" zero
+  C.define "probe" <| C.argArray "xs" fun _ =>
+    let linked := (C.define "standalone" zero).run.isOk
+    let reserved := (C.define "abs" (plusTwo C)).run.isOk
+    C.procBody (C.ret (C.lit (if linked && !reserved then 7 else 9)))
+
+example : ((Semantics.runModule independentModule).map (·.symbol #[1, 2])) = .ok (.ok 7) := by rfl'
+
+-- A parameter extent is an object-language expression, including in a scalar return.
+example (C : Cde) (n : Cde.Dim) : C.Exp Unit .index := by
+  fail_if_success have _ : Nat := n.eval C.sizes
+  fail_if_success have _ : Nat := n.eval C.dimTypes
+  exact C.dim n
+
+private def arrayLength (C : CdeTop) : C.Proc [.array .u8] .u64 :=
+  C.argArray "xs" fun xs => C.procBody (C.ret (C.sizeOps.toUInt64 (C.arrayLen xs)))
+
+private def exportedLength (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8] .u64) := do
+  let decl := C.define "array_length" (arrayLength C)
+  let registered ← decl
+  return decl.run.toOption.getD registered
+
+example : ((Semantics.runModule exportedLength).map (·.symbol #[2, 4, 6])) = .ok (.ok 3) := by rfl'
+
+example (xs : Array UInt8) :
+    ((Semantics.runProc "array_length" arrayLength).map (· xs)) = .ok (.ok xs.size.toUInt64) := by
+  with_unfolding_all
+    apply congrArg Except.ok
+    change (if h : xs.size = xs.size then _ else _) = _
+    rw [dite_eq_left rfl]
+    rfl
+
+-- A separately obtained reference resolves to the same registered definition. Calls from
+-- a nullary procedure and from a second array slot each supply their own extent.
+private def sharedLength (C : CdeTop) :
+    C.Module (CdeTop.Ref C [.array .u8, .array .u8] .u64) := do
+  let length := C.define "array_length" (arrayLength C)
+  let registered ← length
+  let copy := length.run.toOption.getD registered
+  let localLength ← C.define "local_length" <| C.procBody <|
+    C.newArray (.array fun _ : Fin 2 => .value (C.lit (k := .u8) 0)) fun p =>
+      C.ret (copy (C.load p))
+  C.define "shared_length" <| C.argArray "first" fun _ => C.argArray "second" fun ys =>
+    C.procBody (C.ret (C.add (localLength.invoke (σ := Unit)) (copy ys)))
+
+example : ((Semantics.runModule sharedLength).map (fun f => f.symbol #[0] #[2, 4, 6])) =
+    .ok (.ok 5) := by rfl'
+
+/-- The extra definition forces the C printer to rename the formal `x`. Copies
+of the identity function and its caller may also use different binder hints. -/
+private def copied (C : CdeTop) (alterLeaf alterCaller : Bool) : C.Module (CdeTop.Ref C [] .u32) :=
+  let pair (hint : String) (leafChanged callerChanged : Bool) := do
+    let leaf ← C.define "identity_u32" <| C.argBase hint fun x =>
+      C.procBody (C.ret (if leafChanged then C.add x (C.u32 1) else x))
+    C.define "through" <| C.argBase hint fun x =>
+      C.procBody (C.ret (if callerChanged then x else leaf x))
+  do
+    let _ ← C.define "x" (C.procBody (C.ret (C.u32 0)))
+    let registered ← pair "x" false false
+    let copy := (pair "other" alterLeaf alterCaller).run.toOption.getD registered
+    C.define "call_copy" (C.procBody (C.ret (copy (C.u32 23))))
+
+private def wrongExport (C : CdeTop) : C.Module (CdeTop.Ref C [] .u32) := do
+  let registered ← C.define "chosen" (C.procBody (C.ret (C.u32 1)))
+  return (C.define "chosen" (C.procBody (C.ret (C.u32 2)))).run.toOption.getD registered
+
+private def wrongPair (C : CdeTop) : C.Module (Bool × CdeTop.Ref C [] .u32) := do
+  return (true, ← wrongExport C)
+
+private def optionalExport (C : CdeTop) (outside : Bool) : C.Module (Option (CdeTop.Ref C [] .u32)) := do
+  let f ← if outside then wrongExport C else C.define "chosen" (C.procBody (C.ret (C.u32 1)))
+  return some f
+
+private def groupedExports (C : CdeTop) : C.Module (List (Array (Option (CdeTop.Ref C [] .u32)))) := do
+  return [#[], #[none, ← optionalExport C true]]
+
+private def linksWrapped {α : Type} [CdeTop.CheckExport CCde.top α]
+    (wrap : CdeTop.Ref CCde.top [] .u32 → α) : Bool :=
+  (CCde.ppModule (wrap <$> wrongExport CCde.top)).isOk
+
+/-- Both independently bound formals start at level zero. A nested definition
+can return its own formal, while capturing the outer one would leave it free in C. -/
+private def captureProbe (C : CdeTop) : C.Proc [.base .u32] .u32 :=
+  C.argBase "outer_arg" fun x =>
+    let nested (capture : Bool) := C.define "capture_probe" <| C.argBase (k := .u32) "inner_arg" fun y =>
+      C.procBody (C.ret (if capture then x else y))
+    let nullary := C.define "read_outer" (C.procBody (C.ret x))
+    let closed := (nested false).run.isOk && !(nested true).run.isOk && !nullary.run.isOk
+    C.procBody (C.ret (if closed then x else C.u32 9))
+
+private def copyProbe (C : CdeTop) : C.Proc [] .u32 :=
+  let ok := (copied C false false).run.isOk && !(copied C true false).run.isOk &&
+    !(copied C false true).run.isOk && !(wrongExport C).run.isOk
+  C.procBody (C.ret (C.u32 (if ok then 7 else 9)))
+
+example : ((Semantics.runModule (fun C => copied C false false)).map (·.symbol ())) = .ok (.ok 23) := by rfl'
+#guard !(Semantics.runModule (fun C => copied C true false)).isOk
+#guard !(Semantics.runModule (fun C => copied C false true)).isOk
+#guard !(Semantics.runModule wrongExport).isOk
+#guard !(Semantics.runModule wrongPair).isOk
+#guard !(CCde.ppModule (wrongPair CCde.top)).isOk
+#guard !(CCde.ppModule (wrongExport CCde.top)).isOk
+#guard !(CCde.moduleEntry (wrongExport CCde.top)).isOk
+#guard !(Semantics.runModule (fun C => optionalExport C true)).isOk
+#guard !(CCde.ppModule (optionalExport CCde.top true)).isOk
+#guard !(Semantics.runModule groupedExports).isOk
+#guard !(CCde.ppModule (groupedExports CCde.top)).isOk
+#guard !linksWrapped (fun f => (Except.ok #v[f] : Except String _))
+#guard !linksWrapped (fun f => (Except.error (Sum.inr f) : Except (Sum Unit _) Unit))
+#guard linksWrapped (fun _ => (none : Option (CdeTop.Ref CCde.top [] .u32)))
+example : ((Semantics.runModule (fun C => optionalExport C false)).map (fun f => f.map (·.symbol ()))) =
+    .ok (some (.ok 1)) := by rfl'
+example (x : UInt32) : ((Semantics.runProc "capture_probe" captureProbe).map (· x)) =
+    .ok (.ok x) := by rfl'
+example : ((Semantics.runProc "copy_probe" copyProbe).map (· ())) = .ok (.ok 7) := by rfl'
+
+private def checkCopies (dir : System.FilePath) (mode : CCall.CompilerMode) : IO Nat := do
+  let c ← CCall.compileModule dir mode (copied CCde.top false false)
+  let probe ← CCall.compileProc dir mode "copy_probe" (copyProbe CCde.top)
+  let capture ← CCall.compileProc dir mode "capture_probe" (captureProbe CCde.top)
+  let inputs := #[0, 34, 0xffffffff]
+  unless (← c.invokeMany #[()]) == #[23] && (← probe.invokeMany #[()]) == #[7] &&
+      (← capture.invokeMany inputs) == inputs do
+    throw (IO.userError s!"C procedure identity disagrees with the Lean examples ({mode.name})")
+  return 2 + inputs.size
+
 def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) : IO Nat := do
+  let cycles ← While.check dir mode
+  let copies ← checkCopies dir mode
   let entry ← CCall.compileModule dir mode (hostedMain CCde.top)
   unless (← entry.invokeMany #[()]) == #[-513] do
     throw (IO.userError "The compiled main procedure returned the wrong scalar")
@@ -136,6 +280,14 @@ def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configur
     (fun (xs, ys) => (xs.toArray, ys.toArray))
     (#[(List.replicate 3 0, [0]), ([4, 5], []), ([], [1, 2]), ([], [])] :
       Array (List UInt8 × List UInt8))
+  let arrays : Array (List UInt8) := #[[], [2, 4, 6], List.replicate 17 1]
+  let probe ← checkEntry dir mode config "probe" (independentModule CCde.top)
+    (fun _ => 7) List.toArray arrays
+  let lengths ← checkEntry dir mode config "array_length" (exportedLength CCde.top)
+    (fun xs => xs.length.toUInt64) List.toArray arrays
+  let shared ← checkEntry dir mode config "shared_length" (sharedLength CCde.top)
+    (fun (_, ys) => 2 + ys.length.toUInt64) (fun (xs, ys) => (xs.toArray, ys.toArray))
+    (#[(List.replicate 3 0, [0]), ([4, 5], []), ([], [1, 2, 3])] : Array (List UInt8 × List UInt8))
   -- Generate ordinary integer gains with an exact binary32 representation.
   let _ : Plausible.Arbitrary Int16 := ⟨UInt16.toInt16 <$> Plausible.Arbitrary.arbitrary⟩
   let _ : Plausible.Shrinkable Int16 := ⟨fun x =>
@@ -147,6 +299,6 @@ def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configur
       (offset, left.toArray, gain.toUInt32.toFloat32, right_.toArray))
     (#[(0, [], 0, []), (-3, [2, 3], 5, []), (7, [], 2, [0xffffffffffffffff])]
       : Array (Int16 × List UInt64 × UInt8 × List UInt64))
-  return sq + plus + sum + localArray + slots + mixedCases
+  return cycles + copies + sq + plus + sum + localArray + slots + probe + lengths + shared + mixedCases
 
 end LeanGenTests.Procedures

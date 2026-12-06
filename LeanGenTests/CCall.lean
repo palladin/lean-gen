@@ -95,10 +95,13 @@ private def rejectedSizes (C : Cde) : Array (String × C.Stm Unit .u32) :=
   let one := C.index 1
   let largest := C.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
   let invalid := C.indexBound zero zero
+  let invalidWord := C.sizeOps.toUInt64 invalid
   let force (e : C.Exp Unit .index) := C.letL e fun _ => C.ret (C.u32 7)
   #[("checked_dividend", force (C.indexDiv invalid zero)),
     ("checked_product_limit", force (C.indexProductUpTo zero zero invalid)),
     ("checked_self_comparison", force (C.cond (C.indexEq invalid invalid) zero zero)),
+    ("checked_scalar_self_comparison",
+      C.ret (C.cond (C.equal invalidWord invalidWord) (C.u32 1) (C.u32 0))),
     ("size_add_overflow", force (C.sizeOps.add largest one largest)),
     ("size_mul_overflow", force (C.sizeOps.mul largest (C.index 2) largest)),
     ("offset_overflow", force (C.indexMulAdd largest one one largest)),

@@ -269,6 +269,8 @@ private def compileSource {Args : Type} (result : Cde.Scalar) (directory : Syste
     (definitions : Array (String × String)) (driver : Array String → Driver)
     (encodeRequest : Array Args → String) : IO (Compiled Args result.denote) := do
   if definitions.isEmpty then throw (IO.userError "Cannot compile an empty kernel set")
+  for (name, _) in definitions do
+    IO.ofExcept (C11.validateProcedureName name)
   IO.FS.createDirAll directory
   let root ← IO.FS.realPath directory
   let runDir ← reserveUnique fun id => do
@@ -345,14 +347,21 @@ def compileArrays (directory : System.FilePath) (mode : CompilerMode)
   compileSource result directory mode definitions (mainSource result [parameter "left" l, parameter "right" r] 0)
     (encodeArrays l r)
 
+/-- Run emitted entry points taking two flat buffers (capacity, data) followed
+by size_t operands. The operands may include logical lengths of rectangular views. -/
+def compileIndexedPairSources (directory : System.FilePath) (mode : CompilerMode)
+    (l r : InputElement) (result : Cde.Scalar) (count : Nat) (definitions : Array (String × String)) :
+    IO (Compiled (IndexedPairArgs l.native r.native count) result.denote) :=
+  compileSource result directory mode definitions
+    (mainSource result [⟨"left", l⟩, ⟨"right", r⟩] count) (encodeIndexedPairs l r)
+
 def compileIndexedArrays (directory : System.FilePath) (mode : CompilerMode)
     (l r : InputElement) (result : Cde.Scalar) (count : Nat)
     (kernels : Array (String × (CCde.ArrayArg 0 l.ty → CCde.ArrayArg 1 r.ty →
       Vector (CCde.backend.Exp Unit .index) count → CCde.backend.Stm Unit (.scalar result)))) :
     IO (Compiled (IndexedPairArgs l.native r.native count) result.denote) := do
   let definitions := kernels |>.map fun (name, body) => (name, CCde.renderIndexedArrays name body)
-  compileSource result directory mode definitions
-    (mainSource result [⟨"left", l⟩, ⟨"right", r⟩] count) (encodeIndexedPairs l r)
+  compileIndexedPairSources directory mode l r result count definitions
 
 /-- The native input for one selected entry: a value for one argument, a tuple for several. -/
 abbrev ProcArgs : List CdeTop.Param → Type

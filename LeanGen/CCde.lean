@@ -1,4 +1,4 @@
-import LeanGen.CdeTop
+import LeanGen.CdeTop.Link
 import Std.Data.HashMap.Basic
 import Std.Data.HashSet.Basic
 
@@ -6,22 +6,13 @@ set_option autoImplicit false
 
 namespace LeanGen.CCde
 
-private structure Definition where
+private structure EmittedFunction (_ : List CdeTop.Param) (_ : Cde.Scalar) where
   name : String
   source : String
-  /-- Include transitive callees when comparing definitions captured by another module. -/
-  dependencies : List (String × String)
-  deriving BEq
-
-/-- A linked C symbol can only be called at its declared signature. -/
-structure Function (ps : List CdeTop.Param) (r : Cde.Scalar) where
-  private mk ::
-  private decl : Definition
 
 private structure RenderState where
   names : Std.HashMap String Nat := {}
   occupied : Std.HashSet String := {}
-  calls : List Definition := []
   helpers : Std.HashMap String String := {}
   dimensions : Array String := #[]
   largestIndex : Nat := 0
@@ -43,7 +34,7 @@ private def WordOp.precedence : WordOp → Nat
 
 private inductive CExpr where
   | raw (text : String)
-  | flatArray (base : String) (offset : Option String)
+  | flatArray (base : String) (slice : Option (String × String))
   | bound (name : String) (wideUnsigned : Bool := false)
   | mutableVar (name : String)
   | address (place : String)
@@ -68,7 +59,10 @@ prevents signed integer promotions. -/
 private def CExpr.operand : CExpr → Operand
   | .raw text | .mutableVar text => { text }
   | .flatArray base none => { text := base }
-  | .flatArray base (some off) => { text := s!"({base} + ({off}))" }
+  | .flatArray base (some (offset, stride)) =>
+    -- Forward an empty row without doing arithmetic on a possibly null buffer.
+    -- Its outer index expression must still run, including any bounds check.
+    { text := s!"(({stride}) ? {base} + ({offset}) : ((void)({offset}), {base}))" }
   | .address place => ⟨"&" ++ place, 14, false⟩
   | .bound name wide => { text := name, wideUnsigned := wide }
   | .uint k n => { text := toString n ++ (if k == .u64 then "ULL" else "UL"), wideUnsigned := true }
@@ -80,15 +74,16 @@ private def CExpr.operand : CExpr → Operand
     let p := op.precedence
     ⟨s!"{a.atPrecedence p} {op.symbol} {b.atPrecedence (p + 1)}", p, true⟩
 
-/-- A typed C destination performs its own conversion on initialization, assignment or return. -/
+/-- Narrow a completed unsigned operation at a typed destination. The operands inside
+the operation still use unsigned arithmetic wide enough to avoid signed promotion. -/
 private def CExpr.stored : CExpr → String
   | .uint _ n => if n < 2 ^ 63 then toString n else s!"UINT64_C({n})"
   | .index n => if n < 2 ^ 63 then toString n else s!"UINT64_C({n})"
+  | e@(.arith k ..) => s!"(uint{k.width}_t)({e.operand.text})"
   | e => e.operand.text
 
 /-- Comparisons and remainders observe the word value, including any earlier wraparound. -/
 private def CExpr.exact : CExpr → String
-  | e@(.arith k ..) => s!"(uint{k.width}_t)({e.operand.text})"
   | e@(.index _) => e.operand.text
   | e => e.stored
 
@@ -99,21 +94,19 @@ private def CExpr.assignment (e : CExpr) (name : String) : String := Id.run do
   return s!"{name} = {e.stored};"
 
 /-- A C expression with its object scope and result type. -/
-structure Exp (σ : Type) (t : Cde.Ty) where
-  private mk ::
-  private [isBase : Cde.IsBase t]
-  private value : StateM RenderState CExpr
+private structure EmittedExp (σ : Type) (t : Cde.Ty) where
+  [isBase : Cde.IsBase t]
+  value : StateM RenderState CExpr
 
-private def Exp.code {σ : Type} {t : Cde.Ty} (x : Exp σ t) : Code := do
+private def EmittedExp.code {σ : Type} {t : Cde.Ty} (x : EmittedExp σ t) : Code := do
   return (← x.value).exact
 
-private def rawExp {σ : Type} {t : Cde.Ty} [Cde.IsBase t] (src : Code) : Exp σ t :=
+private def rawExp {σ : Type} {t : Cde.Ty} [Cde.IsBase t] (src : Code) : EmittedExp σ t :=
   ⟨do return .raw (← src)⟩
 
 /-- A C statement with its object scope and result type. -/
-structure Stm (σ : Type) (t : Cde.Ty) where
-  private mk ::
-  private code : Code
+private structure EmittedStm (σ : Type) (t : Cde.Ty) where
+  code : Code
 
 /-- The element type and C names of an array parameter and its length. -/
 private structure ArrayParam where
@@ -121,6 +114,7 @@ private structure ArrayParam where
   [isBase : Cde.IsBase element]
   data : String
   size : String
+  flat : Bool := false
 
 private def isArray : Cde.Ty → Bool
   | .array .. => true
@@ -141,8 +135,12 @@ def declaration (t : Cde.Ty) [h : Cde.IsBase t] (name : String)
   | .array n elem, h =>
     haveI := h.element
     let bound := match n with
-      | .fixed k => toString k
-      | .param k => dims[k]?.getD s!"lean_gen_unbound_dimension_{k}"
+      | .fixed k => toString (max 1 k)
+      | .param k =>
+        let size := dims[k]?.getD s!"lean_gen_unbound_dimension_{k}"
+        -- C requires positive VLA bounds even for pointers. Logical bounds
+        -- are still the original dimension at every object-language access.
+        s!"({size} ? {size} : 1)"
     declaration elem s!"{name}[{bound}]" constant dims
   | .ptr elem _, h =>
     haveI := h.pointee
@@ -179,6 +177,12 @@ private def indent (s : String) : String :=
     |>.map ("  " ++ ·)
     |> String.intercalate "\n"
 
+/-- In C11 a dynamic loop test permits assuming that the loop terminates, even
+when its body calls a divergent procedure. Check the bound inside a constant loop. -/
+private def countedLoop (i lower upper body : String) : String :=
+  let iteration := lines [s!"if ({i} >= {upper}) break;", body]
+  s!"for (size_t {i} = {lower}; ; ++{i}) \{\n{indent iteration}\n}"
+
 private def localDecl (decl name value body : String) : Code := do
   let unused := (← get) |>.discardUnused name
   return lines [s!"{decl} = {value};", unused, body]
@@ -206,12 +210,12 @@ private def fromBits (typeName : String) (width : Nat) (bits : String) : Code :=
     s!"{typeName} value;\nmemcpy(&value, &bits, sizeof value);\nreturn value;"
   return s!"{f}({bits})"
 
-private def floatLiteral {σ : Type} (k : Cde.Scalar) (x : k.denote) : Exp σ (.scalar k) :=
+private def floatLiteral {σ : Type} (k : Cde.Scalar) (x : k.denote) : EmittedExp σ (.scalar k) :=
   rawExp do
     requireFloat
     fromBits (scalarName (.scalar k)) k.width s!"UINT{k.width}_C({k.toBits x})"
 
-private def literal {σ : Type} (k : Cde.Scalar) (x : k.denote) : Exp σ (.scalar k) :=
+private def literal {σ : Type} (k : Cde.Scalar) (x : k.denote) : EmittedExp σ (.scalar k) :=
   match k with
   | .int i =>
     if i.isSigned then rawExp do
@@ -229,7 +233,7 @@ private def rounded (t expr : String) : Code := do
   return s!"{f}({expr})"
 
 private def arithmetic {σ : Type} (k : Cde.Scalar) (op : WordOp)
-    (x y : Exp σ (.scalar k)) : Exp σ (.scalar k) :=
+    (x y : EmittedExp σ (.scalar k)) : EmittedExp σ (.scalar k) :=
   match k with
   | .int i =>
     if i.isSigned then rawExp do
@@ -239,7 +243,7 @@ private def arithmetic {σ : Type} (k : Cde.Scalar) (op : WordOp)
   | .f32 | .f64 => rawExp do
     rounded (scalarName (.scalar k)) s!"({← x.code}) {op.symbol} ({← y.code})"
 
-private def quotient {σ : Type} (k : Cde.Scalar) (x y : Exp σ (.scalar k)) : Exp σ (.scalar k) :=
+private def quotient {σ : Type} (k : Cde.Scalar) (x y : EmittedExp σ (.scalar k)) : EmittedExp σ (.scalar k) :=
   rawExp do
     let a ← x.code
     let b ← y.code
@@ -253,7 +257,7 @@ private def quotient {σ : Type} (k : Cde.Scalar) (x y : Exp σ (.scalar k)) : E
         ("if (b == 0) return 0;\n" ++ overflow ++ "return a / b;")
       return s!"{f}({a}, {b})"
 
-private def negate {σ : Type} (k : Cde.Scalar) (x : Exp σ (.scalar k)) : Exp σ (.scalar k) :=
+private def negate {σ : Type} (k : Cde.Scalar) (x : EmittedExp σ (.scalar k)) : EmittedExp σ (.scalar k) :=
   match k with
   | .int i => arithmetic (.int i) .sub (literal (.int i) (i.ofInt 0)) x
   | .f32 | .f64 => rawExp do return s!"(-({← x.code}))"
@@ -271,7 +275,7 @@ private def floatToInt (i : Cde.IntType) (expr : String) : Code := do
   return s!"{f}({expr})"
 
 private def convert {σ : Type} (src dst : Cde.Scalar)
-    (x : Exp σ (.scalar src)) : Exp σ (.scalar dst) := rawExp do
+    (x : EmittedExp σ (.scalar src)) : EmittedExp σ (.scalar dst) := rawExp do
   let a ← x.code
   let t := scalarName (.scalar dst)
   if src == dst then return a
@@ -289,7 +293,7 @@ private def checkBound (index extent : String) : Code := do
   return s!"{f}({index}, {extent})"
 
 private def boundedSize {σ : Type} (op test result : String)
-    (x y limit : Exp σ .index) (overflow : Cde.SizeOverflow) : Exp σ .index := rawExp do
+    (x y limit : EmittedExp σ .index) (overflow : Cde.SizeOverflow) : EmittedExp σ .index := rawExp do
   let (suffix, onOverflow) ← match overflow with
     | .reject => do
       let _ ← definition "include_stdlib" "#include <stdlib.h>"
@@ -299,18 +303,18 @@ private def boundedSize {σ : Type} (op test result : String)
     s!"if ({test}) {onOverflow}\nreturn {result};"
   return s!"{f}({← x.code}, {← y.code}, {← limit.code})"
 
-private def sizeComparison {σ : Type} (name op : String) (x y : Exp σ .index) : Exp σ .bool :=
+private def comparison {σ : Type} {t : Cde.Ty} [Cde.IsBase t]
+    (name op : String) (x y : EmittedExp σ t) : EmittedExp σ .bool :=
   rawExp do
     let a ← x.code
     let b ← y.code
-    -- Keep both evaluations when a self-comparison contains a bounds check. A helper
-    -- also keeps a repeated local, such as the two ends of an empty span, valid under -Werror.
-    if a == b then
-      let f ← helper s!"lean_gen_size_{name}" "_Bool" "size_t a, size_t b" s!"return a {op} b;"
-      return s!"{f}({a}, {b})"
-    return s!"{a} {op} {b}"
+    -- Keep comparisons composable under strict C diagnostics. Logical connectives
+    -- short-circuit the calls, including any checks in their arguments.
+    let ty := scalarName t
+    let f ← helper s!"lean_gen_{name}_{ty}" "_Bool" s!"{ty} a, {ty} b" s!"return a {op} b;"
+    return s!"{f}({a}, {b})"
 
-private def emitSizes {σ : Type} : Cde.SizeOps (Exp σ) where
+private def emitSizes {σ : Type} : Cde.SizeOps (EmittedExp σ) where
   add := boundedSize "add" "a > limit || b > limit - a" "a + b"
   distance start stop := rawExp do
     let _ ← definition "include_stdlib" "#include <stdlib.h>"
@@ -324,15 +328,16 @@ private def emitSizes {σ : Type} : Cde.SizeOps (Exp σ) where
   mod x y := rawExp do
     let f ← helper "lean_gen_size_mod" "size_t" "size_t a, size_t b" "return b ? a % b : a;"
     return s!"{f}({← x.code}, {← y.code})"
-  lt := sizeComparison "lt" "<"
-  equal := sizeComparison "eq" "=="
+  lt := comparison "lt" "<"
+  equal := comparison "eq" "=="
   ofByte x := rawExp do return s!"((size_t)({← x.code}))"
+  toUInt64 x := rawExp do return s!"((uint64_t)({← x.code}))"
 
 private def CExpr.pointee : CExpr → String
   | .address place => place
   | e => "*" ++ e.operand.atPrecedence 14
 
-private def initializerCode {σ : Type} {t : Cde.Ty} : Cde.Initializer (Exp σ) t → Code
+private def initializerCode {σ : Type} {t : Cde.Ty} : Cde.Initializer (EmittedExp σ) t → Code
   | @Cde.Initializer.value _ _ _ x => do return (← x.value).stored
   | .array elements => do
     let items ← Vector.ofFnM fun i => initializerCode (elements i)
@@ -350,29 +355,44 @@ private def dimValue : Cde.Dim → StateM RenderState CExpr
 /-- The stride of a flat row-major buffer is the product of its remaining dimensions. -/
 private def arrayStride : Cde.Ty → Code
   | .array n elem => do
-    let size := (← dimValue n).stored
+    let size := (← dimValue n).exact
     let inner ← arrayStride elem
     return if inner == "1" then size else s!"{size} * {inner}"
   | _ => pure "1"
 
+private def rowDimensions : Cde.Ty → List Cde.Dim
+  | .array n elem => n :: rowDimensions elem
+  | _ => []
+
+private def mayBeEmpty (t : Cde.Ty) : Bool :=
+  (rowDimensions t).any fun | .fixed n => n == 0 | .param _ => true
+
 private def subscript {σ : Type} {n} {t : Cde.Ty}
-    (xs : Exp σ (.array n t)) (i : Exp σ (.fin n)) : Exp σ t :=
+    (xs : EmittedExp σ (.array n t)) (i : EmittedExp σ (.fin n)) : EmittedExp σ t :=
   haveI := xs.isBase.element
   ⟨do
     let base ← xs.value
-    let idx := (← i.value).stored
+    let index ← i.value
     match base with
-    | .flatArray name offset =>
-      let addOffset (term : String) := offset.elim term (fun off => s!"{off} + {term}")
+    | .flatArray name slice =>
+      let idx := index.exact
+      let addOffset (term : String) := slice.elim term (fun (off, _) => s!"{off} + {term}")
       if isArray t then
-        return .flatArray name (some (addOffset s!"{idx} * {← arrayStride t}"))
+        let stride ← arrayStride t
+        return .flatArray name (some (addOffset s!"{idx} * {stride}", stride))
       return .raw s!"{name}[{addOffset idx}]"
-    | _ => return .raw s!"{base.stored}[{idx}]"⟩
+    | _ =>
+      let cell := s!"{base.stored}[{index.stored}]"
+      if mayBeEmpty t then
+        -- A null pointer constant takes the native row pointer's type in C.
+        let empty := s!"({← arrayStride t}) == 0 && ((void)({base.stored}), (void)({index.stored}), 1)"
+        return .raw s!"(({empty}) ? 0 : {cell})"
+      return .raw cell⟩
 
 /-- Direct C interpretation with modular word arithmetic and once-only loop bounds. -/
-abbrev backend : Cde where
-  Exp := Exp
-  Stm := Stm
+private abbrev emitter : Cde where
+  Exp := EmittedExp
+  Stm := EmittedStm
   num k {_} := {
     lit := literal k
     neg := negate k
@@ -380,9 +400,9 @@ abbrev backend : Cde where
     sub := arithmetic k .sub
     mul := arithmetic k .mul
     div := quotient k
-    equal := fun x y => rawExp do return s!"{← x.code} == {← y.code}"
-    lt := fun x y => rawExp do return s!"{← x.code} < {← y.code}"
-    gt := fun x y => rawExp do return s!"{← x.code} > {← y.code}" }
+    equal := comparison "eq" "=="
+    lt := comparison "lt" "<"
+    gt := comparison "gt" ">" }
   sizeOps {_} := emitSizes
   convert := convert
   modConst x n _ := rawExp do return s!"({← x.code} % {n.toNat})"
@@ -410,7 +430,7 @@ abbrev backend : Cde where
         let bound ← fresh "hi"
         pure (s!"const size_t {bound} = 0;", bound)
       | _ => pure ("", hi.stored)
-    return lines [decl, s!"for (size_t {i} = 0; {i} < {limit}; ++{i}) \{\n{indent b}\n}"]⟩
+    return lines [decl, countedLoop i "0" limit b]⟩
   arrayGet' := subscript
   borrow p :=
     haveI := p.isBase.pointee
@@ -495,27 +515,68 @@ abbrev backend : Cde where
         pure (bounds, lo, hi)
     let i ← fresh "i"
     let b ← body ⟨pure (.bound i)⟩ |>.code
-    return lines [decls, s!"for (size_t {i} = {lo}; {i} < {hi}; ++{i}) \{\n{indent b}\n}"]⟩
+    return lines [decls, countedLoop i lo hi b]⟩
   while_ condition body := ⟨do
     let test ← condition.code
     let statements ← body.code
-    return s!"while ({test}) \{\n{indent statements}\n}"⟩
+    -- An omitted controlling expression is constant under C11 6.8.5. This loop
+    -- may diverge even when its only effects are updates to ordinary locals.
+    let iteration := lines [s!"if (!({test})) break;", statements]
+    return s!"for (;;) \{\n{indent iteration}\n}"⟩
   ret value := ⟨do return s!"return {(← value.value).stored};"⟩
+
+private def variables : CdeTop.Link.Variables emitter where
+  input := ⟨pure (.bound "lean_gen_unbound_variable")⟩
+  address x :=
+    haveI := x.isBase
+    ⟨pure (.bound "lean_gen_unbound_address")⟩
+
+/-- Direct C operations carry their binder-normalized identity when used in a procedure. -/
+abbrev backend := CdeTop.Link.backend emitter variables
+abbrev Exp := backend.Exp
+abbrev Stm := backend.Stm
+
+private def external {t : Cde.Ty} [Cde.IsBase t] (name : String) (value : StateM RenderState CExpr) :
+    Exp Unit t :=
+  CdeTop.Link.external name (⟨value⟩ : EmittedExp Unit t)
 
 /-- The array expression for a parameter whose length occupies this ABI slot. -/
 abbrev ArrayArg (slot : Nat) (t : Cde.Ty) := backend.Exp Unit (.array (.param slot) t)
 
 private def ArrayParam.input (p : ArrayParam) (slot : Nat) : ArrayArg slot p.element :=
   haveI := p.isBase
-  ⟨do return .bound (← readName p.data)⟩
+  external p.data (do
+    let name ← readName p.data
+    return if p.flat then .flatArray name none else .bound name)
 
-private def wordParam : ArrayParam := ⟨.u32, "input", "n"⟩
+private def wordParam : ArrayParam := ⟨.u32, "input", "n", false⟩
 
 def input : ArrayArg 0 .u32 := wordParam.input 0
 
 private def isFloat : Cde.Ty → Bool
   | .scalar .f32 | .scalar .f64 => true
   | _ => false
+
+private def flatDeclarator (name : String) (dims : Array String) (t : Cde.Ty) [h : Cde.IsBase t] :
+    String :=
+  match t, h with
+  | .array _ elem, h => flatDeclarator name dims elem (h := h.element)
+  | t, h => declaration t ("*" ++ name) true dims (h := h)
+
+private def ArrayParam.capacity (p : ArrayParam) := p.size ++ "_capacity"
+
+/-- Check a rectangular shape by division, including products larger than SIZE_MAX.
+Any zero extent makes the required storage zero. -/
+private def checkCapacity (capacity outer : String) (inner : List String) : Code := do
+  let _ ← definition "include_stdlib" "#include <stdlib.h>"
+  let prefixDims := (List.range inner.length).map fun i => s!"d{i}"
+  let last := s!"d{inner.length}"
+  let ds := prefixDims ++ [last]
+  let params := ("size_t capacity" :: ds.map ("size_t " ++ ·)) |> String.intercalate ", "
+  let quotient := ("capacity" :: prefixDims) |> String.intercalate " / "
+  let guard := prefixDims ++ [s!"{last} > {quotient}"] |> String.intercalate " && "
+  let f ← helper s!"lean_gen_shape_{ds.length}" "void" params s!"if ({guard}) abort();"
+  return s!"{f}({String.intercalate ", " (capacity :: outer :: inner)});"
 
 private def functionSource (result name signature body : String) (names : List String)
     (state : RenderState) : String :=
@@ -528,42 +589,52 @@ private def functionSource (result name signature body : String) (names : List S
   String.join guards ++ s!"{result} {name}({signature}) \{\n" ++ indent contents ++ "\n}\n"
 
 private def renderFunction {t : Cde.Ty} [Cde.IsBase t] (name : String)
-    (params : List ArrayParam) (program : backend.Stm Unit t)
-    (indices : List String := []) : String :=
-  let emit := do
+    (params : List ArrayParam) (program : EmittedStm Unit t)
+    (indices : List String := []) : String := Id.run do
+  unless (C11.validateProcedureName name).isOk do
+    return "#error invalid or reserved C procedure name\n"
+  let flatParams := params.filter ArrayParam.flat
+  let emit : Code := do
     if isFloat t || params.any (fun p => isFloat p.element) then requireFloat
-    program.code
+    let checks ← flatParams.mapM fun (p : ArrayParam) => do
+      let inner ← (rowDimensions p.element).mapM fun d => do return (← dimValue d).exact
+      checkCapacity (← readName p.capacity) (← readName p.size) inner
+    return lines (checks ++ [← program.code])
   let dimensions := (params.map (·.size) ++ indices).toArray
-  let names := (params |>.flatMap fun p => [p.size, p.data]) ++ indices
+  let shapes := flatParams.map ArrayParam.size
+  let names := (params.flatMap fun p => [if p.flat then p.capacity else p.size, p.data]) ++ shapes ++ indices
   let (body, state) := emit |>.run { dimensions, occupied := .ofList (name :: names) }
-  let arrays := params |>.map fun p =>
-    let ptr := if isArray p.element then "(*" ++ p.data ++ ")" else "*" ++ p.data
-    s!"size_t {p.size}, {declaration p.element (h := p.isBase) ptr true dimensions}"
-  let signature := (arrays ++ (indices |>.map ("size_t " ++ ·))) |> String.intercalate ", "
-  functionSource (scalarName t) name signature body names state
+  let arrays := params.map fun (p : ArrayParam) =>
+    if p.flat then
+      s!"size_t {p.capacity}, {flatDeclarator p.data dimensions p.element (h := p.isBase)}"
+    else
+      let ptr := if isArray p.element then "(*" ++ p.data ++ ")" else "*" ++ p.data
+      s!"size_t {p.size}, {declaration p.element (h := p.isBase) ptr true dimensions}"
+  let signature := (arrays ++ (shapes ++ indices).map ("size_t " ++ ·)) |> String.intercalate ", "
+  return functionSource (scalarName t) name signature body names state
 
 /-- Emit a scalar-returning kernel over one read-only word array. -/
 def render (name : String) (program : backend.Stm Unit .u32) : String :=
-  renderFunction name [wordParam] program
+  renderFunction name [wordParam] (program.lower {})
 
 /-- The input array and the result have independently chosen scalar types. -/
 def renderArray (element result : Cde.Scalar) (name : String)
     (program : ArrayArg 0 (.scalar element) → backend.Stm Unit (.scalar result)) : String :=
-  let view : ArrayParam := ⟨.scalar element, "input", "n"⟩
-  renderFunction name [view] (program (view.input 0))
+  let view : ArrayParam := ⟨.scalar element, "input", "n", false⟩
+  renderFunction name [view] ((program (view.input 0)).lower {})
 
 private def indexNames (count : Nat) := Vector.ofFn fun i : Fin count => s!"arg{i.val}"
 
 private def indexArgs {count : Nat} (names : Vector String count) : Vector (Exp Unit .index) count :=
-  names.map fun arg => ⟨do return .bound (← readName arg)⟩
+  names.map fun arg => external arg (do return .bound (← readName arg))
 
 /-- A read-only array followed by a fixed number of independent runtime size_t parameters. -/
 def renderIndexedArray (element result : Cde.Scalar) {count : Nat} (name : String)
     (program : ArrayArg 0 (.scalar element) → Vector (backend.Exp Unit .index) count →
       backend.Stm Unit (.scalar result)) : String :=
-  let view : ArrayParam := ⟨.scalar element, "input", "n"⟩
+  let view : ArrayParam := ⟨.scalar element, "input", "n", false⟩
   let names := indexNames count
-  renderFunction name [view] (program (view.input 0) (indexArgs names)) names.toList
+  renderFunction name [view] ((program (view.input 0) (indexArgs names)).lower {}) names.toList
 
 /-- Row and column extents supplied by specialization or by the C caller. -/
 inductive MatrixShape where
@@ -589,33 +660,36 @@ abbrev MatrixKernel (C : Cde) (shape : MatrixShape) (element result : Cde.Scalar
 /-- Establish the matrix and coordinate bounds once when crossing the flat-buffer ABI. -/
 def renderMatrix (element result : Cde.Scalar) (shape : MatrixShape) (name : String)
     (kernel : MatrixKernel backend shape element result) : String :=
-  let data : ArrayParam := ⟨.scalar element, "input", "n"⟩
+  let data : ArrayParam := ⟨.scalar element, "input", "n", false⟩
   let (rowArg, colArg, args) := match shape with
     | .fixed .. => ("row_index", "col_index", ["row_index", "col_index"])
     | .dynamic => ("row_index", "col_index", ["rows", "cols", "row_index", "col_index"])
   renderFunction (t := .scalar result) name [data] ⟨do
-    let _ ← definition "include_stdlib" "#include <stdlib.h>"
-    let check ← helper "lean_gen_matrix_bounds" "void" "size_t n, size_t rows, size_t cols"
-      "if (rows && cols > n / rows) abort();"
     let rows := (← dimValue shape.rows).stored
     let cols := (← dimValue shape.cols).stored
     let capacity ← readName data.size
+    let check ← checkCapacity capacity rows [cols]
     let row ← fresh "row"
     let col ← fresh "col"
     let checkRow ← checkBound (← readName rowArg) rows
     let checkCol ← checkBound (← readName colArg) cols
-    let body ← (kernel ⟨do return .flatArray (← readName data.data) none⟩
-      ⟨do return .bound (← readName row)⟩
-      ⟨do return .bound (← readName col)⟩).code
+    let matrix := external data.data (do return .flatArray (← readName data.data) none)
+    let i := external row (do return .bound (← readName row))
+    let j := external col (do return .bound (← readName col))
+    let body ← ((kernel matrix i j).lower {}).code
     let boundCol ← localDecl s!"const size_t {col}" col checkCol body
     let boundRow ← localDecl s!"const size_t {row}" row checkRow boundCol
-    return lines [s!"{check}({capacity}, {rows}, {cols});", boundRow]⟩ args
+    return lines [check, boundRow]⟩ args
 
 private def renderTwo {α β γ : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β] [Cde.IsBase γ] (name : String)
     (program : ArrayArg 0 α → ArrayArg 1 β → backend.Stm Unit γ) (indices : List String := []) : String :=
-  let left : ArrayParam := ⟨α, "left", "nl"⟩
-  let right : ArrayParam := ⟨β, "right", "nr"⟩
-  renderFunction name [left, right] (program (left.input 0) (right.input 1)) indices
+  let needsFlat (slot : Nat) (t : Cde.Ty) := (rowDimensions t).any fun
+    | .fixed n => n == 0
+    | .param k => k > slot
+  let flat := needsFlat 0 α || needsFlat 1 β
+  let left : ArrayParam := { element := α, data := "left", size := "nl", flat := flat && isArray α }
+  let right : ArrayParam := { element := β, data := "right", size := "nr", flat := flat && isArray β }
+  renderFunction name [left, right] ((program (left.input 0) (right.input 1)).lower {}) indices
 
 /-- Two array parameters with independent lengths and element types. -/
 def renderArrays (left right result : Cde.Scalar) (name : String)
@@ -623,7 +697,8 @@ def renderArrays (left right result : Cde.Scalar) (name : String)
       backend.Stm Unit (.scalar result)) : String :=
   renderTwo name program
 
-/-- Two input buffers and independent runtime index parameters. -/
+/-- Use the same rectangular buffer convention as `renderPair`. Independent runtime
+indices follow all buffer and shape arguments. -/
 def renderIndexedArrays {α β : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β]
     {result : Cde.Scalar} {count : Nat} (name : String)
     (program : ArrayArg 0 α → ArrayArg 1 β →
@@ -632,7 +707,10 @@ def renderIndexedArrays {α β : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β]
   renderTwo name
     (fun l r => program l r (indexArgs names)) names.toList
 
-/-- The word-returning pair convention. An empty array may be passed as a null pointer. -/
+/-- The word-returning pair convention. An empty buffer may be null. If a row
+has fixed width zero or depends on a later parameter, rectangular inputs use
+flat leaf buffers. Each flat buffer takes its leaf capacity and data pointer.
+Their logical outer lengths follow the two buffers in parameter order. -/
 def renderPair {α : Cde.Ty} [Cde.IsBase α] (name : String) (program : Cde.PairKernel α) : String :=
   renderTwo name (program backend)
 
@@ -641,65 +719,39 @@ private structure Formal where
   declaration : String
 
 /-- The binders record formals in source order while rendering the body in their scope. -/
-structure Proc (ps : List CdeTop.Param) (r : Cde.Scalar) where
-  private mk ::
-  private emit : StateM RenderState (List Formal × String)
-
-private def usableName (name : String) : Bool :=
-  let keywords := ["auto", "break", "case", "char", "const", "continue", "default", "do", "double",
-    "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
-    "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
-    "union", "unsigned", "void", "volatile", "while"]
-  let reserved := ["size_t", "ptrdiff_t", "max_align_t", "wchar_t", "intptr_t", "uintptr_t",
-    "intmax_t", "uintmax_t", "memcpy", "abort", "offsetof", "NULL", "SIZE_MAX", "CHAR_BIT",
-    "MB_LEN_MAX", "MB_CUR_MAX", "RAND_MAX", "EXIT_SUCCESS", "EXIT_FAILURE"]
-  let prefixes := ["lean_gen_", "LEAN_GEN_", "FLT_", "DBL_", "LDBL_"]
-  let intMacro := (name.startsWith "INT" || name.startsWith "UINT") &&
-    ["_C", "_MIN", "_MAX", "_WIDTH"].any (name.endsWith ·)
-  let limitMacro := ["PTRDIFF", "SIG_ATOMIC", "WCHAR", "WINT", "CHAR", "SCHAR", "UCHAR",
-    "SHRT", "USHRT", "LONG", "ULONG", "LLONG", "ULLONG"].any fun stem =>
-      name == stem ++ "_MIN" || name == stem ++ "_MAX"
-  name.front.isAlpha && name.toList.all (fun c => c.isAlphanum || c == '_') &&
-    !keywords.contains name && !reserved.contains name && !prefixes.any (name.startsWith ·) &&
-    !intMacro && !limitMacro && !((name.startsWith "int" || name.startsWith "uint") && name.endsWith "_t")
+private structure EmittedProc (ps : List CdeTop.Param) (r : Cde.Scalar) where
+  emit : StateM RenderState (List Formal × String)
 
 private def formalName (hint : String) : Code :=
-  fresh (if usableName hint then hint else "arg")
+  fresh (if C11.usableIdentifier hint then hint else "arg")
 
 private def bindFunction {ps : List CdeTop.Param} {r : Cde.Scalar}
-    (scope : Array (CdeTop.Entry Function)) (name : String) (proc : Proc ps r) :
-    Except String (Function ps r) := do
-  unless usableName name do throw s!"Invalid or reserved C procedure name '{name}'"
-  let scopeNames := scope |>.toList |>.map (·.name)
+    (scopeNames : List String) (name : String) (proc : EmittedProc ps r) :
+    EmittedFunction ps r := Id.run do
   let emit := do
     if isFloat (.scalar r) || ps.any (fun | .base k | .array k => isFloat (.scalar k)) then requireFloat
     proc.emit
   let ((formals, body), state) := emit.run { occupied := .ofList (name :: scopeNames) }
-  for f in state.calls do
-    unless scope.any (·.symbol.decl == f) do
-      throw s!"Procedure '{name}' calls '{f.name}' outside its module"
   let signature := if formals.isEmpty then "void" else
     formals |>.map (·.declaration) |> String.intercalate ", "
   let source := functionSource (scalarName (.scalar r)) name signature body (formals.map (·.name)) state
-  let dependencies := state.calls.flatMap fun f => (f.name, f.source) :: f.dependencies
-  return ⟨{ name, source, dependencies := dependencies.eraseDups }⟩
+  return ⟨name, source⟩
 
-private def callFunction {σ : Type} {r : Cde.Scalar} (f : Definition) (ps : List CdeTop.Param)
-    (args : List Code) : CdeTop.Call (Exp σ) r ps :=
+private def callFunction {σ : Type} {r : Cde.Scalar} (name : String) (ps : List CdeTop.Param)
+    (args : List Code) : CdeTop.Call (EmittedExp σ) r ps :=
   match ps with
   | [] => rawExp do
-    modify fun s => { s with calls := f :: s.calls }
     let actuals ← args.reverse.mapM id
-    return s!"{f.name}({String.intercalate ", " actuals})"
-  | .base _ :: rest => fun x => callFunction f rest (x.code :: args)
+    return s!"{name}({String.intercalate ", " actuals})"
+  | .base _ :: rest => fun x => callFunction name rest (x.code :: args)
   | .array _ :: rest => fun {n} x =>
-    callFunction f rest (x.code :: (do return (← dimValue n).stored) :: args)
+    callFunction name rest (x.code :: (do return (← dimValue n).stored) :: args)
 
 /-- A named array argument lowers to its length followed by a pointer to read-only elements. -/
-abbrev top : CdeTop where
-  toCde := backend
-  Proc := Proc
-  Symbol := Function
+private abbrev target : CdeTop where
+  toCde := emitter
+  Proc := EmittedProc
+  Symbol := EmittedFunction
   procBody stmt := ⟨do return ([], ← stmt.code)⟩
   argBase {k _ _} hint next := ⟨do
     let name ← formalName hint
@@ -710,18 +762,24 @@ abbrev top : CdeTop where
     let name ← formalName hint
     let slot := (← get).dimensions.size
     modify fun s => { s with dimensions := s.dimensions.push len }
-    let p : ArrayParam := ⟨.scalar k, name, len⟩
-    let (params, body) ← (next (n := .param slot) (p.input slot)).emit
+    let (params, body) ← (next (n := .param slot) ⟨do return .bound (← readName name)⟩).emit
     let data := declaration (.scalar k) ("*" ++ name) true
     return (⟨len, s!"size_t {len}"⟩ :: ⟨name, data⟩ :: params, body)⟩
-  bindProc := bindFunction
-  call {ps _ _} f := callFunction f.decl ps []
+  bindProc scope name p := pure (bindFunction (scope.toList.map (·.name)) name p)
+  call {ps _ _} f := callFunction f.name ps []
+
+/-- Link typed definitions before choosing C local names. -/
+abbrev top := CdeTop.Link.top target variables fun scope defn p =>
+  pure (bindFunction (scope.toList.map (·.name)) defn.name p)
+
+abbrev Function := top.Symbol
+abbrev Proc := top.Proc
 
 private def moduleSource (entries : Array (CdeTop.Entry top.Symbol)) : String :=
-  entries.toList |>.map (·.symbol.decl.source) |> String.intercalate "\n"
+  entries.toList |>.map (·.symbol.value.source) |> String.intercalate "\n"
 
 /-- Emit the module's functions in definition order. -/
-def ppModule {α : Type} (program : top.Module α) : Except String String := do
+def ppModule {α : Type} (program : top.Module α) [CdeTop.CheckExport top α] : Except String String := do
   let (_, entries) ← program.link
   return moduleSource entries
 
@@ -733,8 +791,6 @@ def ppProc {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String) (p : top.Pr
 def moduleEntry {ps : List CdeTop.Param} {r : Cde.Scalar} (program : top.Module (CdeTop.Ref top ps r)) :
     Except String (String × String) := do
   let (f, entries) ← program.link
-  unless entries.any (fun e => e.symbol.decl == f.symbol.decl) do
-    throw s!"Entry point '{f.name}' is outside its module"
   return (f.name, moduleSource entries)
 
 def preamble : String := "#include <stdint.h>\n#include <stddef.h>\n\n"

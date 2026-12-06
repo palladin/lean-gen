@@ -113,10 +113,10 @@ def advance {σ : Type} (C : Cde) (bound : Cde.Dim) (i : C.Local σ .index) : C.
   cde { i := C.indexNext i (C.dim bound) }
 
 /-- Bind two independent array indices, starting at zero. -/
-def withIndices {σ : Type} {t : Cde.Ty} (C : Cde) [Cde.Live σ C.sizes t] [Cde.RegionOf C.sizes σ]
+def withIndices {σ : Type} {t : Cde.Ty} (C : Cde) [Cde.Live σ C.dimTypes t] [Cde.RegionOf C.dimTypes σ]
     (body : C.Local (Nat × Nat × σ) .index → C.Local (Nat × Nat × σ) .index → C.Stm (Nat × Nat × σ) t) :
     C.Stm σ t :=
-  haveI : Cde.Live (Nat × σ) C.sizes t := Cde.Live.weaken
+  haveI : Cde.Live (Nat × σ) C.dimTypes t := Cde.Live.weaken
   cde {
     let mut i : .index := 0
     let mut j : .index := 0

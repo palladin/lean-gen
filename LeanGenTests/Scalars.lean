@@ -1,4 +1,4 @@
-import LeanGenTests.CCall
+import LeanGenTests.WordPrograms
 import LeanGen.Examples.MixedScalars.Correctness
 
 set_option autoImplicit false
@@ -45,6 +45,18 @@ private def lastValue {k : Cde.Scalar} (C : Cde) {n}
     let mut last : .scalar k := 0
     for x in input do last := x
     return last
+  }
+
+private def selfCompare {k : Cde.Scalar} (C : Cde) {n}
+    (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
+  cde {
+    let mut result : .scalar k := 0
+    for x in input do
+      if x < x then result := 2
+      else if x > x then result := 3
+      else if x == x then result := 1
+      else result := 0
+    return result
   }
 
 private def arithmetic {k : Cde.Scalar} (C : Cde) {n}
@@ -118,6 +130,8 @@ private def checkFamily (directory : System.FilePath) (mode : CCall.CompilerMode
   let C := CCde.backend
   let cases : Array (Case k) := #[
     ⟨"identity_bits", lastValue C, (·.getLast?.getD 0), k.toBits⟩,
+    ⟨"self_compare", selfCompare C, fun xs =>
+      xs.getLast? |>.map (fun x => if x == x then 1 else 0) |>.getD 0, k.toBits⟩,
     ⟨"squares", Examples.Strymonas.Benchmarks.Kernel.sumOfSquares C,
       Examples.Strymonas.Benchmarks.Spec.sumOfSquares, observe k⟩,
     ⟨"arithmetic", arithmetic C, fun xs => xs |>.foldl (fun a x =>
@@ -170,7 +184,8 @@ private def checkMixed (directory : System.FilePath) (mode : CCall.CompilerMode)
 
 def checkScalars (directory : System.FilePath) (mode : CCall.CompilerMode)
     (config : Configuration) : IO Nat := do
-  let mut count ← checkMixed directory mode config
+  let generated ← WordPrograms.check directory mode config
+  let mut count := generated + (← checkMixed directory mode config)
   for run in #[checkFamily directory mode config .u8,
       checkFamily directory mode config .u16, checkFamily directory mode config .u32,
       checkFamily directory mode config .u64, checkFamily directory mode config .i8,

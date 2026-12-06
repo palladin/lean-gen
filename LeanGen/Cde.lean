@@ -7,7 +7,7 @@ mutable array arguments, procedures, and PkCde is tracked in docs/PORTING.md.
 The Lean backend distinguishes size arithmetic from indices bounded by an array dimension.
 
 `σ` describes the local state available at a program point. Introducing a local of object type `t`
-extends the state to `t.denoteIn C.sizes × σ`. Arrays, bounded indices and scoped
+extends the state to `t.denoteWith C.dimTypes × σ`. Arrays, bounded indices and scoped
 pointers are object types. A scalar write requires a pointer to live storage.
 -/
 set_option autoImplicit false
@@ -61,6 +61,8 @@ structure Cde.SizeOps (Exp : Cde.Ty → Type) where
   equal : Exp .index → Exp .index → Exp .bool
   /-- Widen an unsigned byte without changing its value. -/
   ofByte : Exp .u8 → Exp .index
+  /-- Observe the low 64 bits of a runtime length or cursor as a scalar. -/
+  toUInt64 : Exp .index → Exp .u64
 
 /-- The operations that interpret a low-level kernel. A failed index check reports
 `.outOfBounds` in the Lean semantics and aborts the generated C computation. -/
@@ -69,10 +71,8 @@ structure Cde where
   Exp : (σ : Type) → (t : Cde.Ty) → Type
   /-- A statement can update local state `σ` and produce a result of object type `t`. -/
   Stm : (σ : Type) → (t : Cde.Ty) → Type
-  /-- Map each procedure dimension slot to its length in Lean types such as `Fin` and `Vector`.
-  The default assigns zero to every slot. Use `C.dim` or `C.arrayLen` for lengths in object
-  code. Fixed dimensions carry their own lengths. -/
-  sizes : Cde.Dim.Env := fun _ => 0
+  /-- Lean types used for local storage. Read runtime extents with `dim` or `arrayLen`. -/
+  dimTypes : Cde.Dim.Types := .ofEnv (fun _ => 0)
   /-- Select a scalar's operations, usable at each local scope of the kernel. -/
   num : (k : Cde.Scalar) → ⦃σ : Type⦄ → Cde.Num (Exp σ) k
   /-- Select the size arithmetic in the current kernel scope. -/
@@ -107,13 +107,13 @@ structure Cde where
   arrayGet' : {σ : Type} → {n : Cde.Dim} → {t : Cde.Ty} →
     Exp σ (.array n t) → Exp σ (.fin n) → Exp σ t
   /-- Shorten a pointer's lifetime to the current scope. -/
-  borrow : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteIn sizes) σ] →
-    [here : Cde.RegionOf sizes σ] → Exp σ (.ptr t r) → Exp σ (.ptr t here.region)
+  borrow : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteWith dimTypes) σ] →
+    [here : Cde.RegionOf dimTypes σ] → Exp σ (.ptr t r) → Exp σ (.ptr t here.region)
   /-- Read through a live pointer. An array lvalue can be subscripted in place. -/
-  load : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteIn sizes) σ] →
+  load : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteWith dimTypes) σ] →
     Exp σ (.ptr t r) → Exp σ t
   /-- Write a value through a live pointer. Aliases observe the write. -/
-  store : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteIn sizes) σ] →
+  store : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteWith dimTypes) σ] →
     [Cde.ByValue t] → Exp σ (.ptr t r) → Exp σ t → Stm σ .unit
   /-- Take the address of a bounded array element, preserving its storage region. -/
   elementAddr : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → {n : Cde.Dim} →
@@ -128,16 +128,16 @@ structure Cde where
   /-- Evaluate an expression once on entry and bind that value throughout the body. -/
   letL : {σ : Type} → {t u : Cde.Ty} → [Cde.ByValue t] → Exp σ t → (Exp σ t → Stm σ u) → Stm σ u
   /-- Initialize a mutable local and pass its address to the body. Its storage lives for that body. -/
-  newRef : {σ : Type} → {t u : Cde.Ty} → [Cde.ByValue t] → [Cde.Live σ sizes t] → [Cde.Live σ sizes u] →
-    [r : Cde.RegionOf sizes (t.denoteIn sizes × σ)] → Exp σ t →
-    (Exp (t.denoteIn sizes × σ) (.ptr t r.region) → Stm (t.denoteIn sizes × σ) u) → Stm σ u
+  newRef : {σ : Type} → {t u : Cde.Ty} → [Cde.ByValue t] → [Cde.Live σ dimTypes t] → [Cde.Live σ dimTypes u] →
+    [r : Cde.RegionOf dimTypes (t.denoteWith dimTypes × σ)] → Exp σ t →
+    (Exp (t.denoteWith dimTypes × σ) (.ptr t r.region) → Stm (t.denoteWith dimTypes × σ) u) → Stm σ u
   /-- Initialize a nonempty inline array and pass its address to the body.
   The initializer determines the element type and extent. The array lives for the body. -/
   newArray : {σ : Type} → {t u : Cde.Ty} → {n : Nat} → [NeZero n] →
-    [Cde.Live σ sizes t] → [Cde.Live σ sizes u] → [r : Cde.RegionOf sizes (Vector (t.denoteIn sizes) n × σ)] →
+    [Cde.Live σ dimTypes t] → [Cde.Live σ dimTypes u] → [r : Cde.RegionOf dimTypes (Vector (t.denoteWith dimTypes) n × σ)] →
     [Cde.IsBase t] → Cde.Initializer (Exp σ) (.array (.fixed n) t) →
-    (Exp (Vector (t.denoteIn sizes) n × σ) (.ptr (.array (.fixed n) t) r.region) →
-      Stm (Vector (t.denoteIn sizes) n × σ) u) → Stm σ u
+    (Exp (Vector (t.denoteWith dimTypes) n × σ) (.ptr (.array (.fixed n) t) r.region) →
+      Stm (Vector (t.denoteWith dimTypes) n × σ) u) → Stm σ u
   /-- Use an outer expression under one more local. In state `(local, outer)` it reads `outer`. -/
   weaken : {σ τ : Type} → {t : Cde.Ty} → Exp σ t → Exp (τ × σ) t
   /-- Evaluate both bounds on entry, then visit `lo ≤ i < hi` in increasing unit steps. -/
@@ -198,7 +198,7 @@ end
 /-- A named mutable binder in kernel notation carries its pointer and scope evidence. -/
 structure Local (C : Cde) (σ : Type) (t : Ty) where
   home : Region
-  path : Suffix (home.denoteIn C.sizes) σ
+  path : Suffix (home.denoteWith C.dimTypes) σ
   pointer : C.Exp σ (.ptr t home)
 
 abbrev dref (C : Cde) [ByValue t] (x : Local C σ t) : C.Exp σ t :=
@@ -207,15 +207,15 @@ abbrev dref (C : Cde) [ByValue t] (x : Local C σ t) : C.Exp σ t :=
 abbrev assign (C : Cde) [ByValue t] (x : Local C σ t) (v : C.Exp σ t) : C.Stm σ .unit :=
   @C.store σ t x.home x.path _ x.pointer v
 
-abbrev addr (C : Cde) [r : RegionOf C.sizes σ] (x : Local C σ t) : C.Exp σ (.ptr t r.region) :=
+abbrev addr (C : Cde) [r : RegionOf C.dimTypes σ] (x : Local C σ t) : C.Exp σ (.ptr t r.region) :=
   @C.borrow σ t x.home x.path r x.pointer
 
 abbrev weakenLocal (C : Cde) {τ : Type} (x : Local C σ t) : Local C (τ × σ) t :=
   ⟨x.home, .under x.path, C.weaken x.pointer⟩
 
-abbrev withLocal (C : Cde) [ByValue t] [Live σ C.sizes t] [Live σ C.sizes u]
-    [r : RegionOf C.sizes (t.denoteIn C.sizes × σ)] (initial : C.Exp σ t)
-    (body : Local C (t.denoteIn C.sizes × σ) t → C.Stm (t.denoteIn C.sizes × σ) u) : C.Stm σ u :=
+abbrev withLocal (C : Cde) [ByValue t] [Live σ C.dimTypes t] [Live σ C.dimTypes u]
+    [r : RegionOf C.dimTypes (t.denoteWith C.dimTypes × σ)] (initial : C.Exp σ t)
+    (body : Local C (t.denoteWith C.dimTypes × σ) t → C.Stm (t.denoteWith C.dimTypes × σ) u) : C.Stm σ u :=
   C.newRef initial fun p => body ⟨r.region, r.denotes.symm ▸ .here, p⟩
 
 def arrayLen (C : Cde) {n} (_ : C.Exp σ (.array n t)) : C.Exp σ .index := C.dim n
@@ -273,8 +273,8 @@ def addAssign (C : Cde) {k : Scalar} (target : Local C σ (.scalar k))
     |> C.assign target
 
 /-- Initialize a local accumulator, execute its body, and return its final value. -/
-def withAccumulator (C : Cde) [ByValue t] [Live σ C.sizes t] [RegionOf C.sizes (t.denoteIn C.sizes × σ)] (initial : C.Exp σ t)
-    (body : Local C (t.denoteIn C.sizes × σ) t → C.Stm (t.denoteIn C.sizes × σ) .unit) : C.Stm σ t :=
+def withAccumulator (C : Cde) [ByValue t] [Live σ C.dimTypes t] [RegionOf C.dimTypes (t.denoteWith C.dimTypes × σ)] (initial : C.Exp σ t)
+    (body : Local C (t.denoteWith C.dimTypes × σ) t → C.Stm (t.denoteWith C.dimTypes × σ) .unit) : C.Stm σ t :=
   C.withLocal initial fun sum => C.seq (body sum) (sum |> C.dref |> C.ret)
 
 end Cde

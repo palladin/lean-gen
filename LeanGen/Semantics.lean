@@ -136,6 +136,7 @@ private abbrev evalSizes (env : Cde.Dim.Env) {σ : Type} : Cde.SizeOps (ExpIn en
   lt x y s := do return decide ((← x s) < (← y s))
   equal x y s := do return (← x s) == (← y s)
   ofByte x s := do return (← x s).toNat
+  toUInt64 x s := do return (← x s).toUInt64
 
 /-- Interpret a bounds-checked element lookup as a semantic result. -/
 abbrev readElement (value : Option α) : Except Fault α :=
@@ -156,7 +157,7 @@ def elementLocation {n : Nat} (array : Location σ (Vector α n)) (i : Fin n) :
 /-- Both evaluators use the same expression, binding, array, and state semantics. -/
 private abbrev evaluator (env : Cde.Dim.Env)
     (runWhile : {τ : Type} → Exp τ .bool → Stm τ .unit → Stm τ .unit) : Cde where
-  sizes := env
+  dimTypes := .ofEnv env
   Exp := ExpIn env
   Stm := StmIn env
   num k {_} := evalNum env k
@@ -219,7 +220,7 @@ abbrev backend : Cde := backendWith (fun _ => 0)
 abbrev array (xs : Array t.denote) : backend.Exp σ (.array (.fixed xs.size) t) :=
   fun _ => .ok xs.toVector
 
-abbrev localOf [r : Cde.RegionOf backend.sizes σ] (x : Location σ t.denote) : Cde.Local backend σ t :=
+abbrev localOf [r : Cde.RegionOf backend.dimTypes σ] (x : Location σ t.denote) : Cde.Local backend σ t :=
   ⟨r.region, r.denotes.symm ▸ .here, fun _ => .ok (cast (congrArg (fun s => Location s t.denote) r.denotes.symm) x)⟩
 
 /-- A raw cursor checked against an input gives exactly Lean's ordinary optional lookup. -/
@@ -414,19 +415,19 @@ private theorem sameLocation {α a b : Type} (eq : a = b) (x : Location b α) :
     (eq.symm ▸ (Cde.Suffix.here : Cde.Suffix b b) : Cde.Suffix a b).location
       (cast (congrArg (fun s => Location s α) eq.symm) x) = x := by cases eq; rfl
 
-@[simp] theorem dref_localOf [r : Cde.RegionOf backend.sizes σ] [Cde.ByValue t]
+@[simp] theorem dref_localOf [r : Cde.RegionOf backend.dimTypes σ] [Cde.ByValue t]
     (x : Location σ t.denote) (s : σ) : backend.dref (localOf x) s = .ok (x.get s) := by
   change .ok ((Cde.Suffix.location _ _).get s) = Except.ok (ε := Fault) _
   rw [sameLocation r.denotes x]
 
-@[simp] theorem assign_localOf [r : Cde.RegionOf backend.sizes σ] [Cde.ByValue t]
+@[simp] theorem assign_localOf [r : Cde.RegionOf backend.dimTypes σ] [Cde.ByValue t]
     (x : Location σ t.denote) (v : Exp σ t) (s : σ) :
     backend.assign (localOf x) v s = (do let a ← v s; return ((), x.set a s)) := by
   change (do let a ← v s; pure ((), (Cde.Suffix.location _ _).set a s)) = _
   rw [sameLocation r.denotes x]
 
 /-- A successful accumulator body returns its final local value and outer state. -/
-theorem withAccumulator_eq_ok [Cde.ByValue t] [Cde.Live σ backend.sizes t] [Cde.RegionOf backend.sizes (t.denote × σ)] (initial : t.denote)
+theorem withAccumulator_eq_ok [Cde.ByValue t] [Cde.Live σ backend.dimTypes t] [Cde.RegionOf backend.dimTypes (t.denote × σ)] (initial : t.denote)
     (body : Cde.Local backend (t.denote × σ) t → Stm (t.denote × σ) .unit)
     (s s' : σ) (result : t.denote)
     (hbody : body (localOf ⟨Prod.fst, fun value state => (value, state.2)⟩)

@@ -65,7 +65,7 @@ example (C : Cde) (empty : C.Exp Unit (.array 0 .u64)) : C.Stm Unit .unit := by
   fail_if_success have _ : C.Exp Unit (.array 3 .u64) → C.Stm Unit (.array 3 .u64) := C.ret
   exact C.forFin 0 fun i => C.letL (C.arrayGet' empty i) fun _ => C.unit
 
-private def nestedLookup (C : Cde) {σ : Type} [Cde.RegionOf C.sizes σ]
+private def nestedLookup (C : Cde) {σ : Type} [Cde.RegionOf C.dimTypes σ]
     (cube : C.Exp σ (.array 2 (.array 2 (.array 2 .u64)))) : C.Stm σ .u64 :=
   let zero := C.fin (σ := σ) (n := 2) ⟨0, by decide⟩
   let one := C.fin (σ := σ) (n := 2) ⟨1, by decide⟩
@@ -97,16 +97,25 @@ private def rowPointerLocals : Cde.PairKernel RowPtr := fun C {_ _} xs _ =>
         let saved := C.arrayGet' (C.load table) (C.fin (0 : Fin 1))
         C.ret (C.getAtIndex (C.load saved) (C.index 0))
 
-private def checkRowPointerLocals (mode : CCall.CompilerMode) : IO Unit := do
+-- This valid byte offset is 2,250,000,000. It must be computed in size_t.
+private def largeFixedCell (C : Cde) : CCde.MatrixKernel C (.fixed 50_000 50_000) .u8 .u8 :=
+  fun matrix _ _ =>
+    let row := C.fin (n := 50_000) ⟨45_000, by decide⟩
+    let col := C.fin (n := 50_000) ⟨0, by decide⟩
+    C.ret (C.arrayGet' (C.arrayGet' matrix row) col)
+
+private def checkMemoryDeclarations (mode : CCall.CompilerMode) : IO Unit := do
   let code := CCde.preamble ++
-    CCde.renderPair "row_pointer_locals" rowPointerLocals
+    CCde.renderPair "row_pointer_locals" rowPointerLocals ++
+    CCde.renderMatrix .u8 .u8 (.fixed 50_000 50_000) "large_fixed_cell" (largeFixedCell CCde.backend)
   let compiler := (← IO.getEnv "CC").getD "cc"
   let output ← IO.Process.output {
     cmd := compiler
-    args := mode.flags ++ #["-std=c11", "-pedantic-errors", "-fsyntax-only", "-x", "c", "-"]
+    args := mode.flags ++
+      #["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic-errors", "-fsyntax-only", "-x", "c", "-"]
   } (some code)
   unless output.exitCode == 0 do
-    throw <| IO.userError s!"row_pointer_locals ({mode.name}) failed to compile\n{output.stderr}"
+    throw <| IO.userError s!"Memory kernels ({mode.name}) failed to compile\n{output.stderr}"
 
 /-- Exercise three subscripts through a stored pointer to an inline array. -/
 private def cubeEntry (C : Cde) {n} (input : C.Exp Unit (.array n .u64))
@@ -288,11 +297,73 @@ private def checkRetarget (dir : System.FilePath) (mode : CCall.CompilerMode) (c
   let report ← prop.run config #[(41, 0), (0, 0xffffffff), (0xffffffff, 7)]
   checkReport "retarget" compiled (CCall.encodeProc [.base .u32, .base .u32]) mode config prop report
 
+/-- The right row count is also the width of both rectangular inputs. -/
+private def corners : Cde.PairKernel (.array (.param 1) .u32) := fun C {_ _} left right =>
+  let zero := C.index 0
+  let last := fun n => C.sizeOps.distance (C.index 1) n
+  let rows := C.arrayLen left
+  let width := C.arrayLen right
+  let finalRow := C.getAtIndex left (last rows)
+  C.ret (C.cond (C.or (C.indexEq rows zero) (C.indexEq width zero)) (C.u32 7)
+    (C.add (C.getAtIndex finalRow (last width)) (C.getAtIndex (C.getAtIndex right zero) zero)))
+
+private def rectangle (rows : List UInt32) (width : Nat) : List (List UInt32) :=
+  rows.map fun seed => (List.range width).map fun column => seed + column.toUInt32
+
+private def checkRows (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) :
+    IO Nat := do
+  let C := CCde.top
+  let length := C.argArray (k := .u32) "row" fun xs =>
+    C.procBody (C.ret (C.cast .u32 (C.sizeOps.toUInt64 (C.arrayLen xs))))
+  let lengthRef ← IO.ofExcept ((C.define "row_length" length).run)
+  let lengthSource ← IO.ofExcept (CCde.ppProc "row_length" length)
+  let forward (width : Cde.Dim) (name : String) := CCde.renderIndexedArrays
+    (α := .array width .u32) (β := .array width .u32) (count := 0) name fun xs _ _ =>
+      C.ret (lengthRef (C.getAtIndex xs (C.index 0)))
+  let emptyShape : Cde.PairKernel (.array 0 .u32) := fun c {_ _} xs ys =>
+    c.ret (c.cast .u32 (c.add (c.sizeOps.toUInt64 (c.arrayLen xs)) (c.sizeOps.toUInt64 (c.arrayLen ys))))
+  let badCell : Cde.PairKernel (.array 0 .u32) := fun c {_ _} xs _ =>
+    c.ret (c.getAtIndex (c.getAtIndex xs (c.index 0)) (c.index 0))
+  let compiled ← CCall.compileIndexedPairSources dir mode (.scalar .u32) (.scalar .u32) .u32 2 #[
+    ("corners", CCde.renderPair "corners" corners),
+    ("empty_shape", CCde.renderPair "empty_shape" emptyShape),
+    ("forward_empty", lengthSource ++ forward 0 "forward_empty"),
+    ("forward_dynamic", forward (.param 1) "forward_dynamic"),
+    ("empty_cell", CCde.renderPair "empty_cell" badCell)]
+  let inputs (x : List UInt32 × List UInt32) :=
+    let xs := x.1.take 6
+    let ys := x.2.take 6
+    (rectangle xs ys.length, rectangle ys ys.length)
+  let encode := CCall.encodeIndexedPairs (count := 2) (.scalar .u32) (.scalar .u32)
+  let test : Differential (List UInt32 × List UInt32) UInt32 (CCall.IndexedPairArgs UInt32 UInt32 2) UInt32 := {
+    spec := fun x => Id.run do
+      let (xs, ys) := inputs x
+      if let some a := xs.getLast? >>= List.getLast? then
+        if let some b := ys.head? >>= List.head? then return a + b
+      return 7
+    adapter := ⟨fun x =>
+      let (xs, ys) := inputs x
+      ⟨.ofLists 0 (xs.flatten, ys.flatten), #v[xs.length.toUSize, ys.length.toUSize]⟩, .ok⟩
+    invokeMany := compiled.invokeMany }
+  let report ← test.run config #[([], []), ([5, 6, 9], []), ([], [1, 2]), ([10, 20], [3, 5, 7])]
+  let valid ← checkReport "corners" compiled encode mode config test report
+  let empty (i : Nat) (nl nr : USize) : CCall.IndexedPairArgs UInt32 UInt32 2 := ⟨⟨i, #[], #[]⟩, #v[nl, nr]⟩
+  let widths ← compiled.invokeMany #[empty 1 3 5, empty 2 3 5, empty 3 3 0,
+    ⟨⟨3, #[1, 2], #[3, 4, 5, 6]⟩, #v[1, 2]⟩]
+  unless widths == #[8, 0, 0, 2] do throw (IO.userError s!"Incorrect rectangular shapes: {widths}")
+  checkRejected compiled encode "row-outside-empty-outer" (empty 2 0 3)
+  checkRejected compiled encode "cell-in-empty-row" (empty 4 3 5)
+  checkRejected compiled encode "short-left-buffer" ⟨⟨0, #[1], #[1, 2, 3, 4]⟩, #v[1, 2]⟩
+  checkRejected compiled encode "short-right-buffer" ⟨⟨0, #[], #[1]⟩, #v[0, 2]⟩
+  checkRejected compiled encode "shape-product-overflow" (empty 0 (USize.ofNat (USize.size - 1)) 2)
+  return valid + widths.size
+
 def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) : IO Nat := do
-  checkRowPointerLocals mode
+  checkMemoryDeclarations mode
+  let rows ← checkRows dir mode config
   let matrix ← checkMatrix dir mode config
   let fixed ← checkInline dir mode config
   let ragged ← checkRagged dir mode config
-  return matrix + fixed + ragged + (← checkRetarget dir mode config)
+  return rows + matrix + fixed + ragged + (← checkRetarget dir mode config)
 
 end LeanGenTests.Memory

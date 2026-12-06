@@ -25,6 +25,21 @@ abbrev Dim.eval (env : Dim.Env) : Dim → Nat
   | .fixed n => n
   | .param i => env i
 
+/-- Local scope types for bounded indices and arrays. A kernel can inspect a fixed
+dimension directly. A parameter's length is available through the object operation `dim`. -/
+structure Dim.Types where
+  Index : Dim → Type
+  Buffer : Dim → Type → Type
+  fixedIndex (n : Nat) : Index (.fixed n) = Fin n
+  fixedBuffer (n : Nat) (α : Type) : Buffer (.fixed n) α = Vector α n
+
+/-- Interpret scope types in one invocation's dimension environment. -/
+abbrev Dim.Types.ofEnv (env : Dim.Env) : Dim.Types where
+  Index n := Fin (n.eval env)
+  Buffer n α := Vector α (n.eval env)
+  fixedIndex _ := rfl
+  fixedBuffer _ _ := rfl
+
 mutual
   /-- Object types. A pointer records the lexical region in which its address is valid. -/
   inductive Ty where
@@ -47,19 +62,22 @@ mutual
 end
 
 mutual
-  abbrev Ty.denoteIn (env : Dim.Env) : Ty → Type
+  abbrev Ty.denoteWith (types : Dim.Types) : Ty → Type
     | .scalar k => k.denote
     | .index => Nat
     | .bool => Bool
     | .unit => Unit
-    | .fin n => Fin (n.eval env)
-    | .ptr t r => Location (r.denoteIn env) (t.denoteIn env)
-    | .array n t => Vector (t.denoteIn env) (n.eval env)
+    | .fin n => types.Index n
+    | .ptr t r => Location (r.denoteWith types) (t.denoteWith types)
+    | .array n t => types.Buffer n (t.denoteWith types)
 
-  abbrev Region.denoteIn (env : Dim.Env) : Region → Type
+  abbrev Region.denoteWith (types : Dim.Types) : Region → Type
     | .root => Unit
-    | .local t r => t.denoteIn env × r.denoteIn env
+    | .local t r => t.denoteWith types × r.denoteWith types
 end
+
+abbrev Ty.denoteIn (env : Dim.Env) := Ty.denoteWith (.ofEnv env)
+abbrev Region.denoteIn (env : Dim.Env) := Region.denoteWith (.ofEnv env)
 
 abbrev Ty.denote := Ty.denoteIn (fun _ => 0)
 abbrev Region.denote := Region.denoteIn (fun _ => 0)
@@ -126,65 +144,69 @@ def Suffix.location {home σ α : Type} (path : Suffix home σ)
     ⟨fun s => outer.get s.2, fun v s => (s.1, outer.set v s.2)⟩
 
 /-- A result can cross a binder only when its borrowed addresses are live outside it. -/
-class inductive Live (σ : Type) (env : Dim.Env) : Ty → Prop
-  | scalar (k : Scalar) : Live σ env (.scalar k)
-  | index : Live σ env .index
-  | fin (n : Dim) : Live σ env (.fin n)
-  | bool : Live σ env .bool
-  | unit : Live σ env .unit
-  | ptr {t : Ty} {r : Region} (p : Suffix (r.denoteIn env) σ) (h : Live σ env t) : Live σ env (.ptr t r)
-  | array {n} {t : Ty} (h : Live σ env t) : Live σ env (.array n t)
+class inductive Live (σ : Type) (types : Dim.Types) : Ty → Prop
+  | scalar (k : Scalar) : Live σ types (.scalar k)
+  | index : Live σ types .index
+  | fin (n : Dim) : Live σ types (.fin n)
+  | bool : Live σ types .bool
+  | unit : Live σ types .unit
+  | ptr {t : Ty} {r : Region} (p : Suffix (r.denoteWith types) σ) (h : Live σ types t) : Live σ types (.ptr t r)
+  | array {n} {t : Ty} (h : Live σ types t) : Live σ types (.array n t)
 
 attribute [instance] Live.scalar Live.index Live.fin Live.bool Live.unit
-instance {env : Dim.Env} {σ : Type} {t : Ty} {r : Region}
-    [p : Suffix (r.denoteIn env) σ] [h : Live σ env t] : Live σ env (.ptr t r) := .ptr p h
-instance {env : Dim.Env} {σ : Type} {t : Ty} {n} [h : Live σ env t] :
-    Live σ env (.array n t) := .array h
+instance {types : Dim.Types} {σ : Type} {t : Ty} {r : Region}
+    [p : Suffix (r.denoteWith types) σ] [h : Live σ types t] : Live σ types (.ptr t r) := .ptr p h
+instance {types : Dim.Types} {σ : Type} {t : Ty} {n} [h : Live σ types t] :
+    Live σ types (.array n t) := .array h
 
-theorem Live.weaken {env : Dim.Env} {σ τ : Type} {t : Ty} [h : Live σ env t] : Live (τ × σ) env t := by
+theorem Live.weaken {types : Dim.Types} {σ τ : Type} {t : Ty} [h : Live σ types t] : Live (τ × σ) types t := by
   induction h with
   | scalar | index | fin | bool | unit => constructor
   | ptr p _ ih => exact .ptr (.under p) ih
   | array _ ih => exact .array ih
 
 /-- Identify the active local scope when borrowing an address. -/
-class RegionOf (env : Dim.Env) (σ : Type) where
+class RegionOf (types : Dim.Types) (σ : Type) where
   region : Region
-  denotes : region.denoteIn env = σ
+  denotes : region.denoteWith types = σ
 
-class ObjectOf (env : Dim.Env) (α : Type) where
+class ObjectOf (types : Dim.Types) (α : Type) where
   ty : Ty
-  denotes : ty.denoteIn env = α
+  denotes : ty.denoteWith types = α
 
-variable {env : Dim.Env}
+variable {types : Dim.Types}
 
-@[reducible] instance (r : Region) : RegionOf env (r.denoteIn env) := ⟨r, rfl⟩
-@[reducible] instance (t : Ty) : ObjectOf env (t.denoteIn env) := ⟨t, rfl⟩
-@[reducible] instance : RegionOf env Unit := ⟨.root, rfl⟩
-@[reducible] instance {α σ : Type} [a : ObjectOf env α] [r : RegionOf env σ] : RegionOf env (α × σ) :=
-  ⟨.local a.ty r.region, by simp only [Region.denoteIn, a.denotes, r.denotes]⟩
+@[reducible] instance (r : Region) : RegionOf types (r.denoteWith types) := ⟨r, rfl⟩
+@[reducible] instance (t : Ty) : ObjectOf types (t.denoteWith types) := ⟨t, rfl⟩
+@[reducible] instance : RegionOf types Unit := ⟨.root, rfl⟩
+@[reducible] instance {α σ : Type} [a : ObjectOf types α] [r : RegionOf types σ] : RegionOf types (α × σ) :=
+  ⟨.local a.ty r.region, by simp only [Region.denoteWith, a.denotes, r.denotes]⟩
 
-@[reducible] instance (k : Scalar) : ObjectOf env k.denote := ⟨.scalar k, rfl⟩
-@[reducible] instance : ObjectOf env Nat := ⟨.index, rfl⟩
-@[reducible] instance : ObjectOf env Bool := ⟨.bool, rfl⟩
-@[reducible] instance : ObjectOf env UInt8 := ⟨.u8, rfl⟩
-@[reducible] instance : ObjectOf env UInt16 := ⟨.u16, rfl⟩
-@[reducible] instance : ObjectOf env UInt32 := ⟨.u32, rfl⟩
-@[reducible] instance : ObjectOf env UInt64 := ⟨.u64, rfl⟩
-@[reducible] instance : ObjectOf env Int8 := ⟨.i8, rfl⟩
-@[reducible] instance : ObjectOf env Int16 := ⟨.i16, rfl⟩
-@[reducible] instance : ObjectOf env Int32 := ⟨.i32, rfl⟩
-@[reducible] instance : ObjectOf env Int64 := ⟨.i64, rfl⟩
-@[reducible] instance : ObjectOf env Float32 := ⟨.f32, rfl⟩
-@[reducible] instance : ObjectOf env Float := ⟨.f64, rfl⟩
-@[reducible] instance {n : Nat} : ObjectOf env (Fin n) := ⟨.fin (.fixed n), rfl⟩
-@[reducible] instance {α : Type} {n : Nat} [a : ObjectOf env α] : ObjectOf env (Vector α n) :=
-  ⟨.array (.fixed n) a.ty, by simp only [Ty.denoteIn, Dim.eval, a.denotes]⟩
-@[reducible] instance {σ α : Type} [r : RegionOf env σ] [a : ObjectOf env α] : ObjectOf env (Location σ α) :=
-  ⟨.ptr a.ty r.region, by simp only [Ty.denoteIn, a.denotes, r.denotes]⟩
+@[reducible] instance (k : Scalar) : ObjectOf types k.denote := ⟨.scalar k, rfl⟩
+@[reducible] instance : ObjectOf types Nat := ⟨.index, rfl⟩
+@[reducible] instance : ObjectOf types Bool := ⟨.bool, rfl⟩
+@[reducible] instance : ObjectOf types UInt8 := ⟨.u8, rfl⟩
+@[reducible] instance : ObjectOf types UInt16 := ⟨.u16, rfl⟩
+@[reducible] instance : ObjectOf types UInt32 := ⟨.u32, rfl⟩
+@[reducible] instance : ObjectOf types UInt64 := ⟨.u64, rfl⟩
+@[reducible] instance : ObjectOf types Int8 := ⟨.i8, rfl⟩
+@[reducible] instance : ObjectOf types Int16 := ⟨.i16, rfl⟩
+@[reducible] instance : ObjectOf types Int32 := ⟨.i32, rfl⟩
+@[reducible] instance : ObjectOf types Int64 := ⟨.i64, rfl⟩
+@[reducible] instance : ObjectOf types Float32 := ⟨.f32, rfl⟩
+@[reducible] instance : ObjectOf types Float := ⟨.f64, rfl⟩
+@[reducible] instance (n : Dim) : ObjectOf types (types.Index n) := ⟨.fin n, rfl⟩
+@[reducible] instance {α : Type} (n : Dim) [a : ObjectOf types α] :
+    ObjectOf types (types.Buffer n α) :=
+  ⟨.array n a.ty, by rw [Ty.denoteWith, a.denotes]⟩
+@[reducible] instance {n : Nat} : ObjectOf types (Fin n) := ⟨.fin (.fixed n), types.fixedIndex n⟩
+@[reducible] instance {α : Type} {n : Nat} [a : ObjectOf types α] : ObjectOf types (Vector α n) :=
+  ⟨.array (.fixed n) a.ty, by simp only [Ty.denoteWith, types.fixedBuffer, a.denotes]⟩
+@[reducible] instance {σ α : Type} [r : RegionOf types σ] [a : ObjectOf types α] : ObjectOf types (Location σ α) :=
+  ⟨.ptr a.ty r.region, by simp only [Ty.denoteWith, a.denotes, r.denotes]⟩
 
 /-- The selected region always describes the current scope, including symbolic extents. -/
-instance {σ : Type} [r : RegionOf env σ] : Suffix (r.region.denoteIn env) σ :=
+instance {σ : Type} [r : RegionOf types σ] : Suffix (r.region.denoteWith types) σ :=
   r.denotes.symm ▸ .here
 
 /-- A C initializer tree. Every inline array dimension has a positive fixed extent. -/
