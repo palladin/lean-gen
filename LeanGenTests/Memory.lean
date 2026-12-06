@@ -20,13 +20,13 @@ example {n : Cde.Dim} {r : Cde.Region} : ¬ Cde.IsBase (.ptr (.array n .unit) r)
 -- A freshly allocated cell's region cannot appear in the result of its binder.
 example (C : Cde) : C.Stm Unit .u32 := by
   fail_if_success
-    have escaped : C.Stm Unit (.ptr .u32 (.local .u32 .root)) :=
+    have escaped : C.Stm Unit (.ptr .u32 (.local .u32 .closed)) :=
       C.newRef (C.u32 0) fun p => C.ret p
   exact C.ret (C.u32 0)
 
 -- A pointer to an enclosing local survives a shorter-lived inner cell.
 example (C : Cde) (x : C.Local (UInt32 × Unit) .u32) :
-    C.Stm (UInt32 × Unit) (.ptr .u32 (.local .u32 .root)) :=
+    C.Stm (UInt32 × Unit) (.ptr .u32 (.local .u32 .closed)) :=
   let p := C.addr x
   C.newRef (C.u32 1) fun _ => C.ret (C.weaken p)
 
@@ -87,6 +87,39 @@ example (env : Cde.Dim.Env) (k : Nat) :
       .error .outOfBounds := by simp
 
 private abbrev RowPtr (width : Cde.Dim) := Cde.Ty.ptr (.array width .u32) .root
+
+/-- Store through one input pointer and read the same cell through a fresh lookup. -/
+private def writeRoot : Cde.PairKernel (.ptr .u32 .root) := fun C {_ _} left right =>
+  C.letL (C.getAtIndex left (C.index 0)) fun dest =>
+    let value := C.add (C.load (C.getAtIndex right (C.index 0))) (C.u32 7)
+    C.seq (C.store dest value) (C.ret (C.load (C.getAtIndex left (C.index 0))))
+
+example {memory : Type} (dest src : Cde.Location memory UInt32) (initial : memory) :
+    writeRoot (Semantics.backendWith (fun _ => 1) memory) (n := .param 0) (m := .param 1)
+      (fun _ => .ok #v[dest]) (fun _ => .ok #v[src]) initial =
+        .ok (src.get initial + 7, dest.set (src.get initial + 7) initial) := by
+  let value := src.get initial + 7
+  change Except.ok (dest.get (dest.set value initial), dest.set value initial) = _
+  rw [dest.get_set]
+
+-- Both inputs alias the same external cell. Its original value is read before the write.
+example (x : UInt32) :
+    let C := Semantics.checkedBackend 0 UInt32
+    let cell : Cde.Location UInt32 UInt32 := { get := id, set := fun value _ => value }
+    Semantics.executeWith (fun _ => 0) (u := .u32) (writeRoot C (n := 1) (m := 1)
+      (fun _ => .ok #v[cell]) (fun _ => .ok #v[cell])) x = .ok (x + 7) := by rfl'
+
+private def checkRoot (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) :
+    IO Nat := do
+  let word := CCall.InputElement.pointer .u32
+  let c ← CCall.compileIndexedPairSources dir mode word word .u32 0
+    #[("write_root", CCde.renderPair "write_root" writeRoot)]
+  let prop : Differential (UInt32 × UInt32) UInt32 (CCall.IndexedPairArgs UInt32 UInt32 0) UInt32 := {
+    spec := fun (_, rhs) => rhs + 7
+    adapter := ⟨fun (lhs, rhs) => ⟨⟨0, #[lhs], #[rhs]⟩, #v[]⟩, .ok⟩
+    invokeMany := c.invokeMany }
+  let report ← prop.run config #[(41, 0), (0, 0xffffffff), (7, 7)]
+  checkReport "write_root" c (CCall.encodeIndexedPairs word word) mode config prop report
 
 /-- The row length is a procedure parameter throughout all three local declarations. -/
 private def rowPointerLocals (width : Cde.Dim) : Cde.PairKernel (RowPtr width) := fun C {_ _} xs _ =>
@@ -364,10 +397,11 @@ private def checkRows (dir : System.FilePath) (mode : CCall.CompilerMode) (confi
 
 def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) : IO Nat := do
   checkMemoryDeclarations mode
+  let root ← checkRoot dir mode config
   let rows ← checkRows dir mode config
   let matrix ← checkMatrix dir mode config
   let fixed ← checkInline dir mode config
   let ragged ← checkRagged dir mode config
-  return rows + matrix + fixed + ragged + (← checkRetarget dir mode config)
+  return root + rows + matrix + fixed + ragged + (← checkRetarget dir mode config)
 
 end LeanGenTests.Memory

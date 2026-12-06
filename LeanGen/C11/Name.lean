@@ -9,7 +9,7 @@ def usableIdentifier (name : String) : Bool :=
     "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
     "union", "unsigned", "void", "volatile", "while"]
   let reserved := ["size_t", "ptrdiff_t", "max_align_t", "wchar_t", "intptr_t", "uintptr_t",
-    "intmax_t", "uintmax_t", "memcpy", "abort", "offsetof", "NULL", "SIZE_MAX", "CHAR_BIT",
+    "intmax_t", "uintmax_t", "memcpy", "abort", "offsetof", "NULL", "SIZE_MAX", "CHAR_BIT", "DECIMAL_DIG",
     "div_t", "ldiv_t", "lldiv_t", "MB_LEN_MAX", "MB_CUR_MAX", "RAND_MAX", "EXIT_SUCCESS", "EXIT_FAILURE"]
   let prefixes := ["lean_gen_", "LEAN_GEN_", "FLT_", "DBL_", "LDBL_"]
   let intMacro := (name.startsWith "INT" || name.startsWith "UINT") &&

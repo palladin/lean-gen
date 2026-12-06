@@ -76,6 +76,53 @@ private def checkedStore (C : CdeTop) (element : Bool) : C.Module (CdeTop.Ref C 
 example (element : Bool) : ((Semantics.runModule (fun C => checkedStore C element)).map (·.symbol 1)) =
     .ok (.error .outOfBounds) := by cases element <;> rfl'
 
+/-- At one, the first operand faults and the second would run forever. -/
+private def ordered (C : CdeTop) (comparison : Bool) : C.Module (CdeTop.Ref C [.base .u8] .u32) := do
+  let first ← C.define "first_arg" <| C.argBase (k := .u8) "x" fun x =>
+    C.procBody (C.ret (C.check (C.equal x (C.lit 0)) (C.u32 3)))
+  let second ← C.define "second_arg" (loopProc C)
+  let add ← C.define "combine" <| C.argBase (k := .u32) "a" fun a => C.argBase "b" fun b =>
+    C.procBody (C.ret (C.add a b))
+  C.define "order_probe" <| C.argBase "x" fun x =>
+    let a := first x
+    let b := second x
+    C.procBody (C.ret (if comparison then C.cond (C.lt a b) (C.u32 10) (C.u32 0) else add a b))
+
+example (comparison : Bool) : ((Semantics.runModule (fun C => ordered C comparison)).map (·.symbol 1)) =
+    .ok (.error .outOfBounds) := by cases comparison <;> rfl'
+
+/-- Clang's Windows x64 target evaluates nested C call arguments right to left.
+Inspect calls in the entry block even when the host uses the other order. -/
+private def checkWindowsOrder : IO Unit := do
+  let cc := (← IO.getEnv "CC").getD "cc"
+  unless (← IO.Process.output {cmd := cc, args := #["--version"]}).stdout.contains "clang" do return
+  IO.FS.withTempDir fun dir => do
+    IO.FS.writeFile (dir / "stdlib.h") "_Noreturn void abort(void);\n"
+    for comparison in [false, true] do
+      let src := CCde.preamble ++ (← IO.ofExcept (CCde.ppModule (ordered CCde.top comparison)))
+      let out ← IO.Process.output {cmd := cc, args := #["-target", "x86_64-pc-windows-msvc", "-ffreestanding",
+        "-std=c11", "-I", dir.toString, "-O0", "-S", "-emit-llvm", "-x", "c", "-", "-o", "-"]} (some src)
+      unless out.exitCode == 0 do throw (IO.userError out.stderr)
+      let entry := ((out.stdout.splitOn "@order_probe(").getLast! |>.splitOn "\n}").head!
+      let [before, after] := entry.splitOn "@first_arg(" | throw (IO.userError "Missing first operand")
+      unless !before.contains "@second_arg(" && after.contains "@second_arg(" do
+        throw (IO.userError s!"Incorrect operand order in Windows x64 output:\n{entry}")
+
+/-- The guard rereads a mutable counter. Skipped operands and branches would fault. -/
+private def guardedCalls (C : CdeTop) : C.Module (CdeTop.Ref C [.base .u32] .u32) := do
+  let observe ← C.define "observe" <| C.argBase (k := .u32) "x" fun x => C.procBody (C.ret x)
+  C.define "guarded_calls" <| C.argBase "n" fun n => C.procBody <|
+    C.newRef n fun remaining => C.newRef (C.u32 0) fun visits =>
+      let remaining := C.weaken remaining
+      let n := C.load remaining
+      let count := C.load visits
+      let underLimit := C.lt count (C.u32 3)
+      let condition := C.and underLimit (C.gt (observe (C.check underLimit n)) (C.u32 0))
+      let step := C.seq (C.store remaining (C.sub n (C.u32 1))) (C.store visits (C.add count (C.u32 1)))
+      let failed := C.check (C.lt count count) (C.u32 99)
+      let done_ := C.or (C.equal count count) (C.equal failed (C.u32 0))
+      C.seq (C.while_ condition step) (C.ret (C.cond done_ count failed))
+
 /-- The semantic proof supplies the divergent input. Bound the executable observation
 with a child process and reap it even when the regression fails. -/
 private def checkCycle {α : Type} (compiled : CCall.Compiled α UInt32) (encode : Array α → String)
@@ -94,6 +141,17 @@ def check (dir : System.FilePath) (mode : CCall.CompilerMode) : IO Nat := do
   let indirect ← CCall.compileModule dir mode (caller CCde.top)
   let scalar c := checkCycle c (CCall.encodeProc [.base .u8]) #[0, 2, 254] 1
   let mut count := (← scalar direct 7) + (← scalar indirect 17)
+  for comparison in [false, true] do
+    let target ← CCall.compileModule dir mode (ordered CCde.top comparison)
+    unless (← target.invokeMany #[0]) == #[10] do throw (IO.userError "Incorrect ordered call result")
+    checkRejected target (CCall.encodeProc [.base .u8]) "left-fault-before-right-loop" 1
+    count := count + 2
+  if mode.name == "O2" then checkWindowsOrder
+  let guarded ← CCall.compileModule dir mode (guardedCalls CCde.top)
+  let inputs := #[0, 1, 2, 3, 10, 0xffffffff]
+  unless (← guarded.invokeMany inputs) == inputs.map (min · 3) do
+    throw (IO.userError "Incorrect condition evaluation in guarded_calls")
+  count := count + inputs.size
   for element in [false, true] do
     let store ← CCall.compileModule dir mode (checkedStore CCde.top element)
     unless (← store.invokeMany #[0]) == #[7] do throw (IO.userError "Incorrect value in checked store")

@@ -12,14 +12,14 @@ namespace LeanGen.Examples.Strymonas.Benchmarks
 open Semantics (backend)
 
 private abbrev here (home : Cde.Region) (t : Cde.Ty) : backend.Local (t.denote × home.denote) t :=
-  ⟨.local t home, .here, fun _ => .ok ⟨Prod.fst, fun v s => (v, s.2)⟩⟩
+  ⟨.local t home, .here, fun _ => .ok Cde.Location.fst⟩
 
 private abbrev outer {t : Cde.Ty} {σ τ : Type} (loc : backend.Local σ t) :
     backend.Local (τ × σ) t := backend.weakenLocal loc
 
-private abbrev total := here .root .u32
+private abbrev total := here .closed .u32
 private abbrev cursorRegion : Nat → Cde.Region
-  | 0 => .local .u32 .root
+  | 0 => .local .u32 .closed
   | n + 1 => .local .index (cursorRegion n)
 private abbrev cursor (n : Nat) := here (cursorRegion n) .index
 

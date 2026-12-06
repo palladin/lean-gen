@@ -24,8 +24,12 @@ inductive Fault where
   | diverged
   deriving BEq, Repr, DecidableEq
 
-abbrev ExpIn (env : Cde.Dim.Env) (σ : Type) (t : Cde.Ty) := σ → Except Fault (t.denoteIn env)
-abbrev StmIn (env : Cde.Dim.Env) (σ : Type) (t : Cde.Ty) := σ → Except Fault (t.denoteIn env × σ)
+abbrev ExpWith (env : Cde.Dim.Env) (memory σ : Type) (t : Cde.Ty) :=
+  σ → Except Fault (t.denoteWith (.ofEnv env memory))
+abbrev StmWith (env : Cde.Dim.Env) (memory σ : Type) (t : Cde.Ty) :=
+  σ → Except Fault (t.denoteWith (.ofEnv env memory) × σ)
+abbrev ExpIn (env : Cde.Dim.Env) := ExpWith env Unit
+abbrev StmIn (env : Cde.Dim.Env) := StmWith env Unit
 abbrev Exp := ExpIn (fun _ => 0)
 abbrev Stm := StmIn (fun _ => 0)
 
@@ -109,7 +113,8 @@ abbrev scalarNum (k : Cde.Scalar) : Cde.Num Cde.Ty.denote k :=
   | .int .i8 | .int .i16 | .int .i32 | .int .i64
   | .f32 | .f64 => nativeNum _
 
-private abbrev evalNum (env : Cde.Dim.Env) {σ : Type} (k : Cde.Scalar) : Cde.Num (ExpIn env σ) k where
+private abbrev evalNum (env : Cde.Dim.Env) (memory : Type) {σ : Type} (k : Cde.Scalar) :
+    Cde.Num (ExpWith env memory σ) k where
   lit x _ := .ok x
   neg x s := do return (scalarNum k).neg (← x s)
   add x y s := do return (scalarNum k).add (← x s) (← y s)
@@ -124,7 +129,8 @@ private abbrev evalNum (env : Cde.Dim.Env) {σ : Type} (k : Cde.Scalar) : Cde.Nu
   | .reject => if value ≤ limit then .ok value else .error .outOfBounds
   | .clamp => .ok (min value limit)
 
-private abbrev evalSizes (env : Cde.Dim.Env) {σ : Type} : Cde.SizeOps (ExpIn env σ) where
+private abbrev evalSizes (env : Cde.Dim.Env) (memory : Type) {σ : Type} :
+    Cde.SizeOps (ExpWith env memory σ) where
   add x y limit overflow s := do boundedSize ((← x s) + (← y s)) (← limit s) overflow
   distance start stop s := do
     let lo ← start s
@@ -143,8 +149,8 @@ abbrev readElement (value : Option α) : Except Fault α :=
   value.elim (.error .outOfBounds) .ok
 
 /-- Evaluate aggregate initializer leaves in row-major order. -/
-def evalInitializer {env : Cde.Dim.Env} {u : Cde.Ty} (s : σ) :
-    Cde.Initializer (ExpIn env σ) u → Except Fault (u.denoteIn env)
+def evalInitializer {env : Cde.Dim.Env} {memory : Type} {u : Cde.Ty} (s : σ) :
+    Cde.Initializer (ExpWith env memory σ) u → Except Fault (u.denoteWith (.ofEnv env memory))
   | @Cde.Initializer.value _ _ _ x => x s
   | .array elements => Vector.ofFnM fun i => evalInitializer s (elements i)
 
@@ -153,15 +159,16 @@ def elementLocation {n : Nat} (array : Location σ (Vector α n)) (i : Fin n) :
     Location σ α where
   get s := (array.get s)[i]
   set x s := array.set ((array.get s).set i x) s
+  get_set x s := by simp [array.get_set]
 
 /-- Both evaluators use the same expression, binding, array, and state semantics. -/
-private abbrev evaluator (env : Cde.Dim.Env)
+private abbrev evaluator (env : Cde.Dim.Env) (memory : Type)
     (runWhile : {τ : Type} → Exp τ .bool → Stm τ .unit → Stm τ .unit) : Cde where
-  dimTypes := .ofEnv env
-  Exp := ExpIn env
-  Stm := StmIn env
-  num k {_} := evalNum env k
-  sizeOps {_} := evalSizes env
+  dimTypes := .ofEnv env memory
+  Exp := ExpWith env memory
+  Stm := StmWith env memory
+  num k {_} := evalNum env memory k
+  sizeOps {_} := evalSizes env memory
   convert src dst x s := x s |> Functor.map (src.convert dst)
   modConst x n _ := fun s => do return (← x s) % n
   logAnd x y := fun s => do return (← x s) &&& (← y s)
@@ -178,7 +185,8 @@ private abbrev evaluator (env : Cde.Dim.Env)
     if h : i < n.eval env then body (fun _ => .ok ⟨i, h⟩) state else throw .outOfBounds) 0 (n.eval env) s
   arrayGet' xs i := fun s => do return (← xs s)[← i s]
   borrow {_ t _} path here p := fun s => do
-    return cast (congrArg (fun σ => Location σ (t.denoteIn env)) here.denotes.symm) (path.location (← p s))
+    let α := t.denoteWith (.ofEnv env memory)
+    return cast (congrArg (fun σ => Location σ α) here.denotes.symm) (path.location (← p s))
   load p := fun s => do return (Cde.Suffix.location inferInstance (← p s)).get s
   store p x := fun s => do return ((), (Cde.Suffix.location inferInstance (← p s)).set (← x s) s)
   elementAddr p i := fun s => do return elementLocation (← p s) (← i s)
@@ -193,15 +201,17 @@ private abbrev evaluator (env : Cde.Dim.Env)
     body (fun _ => .ok v) s
   newRef {_ t _} _ _ _ r initial body := fun s => do
     let v ← initial s
-    let loc : Location _ (t.denoteIn env) := ⟨Prod.fst, fun x state => (x, state.2)⟩
+    let α := t.denoteWith (.ofEnv env memory)
+    let loc : Location _ α := Cde.Location.fst
     let (result, (_, outer)) ← body (fun _ => .ok (cast
-      (congrArg (fun σ => Location σ (t.denoteIn env)) r.denotes.symm) loc)) (v, s)
+      (congrArg (fun σ => Location σ α) r.denotes.symm) loc)) (v, s)
     return (result, outer)
   newArray {_ t _ n} _ _ _ r _ initial body := fun s => do
     let v ← evalInitializer s initial
-    let loc : Location _ (Vector (t.denoteIn env) n) := ⟨Prod.fst, fun x state => (x, state.2)⟩
+    let α := Vector (t.denoteWith (.ofEnv env memory)) n
+    let loc : Location _ α := Cde.Location.fst
     let (result, (_, outer)) ← body (fun _ => .ok (cast
-      (congrArg (fun σ => Location σ (Vector (t.denoteIn env) n)) r.denotes.symm) loc)) (v, s)
+      (congrArg (fun σ => Location σ α) r.denotes.symm) loc)) (v, s)
     return (result, outer)
   weaken value := fun s => value s.2
   for_ lower upper body := fun s => do
@@ -211,9 +221,9 @@ private abbrev evaluator (env : Cde.Dim.Env)
   while_ := runWhile
   ret value := fun s => do return (← value s, s)
 
-/-- Unbounded interpretation used by the equivalence theorems. A successful result
-includes termination and valid reads. -/
-abbrev backendWith (env : Cde.Dim.Env) : Cde := evaluator env whileLoop
+/-- Unbounded interpretation. For pointer-bearing inputs, supply the type of the caller's
+store and apply the kernel statement to its initial value to obtain both result and final store. -/
+abbrev backendWith (env : Cde.Dim.Env) (memory : Type := Unit) : Cde := evaluator env memory whileLoop
 abbrev backend : Cde := backendWith (fun _ => 0)
 
 /-- Embed a native array as an expression with its exact size. -/
@@ -365,15 +375,17 @@ private def checkedWhile (condition : Exp σ .bool) (body : Stm σ .unit) : Nat 
 
 /-- Diagnostic interpretation. Each while-loop invocation may enter its body up to
 `fuel` times. Bounds errors propagate through nested statements independently of timeout. -/
-abbrev checkedBackend (fuel : Nat) : Cde :=
-  evaluator (fun _ => 0) (fun condition body => checkedWhile condition body fuel)
+abbrev checkedBackend (fuel : Nat) (memory : Type := Unit) (env : Cde.Dim.Env := fun _ => 0) : Cde :=
+  evaluator env memory (fun condition body => checkedWhile condition body fuel)
 
 /-- Run a closed statement and return its value or its first fault. -/
 def execute (program : Stm Unit t) : Except Fault t.denote :=
   program () |> Functor.map Prod.fst
 
-def executeWith (env : Cde.Dim.Env) {u : Cde.Ty} (program : StmIn env Unit u) :
-    Except Fault (u.denoteIn env) := (program ()).map Prod.fst
+/-- Run with the supplied dimensions and caller store. Closed kernels start with the empty stack. -/
+def executeWith (env : Cde.Dim.Env) {u : Cde.Ty} {memory : Type}
+    (program : StmWith env memory memory u) (initial : memory := by exact ()) :
+    Except Fault (u.denoteWith (.ofEnv env memory)) := (program initial).map Prod.fst
 
 /-- A reusable loop rule: a successful indexed body implements a pure fold.
 The premise covers reads only when the corresponding element exists. -/
@@ -430,10 +442,10 @@ private theorem sameLocation {α a b : Type} (eq : a = b) (x : Location b α) :
 theorem withAccumulator_eq_ok [Cde.ByValue t] [Cde.Live σ backend.dimTypes t] [Cde.RegionOf backend.dimTypes (t.denote × σ)] (initial : t.denote)
     (body : Cde.Local backend (t.denote × σ) t → Stm (t.denote × σ) .unit)
     (s s' : σ) (result : t.denote)
-    (hbody : body (localOf ⟨Prod.fst, fun value state => (value, state.2)⟩)
+    (hbody : body (localOf Cde.Location.fst)
       (initial, s) = .ok ((), (result, s'))) :
     backend.withAccumulator (t := t) (fun _ => .ok initial) body s = .ok (result, s') := by
-  let loc : Location (t.denote × σ) t.denote := ⟨Prod.fst, fun v st => (v, st.2)⟩
+  let loc : Location (t.denote × σ) t.denote := Cde.Location.fst
   change (do
     let out ← (do
       let step ← body (localOf loc) (initial, s)

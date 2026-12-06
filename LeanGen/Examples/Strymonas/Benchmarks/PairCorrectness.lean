@@ -63,7 +63,7 @@ private theorem sumIndices_correct (values : List UInt32) (count : backend.Exp A
   unfold Semantics.execute
   rw [Semantics.withAccumulator_eq_ok (t := .u32) 0 _ () () (Spec.sum values) ?_]
   · rfl
-  let loc : backend.Local Acc .u32 := Semantics.localOf ⟨Prod.fst, fun v s => (v, s.2)⟩
+  let loc : backend.Local Acc .u32 := Semantics.localOf Cde.Location.fst
   let body := fun i => backend.addAssign loc (value (fun _ => .ok i))
   change (count (0, ()) >>= fun n => Semantics.loop body 0 (n - 0) (0, ())) = _
   rw [hlen]
@@ -86,7 +86,7 @@ private theorem sumRows_correct (xs ys : List UInt32) (f : UInt32 → UInt32 →
   rw [Semantics.withAccumulator_eq_ok (t := .u32) 0 _ () () (xs |>.foldl row 0) ?_]
   · simp [row, rows, Spec.sum, List.foldl_flatMap, List.foldl_map]
   let update := fun (s : Acc) x => (row s.1 x, s.2)
-  let loc : backend.Local Acc .u32 := Semantics.localOf ⟨Prod.fst, fun v s => (v, s.2)⟩
+  let loc : backend.Local Acc .u32 := Semantics.localOf Cde.Location.fst
   let step := fun x y => backend.addAssign loc (op x y)
   have outer := Semantics.forArray_eq_foldl (t := .u32) xs.toArray
     (fun x => backend.forArray (Semantics.array (t := .u32) ys.toArray) (step x)) update ?_ (0, ())

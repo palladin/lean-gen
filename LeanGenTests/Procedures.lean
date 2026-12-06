@@ -51,6 +51,12 @@ private def foreignCaller : Except String String := do
 #guard !(CCde.ppProc "" (Kernel.square CCde.top)).isOk
 #guard !(CCde.ppProc "return" (Kernel.square CCde.top)).isOk
 #guard !(CCde.ppProc "PTRDIFF_MAX" (Kernel.square CCde.top)).isOk
+
+private def floatEcho (C : CdeTop) : C.Proc [.base .f64] .f64 :=
+  C.argBase "DECIMAL_DIG" fun x => C.procBody (C.ret x)
+
+#guard !(CCde.ppProc "DECIMAL_DIG" (floatEcho CCde.top)).isOk
+#guard !(Semantics.runProc "DECIMAL_DIG" floatEcho).isOk
 #guard !(CCde.ppProc "bad_capture" <| CCde.top.argArray (k := .u32) "xs" fun _ =>
   CCde.top.procBody (CCde.top.ret (CCde.top.getAtIndex CCde.input (CCde.top.index 0)))).isOk
 
@@ -218,6 +224,15 @@ private def rawExport (C : CdeTop) (outside : Bool) : C.Module (C.Symbol [] .u32
   let f ← if outside then wrongExport C else C.define "chosen" (C.procBody (C.ret (C.u32 1)))
   return f.symbol
 
+private def entryExport (C : CdeTop) (name : String) (outside : Bool) : C.Module (CdeTop.Entry C.Symbol) := do
+  return ⟨name, ← rawExport C outside⟩
+
+#guard !(Semantics.runModule (fun C => entryExport C "chosen" true)).isOk
+#guard !(CCde.ppModule (some <$> entryExport CCde.top "chosen" true)).isOk
+#guard !(CCde.ppModule (entryExport CCde.top "other" false)).isOk
+#guard (CCde.ppModule (entryExport CCde.top "chosen" false)).isOk
+#guard (Semantics.runModule (fun C => entryExport C "chosen" false)).isOk
+
 #guard !(Semantics.runModule renamedExport).isOk
 #guard !(CCde.moduleEntry (renamedExport CCde.top)).isOk
 #guard !(Semantics.runModule (fun C => rawExport C true)).isOk
@@ -289,6 +304,10 @@ private def checkCopies (dir : System.FilePath) (mode : CCall.CompilerMode) : IO
 def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) : IO Nat := do
   let cycles ← While.check dir mode
   let copies ← checkCopies dir mode
+  let echo ← CCall.compileProc dir mode "float_echo" (floatEcho CCde.top)
+  let floating := #[0.0, -0.0, 7.5]
+  unless (← echo.invokeMany floating).map Float.toBits == floating.map Float.toBits do
+    throw (IO.userError "Incorrect floating-point identity with a macro parameter hint")
   let entry ← CCall.compileModule dir mode (hostedMain CCde.top)
   unless (← entry.invokeMany #[()]) == #[-513] do
     throw (IO.userError "The compiled main procedure returned the wrong scalar")
@@ -327,6 +346,6 @@ def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configur
       (offset, left.toArray, gain.toUInt32.toFloat32, right_.toArray))
     (#[(0, [], 0, []), (-3, [2, 3], 5, []), (7, [], 2, [0xffffffffffffffff])]
       : Array (Int16 × List UInt64 × UInt8 × List UInt64))
-  return cycles + copies + sq + plus + sum + localArray + slots + probe + lengths + shared + mixedCases
+  return cycles + copies + floating.size + sq + plus + sum + localArray + slots + probe + lengths + shared + mixedCases
 
 end LeanGenTests.Procedures

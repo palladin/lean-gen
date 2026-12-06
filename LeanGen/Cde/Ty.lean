@@ -8,6 +8,12 @@ namespace LeanGen.Cde
 structure Location (σ α : Type) where
   get : σ → α
   set : α → σ → σ
+  get_set : ∀ value state, get (set value state) = value := by intros; rfl
+
+/-- The cell most recently added to a local stack. -/
+abbrev Location.fst {σ α : Type} : Location (α × σ) α where
+  get := Prod.fst
+  set value state := (value, state.2)
 
 /-- An array dimension is fixed by the generator or bound by the procedure signature. -/
 inductive Dim where
@@ -32,9 +38,12 @@ structure Dim.Types where
   Buffer : Dim → Type → Type
   fixedIndex (n : Nat) : Index (.fixed n) = Fin n
   fixedBuffer (n : Nat) (α : Type) : Buffer (.fixed n) α = Vector α n
+  /-- Caller-owned storage for pointers supplied to a raw kernel. -/
+  Memory : Type := Unit
 
 /-- Interpret scope types in one invocation's dimension environment. -/
-abbrev Dim.Types.ofEnv (env : Dim.Env) : Dim.Types where
+abbrev Dim.Types.ofEnv (env : Dim.Env) (memory : Type := Unit) : Dim.Types where
+  Memory := memory
   Index n := Fin (n.eval env)
   Buffer n α := Vector α (n.eval env)
   fixedIndex _ := rfl
@@ -56,7 +65,10 @@ mutual
 
   /-- The object locals available when taking an address. Regions erase on emission. -/
   inductive Region where
+    /-- The caller's writable storage. -/
     | root
+    /-- The empty local stack of a kernel with value-only inputs. -/
+    | closed
     | local (cell : Ty) (parent : Region)
     deriving DecidableEq
 end
@@ -72,7 +84,8 @@ mutual
     | .array n t => types.Buffer n (t.denoteWith types)
 
   abbrev Region.denoteWith (types : Dim.Types) : Region → Type
-    | .root => Unit
+    | .root => types.Memory
+    | .closed => Unit
     | .local t r => t.denoteWith types × r.denoteWith types
 end
 
@@ -83,6 +96,12 @@ abbrev Ty.denote := Ty.denoteIn (fun _ => 0)
 abbrev Region.denote := Region.denoteIn (fun _ => 0)
 
 namespace Ty
+
+/-- Pointer-bearing inputs run in the pointee's home region. Scalar buffers use the empty stack. -/
+abbrev inputScope (types : Dim.Types) : Ty → Type
+  | .ptr _ r => r.denoteWith types
+  | .array _ t => inputScope types t
+  | _ => Unit
 
 @[match_pattern] abbrev u8 := scalar .u8
 @[match_pattern] abbrev u16 := scalar .u16
@@ -141,7 +160,7 @@ def Suffix.location {home σ α : Type} (path : Suffix home σ)
   | .here => loc
   | @Suffix.under _ _ _ parent =>
     let outer := parent.location loc
-    ⟨fun s => outer.get s.2, fun v s => (s.1, outer.set v s.2)⟩
+    ⟨fun s => outer.get s.2, fun v s => (s.1, outer.set v s.2), fun v s => outer.get_set v s.2⟩
 
 /-- A result can cross a binder only when its borrowed addresses are live outside it. -/
 class inductive Live (σ : Type) (types : Dim.Types) : Ty → Prop
@@ -178,7 +197,8 @@ variable {types : Dim.Types}
 
 @[reducible] instance (r : Region) : RegionOf types (r.denoteWith types) := ⟨r, rfl⟩
 @[reducible] instance (t : Ty) : ObjectOf types (t.denoteWith types) := ⟨t, rfl⟩
-@[reducible] instance : RegionOf types Unit := ⟨.root, rfl⟩
+@[reducible] instance : RegionOf types Unit := ⟨.closed, rfl⟩
+@[reducible] instance : RegionOf types types.Memory := ⟨.root, rfl⟩
 @[reducible] instance {α σ : Type} [a : ObjectOf types α] [r : RegionOf types σ] : RegionOf types (α × σ) :=
   ⟨.local a.ty r.region, by simp only [Region.denoteWith, a.denotes, r.denotes]⟩
 

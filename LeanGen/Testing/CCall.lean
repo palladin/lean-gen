@@ -69,22 +69,25 @@ def encodeIndexed (k : Cde.Scalar) {count : Nat} (args : Array (IndexedArgs k.de
 /-- Array elements supported by the C transport. A target index travels as a native size_t. -/
 inductive InputElement where
   | scalar (kind : Cde.Scalar)
+  /-- Each supplied scalar initializes a writable cell. The read-only table holds its address. -/
+  | pointer (kind : Cde.Scalar)
   | index
 
 abbrev InputElement.ty : InputElement → Cde.Ty
   | .scalar k => .scalar k
+  | .pointer k => .ptr (.scalar k) .root
   | .index => .index
 
 instance (e : InputElement) : Cde.IsBase e.ty := by
   cases e <;> infer_instance
 
 abbrev InputElement.native : InputElement → Type
-  | .scalar k => k.denote
+  | .scalar k | .pointer k => k.denote
   | .index => USize
 
 private def InputElement.encode (e : InputElement) : e.native → String :=
   match e with
-  | .scalar k => toString ∘ k.toBits
+  | .scalar k | .pointer k => toString ∘ k.toBits
   | .index => toString ∘ USize.toNat
 
 def encodeIndexedPairs (l r : InputElement) {count : Nat}
@@ -129,20 +132,26 @@ private def parameter (name : String) (k : Cde.Scalar) : Parameter :=
 
 private def Parameter.reader (p : Parameter) : String :=
   let structName := s!"struct input_{p.name}"
+  let (storage, allocate, writeCell) := match p.element with
+    | .pointer k =>
+      (s!" {CCde.scalarName (.scalar k)} *cells;",
+        "  a->cells = calloc(a->n ? a->n : 1, sizeof *a->cells);\n  if (!a->cells) return 5;\n",
+        "    a->data[i] = &a->cells[i];\n    memcpy(a->data[i], &value, sizeof value);\n")
+    | _ => ("", "", "    memcpy(&a->data[i], &value, sizeof value);\n")
   let readElement := match p.element with
     | .index => "    if (fscanf(cases, \"%zu\", &a->data[i]) != 1) return 6;\n"
-    | .scalar k =>
-      s!"    uint{k.width}_t bits;\n    {p.typeName} value;\n" ++
+    | .scalar k | .pointer k =>
+      s!"    uint{k.width}_t bits;\n    {CCde.scalarName (.scalar k)} value;\n" ++
       "    _Static_assert(sizeof bits == sizeof value, \"scalar width\");\n" ++
       s!"    if (fscanf(cases, \"%\" SCNu{k.width}, &bits) != 1) return 6;\n" ++
-      "    memcpy(&value, &bits, sizeof value);\n    memcpy(&a->data[i], &value, sizeof value);\n"
-  s!"{structName} \{ size_t n; {p.typeName} *data, *saved; };\n" ++
+      "    memcpy(&value, &bits, sizeof value);\n" ++ writeCell
+  s!"{structName} \{ size_t n; {p.typeName} *data; {p.typeName} *saved;{storage} };\n" ++
   s!"static int lean_gen_read_{p.name}(FILE *cases, {structName} *a) \{\n" ++
   "  if (fscanf(cases, \"%zu\", &a->n) != 1) return 8;\n" ++
   "  if (a->n > 1000000 || a->n > SIZE_MAX / sizeof *a->data) return 4;\n" ++
   "  size_t bytes = (a->n ? a->n : 1) * sizeof *a->data;\n" ++
   "  a->data = malloc(bytes); a->saved = malloc(bytes);\n" ++
-  "  if (!a->data || !a->saved) return 5;\n" ++
+  "  if (!a->data || !a->saved) return 5;\n" ++ allocate ++
   "  for (size_t i = 0; i < a->n; ++i) {\n" ++ readElement ++ "  }\n" ++
   "  memcpy(a->saved, a->data, a->n * sizeof *a->data);\n  return 0;\n}\n"
 
@@ -152,7 +161,7 @@ private inductive Argument where
   | index (name : String)
 
 private def Argument.signature : Argument → String
-  | .buffer p => s!"size_t, const {p.typeName} *"
+  | .buffer p => s!"size_t, {CCde.declaration p.element.ty "*" true}"
   | .scalar _ k => CCde.scalarName (.scalar k)
   | .index _ => "size_t"
 
@@ -190,7 +199,9 @@ private def driverSource (result : Cde.Scalar) (args : List Argument) (names : A
   let buffers := args.filterMap fun | .buffer p => some p | _ => none
   let check := buffers |>.map (fun ⟨p, _⟩ =>
     s!"  if (memcmp({p}.data, {p}.saved, {p}.n * sizeof *{p}.data)) err = 7;\n") |> String.join
-  let release := buffers |>.map (fun p => s!"  free({p.name}.data); free({p.name}.saved);\n") |> String.join
+  let release := buffers |>.map (fun p =>
+    let cells := if p.element matches .pointer _ then s!" free({p.name}.cells);" else ""
+    s!"  free({p.name}.data); free({p.name}.saved);{cells}\n") |> String.join
   let t := CCde.scalarName (.scalar result)
   let table := s!"{t} (*const lean_gen_kernels[{names.size}])({signature})"
   let runner :=

@@ -18,6 +18,7 @@ private structure RenderState where
   dimensions : Array String := #[]
   largestIndex : Nat := 0
   reads : Std.HashSet String := {}
+  statements : Array String := #[]
 
 private abbrev Code := StateM RenderState String
 
@@ -107,7 +108,7 @@ private def rawExp {σ : Type} {t : Cde.Ty} [Cde.IsBase t] (src : Code) : Emitte
 
 /-- A C statement with its object scope and result type. -/
 private structure EmittedStm (σ : Type) (t : Cde.Ty) where
-  code : Code
+  render : Code
 
 /-- The element type and C names of an array parameter and its length. -/
 private structure ArrayParam where
@@ -182,6 +183,43 @@ private def indent (s : String) : String :=
     |>.splitOn "\n"
     |>.map ("  " ++ ·)
     |> String.intercalate "\n"
+
+/-- Evaluate an expression's statements at its use site, in emission order. -/
+private def emitStatement (stmt : String) : StateM RenderState Unit :=
+  modify fun s => { s with statements := s.statements.push stmt }
+
+/-- Isolate a statement block while retaining its fresh names, reads and helper definitions. -/
+private def block {α : Type} (action : StateM RenderState α) : StateM RenderState (String × α) := do
+  let outer ← modifyGet fun s => (s.statements, { s with statements := #[] })
+  let result ← action
+  let stmts ← modifyGet fun s => (s.statements, { s with statements := outer })
+  return (String.intercalate "\n" stmts.toList, result)
+
+private def EmittedStm.code {σ : Type} {t : Cde.Ty} (stmt : EmittedStm σ t) : Code := do
+  let (before, body) ← block stmt.render
+  return lines [before, body]
+
+/-- Finish a potentially faulting or divergent operation before rendering the next operand. -/
+private def bindValue (t : Cde.Ty) [Cde.IsBase t] (value : String) : StateM RenderState CExpr := do
+  let name ← fresh "value"
+  let decl := declaration t name true (← get).dimensions
+  emitStatement s!"{decl} = {value};"
+  return .bound name
+
+private def conditional {σ : Type} {t : Cde.Ty} (p : EmittedExp σ .bool)
+    (yes no : EmittedExp σ t) (inlineCode : String → String → String → String) : EmittedExp σ t :=
+  haveI := yes.isBase
+  ⟨do
+    let test ← p.code
+    let (ys, y) ← block yes.code
+    let (ns, n) ← block no.code
+    if ys.isEmpty && ns.isEmpty then return .raw (inlineCode test y n)
+    let name ← fresh "choice"
+    emitStatement (declaration t name (dims := (← get).dimensions) ++ ";")
+    let thenBody := lines [ys, s!"{name} = {y};"]
+    let elseBody := lines [ns, s!"{name} = {n};"]
+    emitStatement s!"if ({test}) \{\n{indent thenBody}\n} else \{\n{indent elseBody}\n}"
+    return .bound name⟩
 
 /-- In C11 a dynamic loop test permits assuming that the loop terminates, even
 when its body calls a divergent procedure. Check the bound inside a constant loop. -/
@@ -299,7 +337,7 @@ private def checkBound (index extent : String) : Code := do
   return s!"{f}({index}, {extent})"
 
 private def boundedSize {σ : Type} (op test result : String)
-    (x y limit : EmittedExp σ .index) (overflow : Cde.SizeOverflow) : EmittedExp σ .index := rawExp do
+    (x y limit : EmittedExp σ .index) (overflow : Cde.SizeOverflow) : EmittedExp σ .index := ⟨do
   let (suffix, onOverflow) ← match overflow with
     | .reject => do
       let _ ← definition "include_stdlib" "#include <stdlib.h>"
@@ -307,7 +345,10 @@ private def boundedSize {σ : Type} (op test result : String)
     | .clamp => pure ("_clamp", "return limit;")
   let f ← helper s!"lean_gen_size_{op}{suffix}" "size_t" "size_t a, size_t b, size_t limit"
     s!"if ({test}) {onOverflow}\nreturn {result};"
-  return s!"{f}({← x.code}, {← y.code}, {← limit.code})"
+  let call := s!"{f}({← x.code}, {← y.code}, {← limit.code})"
+  match overflow with
+  | .reject => bindValue .index call
+  | .clamp => return .raw call⟩
 
 private def comparison {σ : Type} {t : Cde.Ty} [Cde.IsBase t]
     (name op : String) (x y : EmittedExp σ t) : EmittedExp σ .bool :=
@@ -322,11 +363,11 @@ private def comparison {σ : Type} {t : Cde.Ty} [Cde.IsBase t]
 
 private def emitSizes {σ : Type} : Cde.SizeOps (EmittedExp σ) where
   add := boundedSize "add" "a > limit || b > limit - a" "a + b"
-  distance start stop := rawExp do
+  distance start stop := ⟨do
     let _ ← definition "include_stdlib" "#include <stdlib.h>"
     let f ← helper "lean_gen_size_distance" "size_t" "size_t start, size_t stop"
       "if (start > stop) abort();\nreturn stop - start;"
-    return s!"{f}({← start.code}, {← stop.code})"
+    bindValue .index s!"{f}({← start.code}, {← stop.code})"⟩
   mul := boundedSize "mul" "b && a > limit / b" "a * b"
   div x y := rawExp do
     let f ← helper "lean_gen_size_div" "size_t" "size_t a, size_t b" "return b ? a / b : 0;"
@@ -413,20 +454,19 @@ private abbrev emitter : Cde where
   convert := convert
   modConst x n _ := rawExp do return s!"({← x.code} % {n.toNat})"
   logAnd x y := rawExp do return s!"({← x.code} & {← y.code})"
-  and x y := rawExp do return s!"({← x.code} && {← y.code})"
-  or x y := rawExp do return s!"({← x.code} || {← y.code})"
-  cond p yes no :=
-    haveI := yes.isBase
-    rawExp do return s!"(({← p.code}) ? ({← yes.code}) : ({← no.code}))"
+  and x y := conditional x y ⟨pure (.uint 0)⟩ fun p yes _ => s!"({p} && {yes})"
+  or x y := conditional x ⟨pure (.uint 1)⟩ y fun p _ no => s!"({p} || {no})"
+  cond p yes no := conditional p yes no fun test y n => s!"(({test}) ? ({y}) : ({n}))"
   check p x :=
     haveI := x.isBase
-    rawExp do
+    ⟨do
       let _ ← definition "include_stdlib" "#include <stdlib.h>"
       let f ← helper "lean_gen_check" "void" "_Bool ok" "if (!ok) abort();"
-      return s!"({f}({← p.code}), ({← x.code}))"
+      emitStatement s!"{f}({← p.code});"
+      x.value⟩
   dim n := ⟨dimValue n⟩
   fin i := ⟨dimValue (.fixed i.val)⟩
-  checkFin n i := rawExp do checkBound (← i.value).stored (← dimValue n).stored
+  checkFin n i := ⟨do bindValue (.fin n) (← checkBound (← i.value).stored (← dimValue n).stored)⟩
   forFin n body := ⟨do
     let hi ← dimValue n
     let i ← fresh "i"
@@ -461,7 +501,8 @@ private abbrev emitter : Cde where
       -- destination (including its checks) before starting the value to store.
       let name ← fresh "dest"
       let decl := declaration (.ptr t r) name true (← get).dimensions
-      return lines [s!"{decl} = {target.stored};", (← x.value).assignment ("*" ++ name)]⟩
+      emitStatement s!"{decl} = {target.stored};"
+      return (← x.value).assignment ("*" ++ name)⟩
   elementAddr p i :=
     haveI := p.isBase.pointee.element
     ⟨do
@@ -529,11 +570,11 @@ private abbrev emitter : Cde where
     let b ← body ⟨pure (.bound i)⟩ |>.code
     return lines [decls, countedLoop i lo hi b]⟩
   while_ condition body := ⟨do
-    let test ← condition.code
+    let (before, test) ← block condition.code
     let statements ← body.code
     -- An omitted controlling expression is constant under C11 6.8.5. This loop
     -- may diverge even when its only effects are updates to ordinary locals.
-    let iteration := lines [s!"if (!({test})) break;", statements]
+    let iteration := lines [before, s!"if (!({test})) break;", statements]
     return s!"for (;;) \{\n{indent iteration}\n}"⟩
   ret value := ⟨do return s!"return {(← value.value).stored};"⟩
 
@@ -548,14 +589,14 @@ abbrev backend := CdeTop.Link.backend emitter variables
 abbrev Exp := backend.Exp
 abbrev Stm := backend.Stm
 
-private def external {t : Cde.Ty} [Cde.IsBase t] (name : String) (value : StateM RenderState CExpr) :
-    Exp Unit t :=
-  CdeTop.Link.external name (⟨value⟩ : EmittedExp Unit t)
+private def external {σ : Type} {t : Cde.Ty} [Cde.IsBase t] (name : String) (value : StateM RenderState CExpr) :
+    Exp σ t :=
+  CdeTop.Link.external name (⟨value⟩ : EmittedExp σ t)
 
 /-- The array expression for a parameter whose length occupies this ABI slot. -/
 abbrev ArrayArg (slot : Nat) (t : Cde.Ty) := backend.Exp Unit (.array (.param slot) t)
 
-private def ArrayParam.input (p : ArrayParam) (slot : Nat) : ArrayArg slot p.element :=
+private def ArrayParam.input {σ : Type} (p : ArrayParam) (slot : Nat) : Exp σ (.array (.param slot) p.element) :=
   haveI := p.isBase
   external p.data (do
     let name ← readFormal p.data
@@ -614,8 +655,8 @@ private def functionSource (result name signature body : String) (names : List S
     s!"#ifndef LEAN_GEN_DEFINED_{key}\n#define LEAN_GEN_DEFINED_{key}\n{decl}\n#endif\n"
   String.join guards ++ s!"{result} {name}({signature}) \{\n" ++ indent contents ++ "\n}\n"
 
-private def renderFunction {t : Cde.Ty} [Cde.IsBase t] (name : String)
-    (params : List ArrayParam) (program : Stm Unit t)
+private def renderFunction {σ : Type} {t : Cde.Ty} [Cde.IsBase t] (name : String)
+    (params : List ArrayParam) (program : Stm σ t)
     (indices : List String := []) (prepare : Code → Code := id) : String := Id.run do
   unless (C11.validateProcedure name (isNullaryInt32 := false)).isOk do
     return "#error invalid C entry point for an array kernel\n"
@@ -722,8 +763,9 @@ def renderMatrix (element result : Cde.Scalar) (shape : MatrixShape) (name : Str
     let boundRow ← localDecl s!"const size_t {row}" row checkRow boundCol
     return lines [check, boundRow]
 
-private def renderTwo {α β γ : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β] [Cde.IsBase γ] (name : String)
-    (program : ArrayArg 0 α → ArrayArg 1 β → backend.Stm Unit γ) (indices : List String := []) : String :=
+private def renderTwo {σ : Type} {α β γ : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β] [Cde.IsBase γ] (name : String)
+    (program : Exp σ (.array (.param 0) α) → Exp σ (.array (.param 1) β) → Stm σ γ)
+    (indices : List String := []) : String :=
   let needsFlat (slot : Nat) (t : Cde.Ty) := (rowDimensions t).any fun
     | .fixed n => n == 0
     | .param k => k > slot
@@ -787,9 +829,9 @@ private def bindFunction {ps : List CdeTop.Param} {r : Cde.Scalar}
 private def callFunction {σ : Type} {r : Cde.Scalar} (name : String) (ps : List CdeTop.Param)
     (args : List Code) : CdeTop.Call (EmittedExp σ) r ps :=
   match ps with
-  | [] => rawExp do
+  | [] => ⟨do
     let actuals ← args.reverse.mapM id
-    return s!"{name}({String.intercalate ", " actuals})"
+    bindValue (.scalar r) s!"{name}({String.intercalate ", " actuals})"⟩
   | .base _ :: rest => fun x => callFunction name rest (x.code :: args)
   | .array _ :: rest => fun {n} x =>
     callFunction name rest (x.code :: (do return (← dimValue n).stored) :: args)

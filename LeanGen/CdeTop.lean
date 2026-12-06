@@ -125,9 +125,12 @@ class CheckExport (C : CdeTop) (α : Type) where
 
 instance (priority := low) {α : Type} : CheckExport C α := ⟨fun _ _ => pure ()⟩
 
+instance : CheckExport C (Entry (no_index C.Symbol)) where
+  check scope e := unless C.registered scope e.name e.symbol do
+    throw s!"Entry point '{e.name}' is outside its module"
+
 instance : CheckExport C (Ref C ps r) where
-  check scope f := unless C.registered scope f.name f.symbol do
-    throw s!"Entry point '{f.name}' is outside its module"
+  check scope f := CheckExport.check (C := C) scope (⟨f.name, f.symbol⟩ : Entry C.Symbol)
 
 /-- A concrete interpreter may unfold `C.Symbol` to its own type before instance search. -/
 instance (priority := low+1) : CheckExport C (no_index (C.Symbol ps r)) where
