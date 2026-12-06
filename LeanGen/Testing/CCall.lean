@@ -137,7 +137,7 @@ private def Parameter.reader (p : Parameter) : String :=
       s!"    if (fscanf(cases, \"%\" SCNu{k.width}, &bits) != 1) return 6;\n" ++
       "    memcpy(&value, &bits, sizeof value);\n    memcpy(&a->data[i], &value, sizeof value);\n"
   s!"{structName} \{ size_t n; {p.typeName} *data, *saved; };\n" ++
-  s!"static int read_{p.name}(FILE *cases, {structName} *a) \{\n" ++
+  s!"static int lean_gen_read_{p.name}(FILE *cases, {structName} *a) \{\n" ++
   "  if (fscanf(cases, \"%zu\", &a->n) != 1) return 8;\n" ++
   "  if (a->n > 1000000 || a->n > SIZE_MAX / sizeof *a->data) return 4;\n" ++
   "  size_t bytes = (a->n ? a->n : 1) * sizeof *a->data;\n" ++
@@ -146,43 +146,75 @@ private def Parameter.reader (p : Parameter) : String :=
   "  for (size_t i = 0; i < a->n; ++i) {\n" ++ readElement ++ "  }\n" ++
   "  memcpy(a->saved, a->data, a->n * sizeof *a->data);\n  return 0;\n}\n"
 
-/-- Generate the marshaller from the same scalar witnesses as the kernel signature. -/
-private def mainSource (result : Cde.Scalar) (params : List Parameter)
-    (indexCount : Nat) (names : Array String) : String :=
-  let indices := List.range indexCount |>.map (fun i => s!"arg{i}")
+private inductive Argument where
+  | buffer (p : Parameter)
+  | scalar (name : String) (kind : Cde.Scalar)
+  | index (name : String)
+
+private def Argument.signature : Argument → String
+  | .buffer p => s!"size_t, const {p.typeName} *"
+  | .scalar _ k => CCde.scalarName (.scalar k)
+  | .index _ => "size_t"
+
+private def Argument.actual : Argument → String
+  | .buffer p => s!"{p.name}.n, {p.name}.n ? {p.name}.data : NULL"
+  | .scalar name _ | .index name => name
+
+private def Argument.local : Argument → String
+  | .buffer p => s!"  struct input_{p.name} {p.name} = \{0};\n"
+  | .scalar name k => s!"  {CCde.scalarName (.scalar k)} {name};\n  uint{k.width}_t {name}_bits;\n"
+  | .index name => s!"  size_t {name};\n"
+
+private def Argument.read : Argument → String
+  | .buffer p => s!"  if ((err = lean_gen_read_{p.name}(cases, &{p.name})) != 0) goto cleanup;\n"
+  | .scalar name k =>
+    s!"  if (fscanf(cases, \"%\" SCNu{k.width}, &{name}_bits) != 1) \{ err = 6; goto cleanup; }\n" ++
+    s!"  _Static_assert(sizeof {name} == sizeof {name}_bits, \"scalar width\");\n" ++
+    s!"  memcpy(&{name}, &{name}_bits, sizeof {name});\n"
+  | .index name => s!"  if (fscanf(cases, \"%zu\", &{name}) != 1) \{ err = 8; goto cleanup; }\n"
+
+private structure Driver where
+  table : String
+  runner : String
+
+/-- The kernel translation unit exports a typed dispatch table. The runner imports only that
+table, so names from its I/O headers cannot collide with user procedures. -/
+private def driverSource (result : Cde.Scalar) (args : List Argument) (names : Array String) : Driver :=
   let entries := names.toList |> String.intercalate ", "
-  let signature := ((params |>.map (fun p => s!"size_t, const {p.typeName} *")) ++
-    List.replicate indexCount "size_t") |> String.intercalate ", "
-  let arguments := ((params |>.map (fun ⟨p, _⟩ => s!"{p}.n, {p}.n ? {p}.data : NULL")) ++
-    indices) |> String.intercalate ", "
-  let indexLocals := indices |>.map (fun x => s!"  size_t {x};\n") |> String.join
-  let readIndices := indices |>.map (fun x =>
-    s!"  if (fscanf(cases, \"%zu\", &{x}) != 1) \{ err = 8; goto cleanup; }\n") |> String.join
-  let locals := params |>.map (fun ⟨p, _⟩ => s!"  struct input_{p} {p} = \{0};\n") |> String.join
-  let read := params |>.map (fun ⟨p, _⟩ =>
-    s!"  if ((err = read_{p}(cases, &{p})) != 0) goto cleanup;\n") |> String.join
-  let check := params |>.map (fun ⟨p, _⟩ =>
+  let signature := if args.isEmpty then "void" else args |>.map Argument.signature |> String.intercalate ", "
+  let arguments := args |>.map Argument.actual |> String.intercalate ", "
+  let buffers := args.filterMap fun | .buffer p => some p | _ => none
+  let check := buffers |>.map (fun ⟨p, _⟩ =>
     s!"  if (memcmp({p}.data, {p}.saved, {p}.n * sizeof *{p}.data)) err = 7;\n") |> String.join
-  let release := params |>.map (fun p => s!"  free({p.name}.data); free({p.name}.saved);\n") |> String.join
+  let release := buffers |>.map (fun p => s!"  free({p.name}.data); free({p.name}.saved);\n") |> String.join
   let t := CCde.scalarName (.scalar result)
-  "\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n" ++
-  s!"typedef {t} (*kernel_fn)({signature});\n" ++
-  "static const kernel_fn kernels[] = {" ++ entries ++ "};\n" ++
-  (params |>.map Parameter.reader |> String.join) ++
-  "static int run_case(FILE *cases, size_t which) {\n" ++ locals ++ indexLocals ++
-  s!"  int err = 0;\n  {t} result;\n  uint{result.width}_t bits;\n" ++ read ++ readIndices ++
-  s!"  result = kernels[which]({arguments});\n" ++ check ++
-  "  _Static_assert(sizeof result == sizeof bits, \"result width\");\n" ++
-  "  memcpy(&bits, &result, sizeof bits);\n" ++
-  s!"  if (!err) printf(\"%\" PRIu{result.width} \"\\n\", bits);\ncleanup:\n" ++ release ++
-  "  return err;\n}\n" ++
-  "int main(int argc, char **argv) {\n" ++
-  "  if (argc != 2) return 2;\n  FILE *cases = fopen(argv[1], \"r\");\n  if (!cases) return 3;\n" ++
-  "  size_t which;\n  int scanned, err;\n" ++
-  "  while ((scanned = fscanf(cases, \"%zu\", &which)) == 1) {\n" ++
-  "    if (which >= sizeof kernels / sizeof kernels[0]) return 4;\n" ++
-  "    if ((err = run_case(cases, which)) != 0) return err;\n  }\n" ++
-  "  fclose(cases);\n  return scanned == EOF ? 0 : 8;\n}\n"
+  let table := s!"{t} (*const lean_gen_kernels[{names.size}])({signature})"
+  let runner :=
+    "\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n" ++
+    s!"extern {table};\n" ++
+    (buffers |>.map Parameter.reader |> String.join) ++
+    "static int lean_gen_run_case(FILE *cases, size_t which) {\n" ++
+    (if args.isEmpty then "  (void)cases;\n" else "") ++ (args |>.map Argument.local |> String.join) ++
+    s!"  int err = 0;\n  {t} result;\n  uint{result.width}_t bits;\n" ++
+    (args |>.map Argument.read |> String.join) ++
+    s!"  result = lean_gen_kernels[which]({arguments});\n" ++ check ++
+    "  _Static_assert(sizeof result == sizeof bits, \"result width\");\n" ++
+    "  memcpy(&bits, &result, sizeof bits);\n" ++
+    s!"  if (!err) printf(\"%\" PRIu{result.width} \"\\n\", bits);\n" ++
+    (if args.isEmpty then "" else "cleanup:\n") ++ release ++ "  return err;\n}\n" ++
+    "int main(int argc, char **argv) {\n" ++
+    "  if (argc != 2) return 2;\n  FILE *cases = fopen(argv[1], \"r\");\n  if (!cases) return 3;\n" ++
+    "  size_t which;\n  int scanned, err;\n" ++
+    "  while ((scanned = fscanf(cases, \"%zu\", &which)) == 1) {\n" ++
+    "    if (which >= sizeof lean_gen_kernels / sizeof lean_gen_kernels[0]) return 4;\n" ++
+    "    if ((err = lean_gen_run_case(cases, which)) != 0) return err;\n  }\n" ++
+    "  fclose(cases);\n  return scanned == EOF ? 0 : 8;\n}\n"
+  ⟨table ++ " = {" ++ entries ++ "};\n", runner⟩
+
+private def mainSource (result : Cde.Scalar) (params : List Parameter) (indexCount : Nat) :
+    Array String → Driver :=
+  let indices := List.range indexCount |>.map fun i => Argument.index s!"arg{i}"
+  driverSource result (params.map .buffer ++ indices)
 
 structure CompilerMode where
   name : String
@@ -234,7 +266,7 @@ private def invoke {Args : Type} (result : Cde.Scalar) (encodeRequest : Array Ar
 /-- Every handle owns a distinct source and executable under `directory`.
 Failed invocations retain the exact request beside that executable for replay. -/
 private def compileSource {Args : Type} (result : Cde.Scalar) (directory : System.FilePath) (mode : CompilerMode)
-    (definitions : Array (String × String)) (driver : Array String → String)
+    (definitions : Array (String × String)) (driver : Array String → Driver)
     (encodeRequest : Array Args → String) : IO (Compiled Args result.denote) := do
   if definitions.isEmpty then throw (IO.userError "Cannot compile an empty kernel set")
   IO.FS.createDirAll directory
@@ -244,14 +276,19 @@ private def compileSource {Args : Type} (result : Cde.Scalar) (directory : Syste
     IO.FS.createDir path
     return path
   let source := runDir / "kernels.c"
+  let runner := runDir / "runner.c"
   let executable := runDir / "kernels"
   let functions := definitions |>.toList |>.map Prod.snd |> String.intercalate "\n"
-  IO.FS.writeFile source (CCde.preamble ++ functions ++ driver (definitions |>.map Prod.fst))
+  let harness := driver (definitions |>.map Prod.fst)
+  -- The runner owns the process entry point. Rename kernel references to main in the test build.
+  let testMain := "#ifdef LEAN_GEN_TEST_LINKAGE\n#define main lean_gen_object_main\nextern int main(void);\n#endif\n"
+  IO.FS.writeFile source (CCde.preamble ++ testMain ++ functions ++ "\n" ++ harness.table)
+  IO.FS.writeFile runner (CCde.preamble ++ harness.runner)
   let compiler := (← IO.getEnv "CC") |>.getD "cc"
   let output ← IO.Process.output {
     cmd := compiler
     args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"] ++
-      mode.flags ++ #[source.toString, "-o", executable.toString] }
+      mode.flags ++ #["-DLEAN_GEN_TEST_LINKAGE", source.toString, runner.toString, "-o", executable.toString] }
   unless output.exitCode == 0 do
     throw (IO.userError s!"C compilation failed ({mode.name}) for {source}\n{output.stderr}")
   return { executable, invokeMany := invoke result encodeRequest runDir executable mode }
@@ -316,5 +353,40 @@ def compileIndexedArrays (directory : System.FilePath) (mode : CompilerMode)
   let definitions := kernels |>.map fun (name, body) => (name, CCde.renderIndexedArrays name body)
   compileSource result directory mode definitions
     (mainSource result [⟨"left", l⟩, ⟨"right", r⟩] count) (encodeIndexedPairs l r)
+
+/-- The native input for one selected entry: a value for one argument, a tuple for several. -/
+abbrev ProcArgs : List CdeTop.Param → Type
+  | [] => Unit
+  | [p] => p.Input
+  | p :: q :: ps => p.Input × ProcArgs (q :: ps)
+
+private def encodeParam : (p : CdeTop.Param) → p.Input → String
+  | .base k, x => " " ++ toString (k.toBits x)
+  | .array k, xs => encodeArray (toString ∘ k.toBits) xs
+
+private def encodeFields : (ps : List CdeTop.Param) → ProcArgs ps → String
+  | [], () => ""
+  | [p], x => encodeParam p x
+  | p :: q :: ps, (x, xs) => encodeParam p x ++ encodeFields (q :: ps) xs
+
+/-- Replay input uses the same parameter order and scalar bit patterns as the C marshaller. -/
+def encodeProc (ps : List CdeTop.Param) (cases : Array (ProcArgs ps)) : String :=
+  cases |>.toList |>.map (fun xs => "0" ++ encodeFields ps xs ++ "\n") |> String.join
+
+/-- Compile all definitions and invoke the entry returned by the module builder. -/
+def compileModule {ps : List CdeTop.Param} {r : Cde.Scalar} (directory : System.FilePath)
+    (mode : CompilerMode) (program : CCde.top.Module (CdeTop.Ref CCde.top ps r)) :
+    IO (Compiled (ProcArgs ps) r.denote) := do
+  let entry ← IO.ofExcept (CCde.moduleEntry program)
+  let args := ps.zipIdx.map fun (p, i) => match p with
+    | .base k => Argument.scalar s!"arg{i}" k
+    | .array k => Argument.buffer (parameter s!"arg{i}" k)
+  compileSource r directory mode #[entry] (driverSource r args) (encodeProc ps)
+
+/-- Compile a standalone procedure as a single-entry module. -/
+def compileProc {ps : List CdeTop.Param} {r : Cde.Scalar} (directory : System.FilePath)
+    (mode : CompilerMode) (name : String) (p : CCde.top.Proc ps r) :
+    IO (Compiled (ProcArgs ps) r.denote) :=
+  compileModule directory mode (CCde.top.define name p)
 
 end LeanGen.Testing.CCall
