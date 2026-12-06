@@ -70,7 +70,8 @@ structure Cde where
   /-- A statement can update local state `σ` and produce a result of object type `t`. -/
   Stm : (σ : Type) → (t : Cde.Ty) → Type
   /-- Map each procedure dimension slot to its length in Lean types such as `Fin` and `Vector`.
-  The default assigns zero to every slot. Fixed dimensions carry their own lengths. -/
+  The default assigns zero to every slot. Use `C.dim` or `C.arrayLen` for lengths in object
+  code. Fixed dimensions carry their own lengths. -/
   sizes : Cde.Dim.Env := fun _ => 0
   /-- Select a scalar's operations, usable at each local scope of the kernel. -/
   num : (k : Cde.Scalar) → ⦃σ : Type⦄ → Cde.Num (Exp σ) k

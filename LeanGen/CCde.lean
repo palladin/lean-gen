@@ -1,4 +1,4 @@
-import LeanGen.Cde
+import LeanGen.CdeTop
 import Std.Data.HashMap.Basic
 import Std.Data.HashSet.Basic
 
@@ -6,8 +6,22 @@ set_option autoImplicit false
 
 namespace LeanGen.CCde
 
+private structure Definition where
+  name : String
+  source : String
+  /-- Include transitive callees when comparing definitions captured by another module. -/
+  dependencies : List (String × String)
+  deriving BEq
+
+/-- A linked C symbol can only be called at its declared signature. -/
+structure Function (ps : List CdeTop.Param) (r : Cde.Scalar) where
+  private mk ::
+  private decl : Definition
+
 private structure RenderState where
   names : Std.HashMap String Nat := {}
+  occupied : Std.HashSet String := {}
+  calls : List Definition := []
   helpers : Std.HashMap String String := {}
   dimensions : Array String := #[]
   largestIndex : Nat := 0
@@ -140,10 +154,14 @@ termination_by structural t
 def scalarName (t : Cde.Ty) [Cde.IsBase t] : String := declaration t ""
 
 private def fresh (stem : String) : Code := do
-  let n ← modifyGet fun s =>
-    let n := s.names[stem]?.getD 0
-    (n, { s with names := s.names.insert stem (n + 1) })
-  return if n == 0 then stem else s!"{stem}{n}"
+  let state ← get
+  let mut n := state.names[stem]?.getD 0
+  repeat
+    let name := if n == 0 then stem else s!"{stem}{n}"
+    n := n + 1
+    unless state.occupied.contains name do
+      set { state with names := state.names.insert stem n, occupied := state.occupied.insert name }
+      return name
 
 private def readName (name : String) : Code := do
   modify fun s => { s with reads := s.reads.insert name }
@@ -499,6 +517,16 @@ private def isFloat : Cde.Ty → Bool
   | .scalar .f32 | .scalar .f64 => true
   | _ => false
 
+private def functionSource (result name signature body : String) (names : List String)
+    (state : RenderState) : String :=
+  let check := if state.largestIndex == 0 then "" else
+    s!"_Static_assert(SIZE_MAX >= UINT64_C({state.largestIndex}), \"index literal exceeds SIZE_MAX\");"
+  let contents := lines ([check] ++ (names |>.map state.discardUnused) ++ [body])
+  let helpers := state.helpers.toList |>.mergeSort (fun a b => a.1 ≤ b.1)
+  let guards := helpers |>.map fun (key, decl) =>
+    s!"#ifndef LEAN_GEN_DEFINED_{key}\n#define LEAN_GEN_DEFINED_{key}\n{decl}\n#endif\n"
+  String.join guards ++ s!"{result} {name}({signature}) \{\n" ++ indent contents ++ "\n}\n"
+
 private def renderFunction {t : Cde.Ty} [Cde.IsBase t] (name : String)
     (params : List ArrayParam) (program : backend.Stm Unit t)
     (indices : List String := []) : String :=
@@ -506,19 +534,13 @@ private def renderFunction {t : Cde.Ty} [Cde.IsBase t] (name : String)
     if isFloat t || params.any (fun p => isFloat p.element) then requireFloat
     program.code
   let dimensions := (params.map (·.size) ++ indices).toArray
-  let (body, state) := emit |>.run { dimensions }
-  let check := if state.largestIndex == 0 then "" else
-    s!"_Static_assert(SIZE_MAX >= UINT64_C({state.largestIndex}), \"index literal exceeds SIZE_MAX\");"
   let names := (params |>.flatMap fun p => [p.size, p.data]) ++ indices
-  let contents := lines ([check] ++ (names |>.map state.discardUnused) ++ [body])
-  let helpers := state.helpers.toList |>.mergeSort (fun a b => a.1 ≤ b.1)
-  let guards := helpers |>.map fun (key, decl) =>
-    s!"#ifndef LEAN_GEN_DEFINED_{key}\n#define LEAN_GEN_DEFINED_{key}\n{decl}\n#endif\n"
+  let (body, state) := emit |>.run { dimensions, occupied := .ofList (name :: names) }
   let arrays := params |>.map fun p =>
     let ptr := if isArray p.element then "(*" ++ p.data ++ ")" else "*" ++ p.data
     s!"size_t {p.size}, {declaration p.element (h := p.isBase) ptr true dimensions}"
   let signature := (arrays ++ (indices |>.map ("size_t " ++ ·))) |> String.intercalate ", "
-  String.join guards ++ s!"{scalarName t} {name}({signature}) \{\n" ++ indent contents ++ "\n}\n"
+  functionSource (scalarName t) name signature body names state
 
 /-- Emit a scalar-returning kernel over one read-only word array. -/
 def render (name : String) (program : backend.Stm Unit .u32) : String :=
@@ -613,6 +635,107 @@ def renderIndexedArrays {α β : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β]
 /-- The word-returning pair convention. An empty array may be passed as a null pointer. -/
 def renderPair {α : Cde.Ty} [Cde.IsBase α] (name : String) (program : Cde.PairKernel α) : String :=
   renderTwo name (program backend)
+
+private structure Formal where
+  name : String
+  declaration : String
+
+/-- The binders record formals in source order while rendering the body in their scope. -/
+structure Proc (ps : List CdeTop.Param) (r : Cde.Scalar) where
+  private mk ::
+  private emit : StateM RenderState (List Formal × String)
+
+private def usableName (name : String) : Bool :=
+  let keywords := ["auto", "break", "case", "char", "const", "continue", "default", "do", "double",
+    "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
+    "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
+    "union", "unsigned", "void", "volatile", "while"]
+  let reserved := ["size_t", "ptrdiff_t", "max_align_t", "wchar_t", "intptr_t", "uintptr_t",
+    "intmax_t", "uintmax_t", "memcpy", "abort", "offsetof", "NULL", "SIZE_MAX", "CHAR_BIT",
+    "MB_LEN_MAX", "MB_CUR_MAX", "RAND_MAX", "EXIT_SUCCESS", "EXIT_FAILURE"]
+  let prefixes := ["lean_gen_", "LEAN_GEN_", "FLT_", "DBL_", "LDBL_"]
+  let intMacro := (name.startsWith "INT" || name.startsWith "UINT") &&
+    ["_C", "_MIN", "_MAX", "_WIDTH"].any (name.endsWith ·)
+  let limitMacro := ["PTRDIFF", "SIG_ATOMIC", "WCHAR", "WINT", "CHAR", "SCHAR", "UCHAR",
+    "SHRT", "USHRT", "LONG", "ULONG", "LLONG", "ULLONG"].any fun stem =>
+      name == stem ++ "_MIN" || name == stem ++ "_MAX"
+  name.front.isAlpha && name.toList.all (fun c => c.isAlphanum || c == '_') &&
+    !keywords.contains name && !reserved.contains name && !prefixes.any (name.startsWith ·) &&
+    !intMacro && !limitMacro && !((name.startsWith "int" || name.startsWith "uint") && name.endsWith "_t")
+
+private def formalName (hint : String) : Code :=
+  fresh (if usableName hint then hint else "arg")
+
+private def bindFunction {ps : List CdeTop.Param} {r : Cde.Scalar}
+    (scope : Array (CdeTop.Entry Function)) (name : String) (proc : Proc ps r) :
+    Except String (Function ps r) := do
+  unless usableName name do throw s!"Invalid or reserved C procedure name '{name}'"
+  let scopeNames := scope |>.toList |>.map (·.name)
+  let emit := do
+    if isFloat (.scalar r) || ps.any (fun | .base k | .array k => isFloat (.scalar k)) then requireFloat
+    proc.emit
+  let ((formals, body), state) := emit.run { occupied := .ofList (name :: scopeNames) }
+  for f in state.calls do
+    unless scope.any (·.symbol.decl == f) do
+      throw s!"Procedure '{name}' calls '{f.name}' outside its module"
+  let signature := if formals.isEmpty then "void" else
+    formals |>.map (·.declaration) |> String.intercalate ", "
+  let source := functionSource (scalarName (.scalar r)) name signature body (formals.map (·.name)) state
+  let dependencies := state.calls.flatMap fun f => (f.name, f.source) :: f.dependencies
+  return ⟨{ name, source, dependencies := dependencies.eraseDups }⟩
+
+private def callFunction {σ : Type} {r : Cde.Scalar} (f : Definition) (ps : List CdeTop.Param)
+    (args : List Code) : CdeTop.Call (Exp σ) r ps :=
+  match ps with
+  | [] => rawExp do
+    modify fun s => { s with calls := f :: s.calls }
+    let actuals ← args.reverse.mapM id
+    return s!"{f.name}({String.intercalate ", " actuals})"
+  | .base _ :: rest => fun x => callFunction f rest (x.code :: args)
+  | .array _ :: rest => fun {n} x =>
+    callFunction f rest (x.code :: (do return (← dimValue n).stored) :: args)
+
+/-- A named array argument lowers to its length followed by a pointer to read-only elements. -/
+abbrev top : CdeTop where
+  toCde := backend
+  Proc := Proc
+  Symbol := Function
+  procBody stmt := ⟨do return ([], ← stmt.code)⟩
+  argBase {k _ _} hint next := ⟨do
+    let name ← formalName hint
+    let (params, body) ← (next ⟨do return .bound (← readName name)⟩).emit
+    return (⟨name, declaration (.scalar k) name⟩ :: params, body)⟩
+  argArray {k _ _} hint next := ⟨do
+    let len ← fresh "n"
+    let name ← formalName hint
+    let slot := (← get).dimensions.size
+    modify fun s => { s with dimensions := s.dimensions.push len }
+    let p : ArrayParam := ⟨.scalar k, name, len⟩
+    let (params, body) ← (next (n := .param slot) (p.input slot)).emit
+    let data := declaration (.scalar k) ("*" ++ name) true
+    return (⟨len, s!"size_t {len}"⟩ :: ⟨name, data⟩ :: params, body)⟩
+  bindProc := bindFunction
+  call {ps _ _} f := callFunction f.decl ps []
+
+private def moduleSource (entries : Array (CdeTop.Entry top.Symbol)) : String :=
+  entries.toList |>.map (·.symbol.decl.source) |> String.intercalate "\n"
+
+/-- Emit the module's functions in definition order. -/
+def ppModule {α : Type} (program : top.Module α) : Except String String := do
+  let (_, entries) ← program.link
+  return moduleSource entries
+
+/-- Render one standalone definition with the supplied external name. -/
+def ppProc {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String) (p : top.Proc ps r) :
+    Except String String := ppModule (top.define name p)
+
+/-- Render a complete module and select the typed entry point to invoke. -/
+def moduleEntry {ps : List CdeTop.Param} {r : Cde.Scalar} (program : top.Module (CdeTop.Ref top ps r)) :
+    Except String (String × String) := do
+  let (f, entries) ← program.link
+  unless entries.any (fun e => e.symbol.decl == f.symbol.decl) do
+    throw s!"Entry point '{f.name}' is outside its module"
+  return (f.name, moduleSource entries)
 
 def preamble : String := "#include <stdint.h>\n#include <stddef.h>\n\n"
 

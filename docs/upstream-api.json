@@ -863,8 +863,8 @@
       "line": 14,
       "signature": "'a stm -> 'a proc_t",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_top.mli#L14",
-      "lean_name": "nullaryProc",
-      "port_status": "not_implemented"
+      "lean_name": "procBody",
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_top.mli",
@@ -874,7 +874,7 @@
       "signature": "?name:string -> 'a tbase -> ('a exp -> 'b proc_t) -> ('a -> 'b) proc_t",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_top.mli#L15",
       "lean_name": "argBase",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_top.mli",
@@ -884,7 +884,7 @@
       "signature": "?name:string -> ?mutble:bool -> int exp -> 'a tbase -> ('a arr -> 'b proc_t) -> ('a array -> 'b) proc_t",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_top.mli#L17",
       "lean_name": "argArray",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_top.mli",
@@ -894,7 +894,7 @@
       "signature": "?name:string -> Format.formatter -> 'a proc_t -> unit",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_top.mli#L21",
       "lean_name": "ppProc",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_top.mli",

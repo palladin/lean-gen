@@ -16,6 +16,8 @@ abbrev Location.weaken {τ : Type} (loc : Location σ α) : Location (τ × σ) 
 /-- Faults in the semantic interpretation of a kernel. -/
 inductive Fault where
   | outOfBounds
+  /-- A named procedure could not be linked or applied with its declared parameters. -/
+  | invalidProcedure (message : String)
   /-- A checked while loop exhausted its iteration budget. -/
   | timeout
   /-- Denotation of a nonterminating computation. Evaluating it runs forever. -/
