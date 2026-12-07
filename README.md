@@ -6,11 +6,12 @@
 
 Tagless-final low-level code generation in Lean, following
 [Oleg Kiselyov's approach](https://okmij.org/ftp/meta-programming/tutorial/genc.html#tf).
-Lean is the metalanguage. The semantic interpreter evaluates a kernel directly.
-The compiler lowers the same kernel to a subset of `Lean.IR` with typed native
-operations. An evaluator executes that IR, and a printer writes LLVM assembly
-(`.ll`) for Clang. Specifications are ordinary Lean functions. The package
-implements a fragment of the upstream interface.
+
+You write a kernel once against an abstract interface. One interpretation
+evaluates the kernel in Lean, where you can prove that it agrees with a
+specification written as an ordinary Lean function. The other compiles the same
+kernel for LLVM. Differential tests check that the compiled code and the
+specification give the same result on generated inputs.
 
 ![The sum-of-squares kernel with its Lean interpretation, the emitted LLVM loop body, and the Lean specification.](docs/lean-gen-overview.png)
 
