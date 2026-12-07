@@ -22,7 +22,7 @@ structure Differential (Input Output Args Result : Type) where
   adapter : Adapter Input Output Args Result
   invokeMany : Array Args → IO (Array Result)
 
-/-- A failing Lean input, together with the spec result and observed C result. -/
+/-- A failing Lean input, together with the spec result and observed kernel result. -/
 structure Mismatch (Input Output : Type) where
   input : Input
   expected : Output
@@ -59,7 +59,7 @@ def checkMany [BEq Output] (test : Differential Input Output Args Result)
     (inputs : Array Input) : IO (Option (Mismatch Input Output)) := do
   let actual ← inputs |>.map test.adapter.lower |> test.invokeMany
   unless actual.size == inputs.size do
-    throw (IO.userError s!"C invocation returned {actual.size} results for {inputs.size} inputs")
+    throw (IO.userError s!"Kernel invocation returned {actual.size} results for {inputs.size} inputs")
   for (input, result) in inputs |>.zip actual do
     let expected := test.spec input
     let observed := result |> test.adapter.liftResult

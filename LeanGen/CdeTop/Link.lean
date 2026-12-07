@@ -1,9 +1,9 @@
 import LeanGen.CdeTop
-import LeanGen.C11.Name
+import LeanGen.NativeABI
 
 /-! Procedure identity is the object body up to renaming its binders, including the
 definitions of its callees. Recording runs alongside a final interpreter. It never
-executes a kernel, and its result is independent of the C printer. -/
+executes a kernel, and its result is independent of the native code generator. -/
 
 set_option autoImplicit false
 
@@ -18,14 +18,14 @@ inductive Term where
   | dim (dimension : Cde.Dim)
   | app (fn arg : Term)
   | reference (name : String) (params : List Param) (result : Cde.Scalar) (body : Term)
-  deriving BEq
+  deriving BEq, ReflBEq
 
 structure Definition where
   name : String
   params : List Param
   result : Cde.Scalar
   body : Term
-  deriving BEq
+  deriving BEq, ReflBEq
 
 structure Symbol (S : List Param → Cde.Scalar → Type) (ps : List Param) (r : Cde.Scalar) where
   private mk ::
@@ -57,11 +57,14 @@ def contains {S : List Param → Cde.Scalar → Type}
     (scope : Array (Entry (Symbol S))) (defn : Definition) : Bool :=
   scope.any fun e => e.name == defn.name && e.symbol.definition == defn
 
+theorem contains_empty (S : List Param → Cde.Scalar → Type) :
+    @contains S #[] = fun _ => false := by funext key; simp [contains]
+
 structure Scope where
   level : Nat := 0
   arrays : Nat := 0
 
-private def Scope.next (s : Scope) : Scope := {s with level := s.level + 1}
+def Scope.next (s : Scope) : Scope := {s with level := s.level + 1}
 
 /-- The two projections interpret the same HOAS binders. Only the identity traversal
 needs to inspect a binder before the target supplies its actual argument. -/
@@ -74,7 +77,10 @@ variable {α β γ δ : Type}
 
 private def atom (key : Term) (value : α) : Recorded α := ⟨fun _ => key, fun _ => value⟩
 
-/-- An argument bound by a standalone renderer has no binder in a named procedure. -/
+/-- The value supplied by the target when a recorded binder is opened. -/
+def bound (level : Nat) (value : α) : Recorded α := atom (.var level) value
+
+/-- A raw ABI argument has a name in its entry point and no binder in a named procedure. -/
 def external (name : String) (value : α) : Recorded α := atom (.external name) value
 
 private def unary (op : Term) (f : α → β) (a : Recorded α) : Recorded β :=
@@ -90,8 +96,8 @@ private def ternary (op : Term) (f : α → β → γ → δ) (a : Recorded α) 
 
 private def binder (op : Term) (placeholder : Scope → α) (bind : (α → β) → γ)
     (body : Recorded α → Recorded β) : Recorded γ :=
-  ⟨fun s => op.app ((body (atom (.var s.level) (placeholder s))).describe s.next),
-   fun s => bind fun v => (body (atom (.var s.level) v)).lower s.next⟩
+  ⟨fun s => op.app ((body (bound s.level (placeholder s))).describe s.next),
+   fun s => bind fun v => (body (bound s.level v)).lower s.next⟩
 
 private def numeric (k : Cde.Scalar) {E : Cde.Ty → Type} (n : Cde.Num E k) :
     Cde.Num (fun t => Recorded (E t)) k :=
@@ -119,7 +125,8 @@ private def sizes {E : Cde.Ty → Type} (ops : Cde.SizeOps E) : Cde.SizeOps (fun
     ofByte := unary (.op "ofByte") ops.ofByte
     toUInt64 := unary (.op "toUInt64") ops.toUInt64 }
 
-private def initializer {E : Cde.Ty → Type} {t : Cde.Ty} :
+/-- Record the leaves of an initializer in array order. -/
+def initializer {E : Cde.Ty → Type} {t : Cde.Ty} :
     Cde.Initializer (fun u => Recorded (E u)) t → Recorded (Cde.Initializer E t)
   | @Cde.Initializer.value _ _ h x => unary (.op "value") (@Cde.Initializer.value _ _ h) x
   | .array xs =>
@@ -130,11 +137,10 @@ private def initializer {E : Cde.Ty → Type} {t : Cde.Ty} :
 /-- Stand-ins for bound variables during structural inspection. Their target
 projection is never executed by the identity interpreter. -/
 structure Variables (C : Cde) where
-  input : {σ : Type} → {t : Cde.Ty} → [Cde.IsBase t] → C.Exp σ t
-  address : {σ τ : Type} → {t : Cde.Ty} → {r : Cde.Region} → C.Exp σ t → C.Exp τ (.ptr t r)
+  input : {σ : Cde.Region} → {t : Cde.Ty} → [Cde.IsBase t] → C.Exp σ t
+  address : {σ τ : Cde.Region} → {t : Cde.Ty} → {r : Cde.Region} → C.Exp σ t → C.Exp τ (.ptr t r)
 
 abbrev backend (C : Cde) (vars : Variables C) : Cde where
-  dimTypes := C.dimTypes
   Exp σ t := Recorded (C.Exp σ t)
   Stm σ t := Recorded (C.Stm σ t)
   num k {σ} := numeric k (C.num k (σ := σ))
@@ -177,7 +183,8 @@ abbrev backend (C : Cde) (vars : Variables C) : Cde where
   while_ := binary (.op "while") C.while_
   ret x := unary (.op "ret") C.ret x
 
-private def call {E : Cde.Ty → Type} {r : Cde.Scalar} (ps : List Param)
+/-- Record each scalar argument and each array argument's dimension at the call site. -/
+def call {E : Cde.Ty → Type} {r : Cde.Scalar} (ps : List Param)
     (f : Recorded (Call E r ps)) : Call (fun t => Recorded (E t)) r ps :=
   match ps with
   | [] => f
@@ -189,19 +196,51 @@ private def call {E : Cde.Ty → Type} {r : Cde.Scalar} (ps : List Param)
 abbrev Bind (C : CdeTop) := {ps : List Param} → {r : Cde.Scalar} →
   Array (Entry (Symbol C.Symbol)) → Definition → C.Proc ps r → Except String (C.Symbol ps r)
 
+/-- Validate the name, dependencies, dimensions, and lexical scope before interpreting a body. -/
+def validate (registered : Definition → Bool) (name : String) (ps : List Param) (r : Cde.Scalar)
+    (describe : Scope → Term) : Except String Unit := do
+  NativeABI.validateProcedure name (isNullaryInt32 := ps.isEmpty && r == .i32)
+  let base ← (describe {}).validate registered name (ps.countP fun | .array _ => true | _ => false)
+  -- Move the procedure's own binders above all observed levels. A value captured
+  -- from an outer builder keeps its original level, even when both formals had level zero.
+  if base != 0 && !(describe { level := base }).closedFrom base then
+    throw s!"Procedure '{name}' captures a variable from an outer scope"
+
 /-- Check dependencies at each module boundary, including a nested standalone link. -/
 def bind {C : CdeTop} (interpret : Bind C) {ps : List Param} {r : Cde.Scalar}
     (scope : Array (Entry (Symbol C.Symbol))) (name : String) (proc : Recorded (C.Proc ps r)) :
     Except String (Symbol C.Symbol ps r) := do
-  C11.validateProcedure name (isNullaryInt32 := ps.isEmpty && r == .i32)
-  let body := proc.describe {}
-  let base ← body.validate (contains scope) name (ps.countP fun | .array _ => true | _ => false)
-  -- Move the procedure's own binders above all observed levels. A value captured
-  -- from an outer builder keeps its original level, even when both formals had level zero.
-  if base != 0 && !(proc.describe { level := base }).closedFrom base then
-    throw s!"Procedure '{name}' captures a variable from an outer scope"
-  let defn := { name, params := ps, result := r, body : Definition }
+  validate (contains scope) name ps r proc.describe
+  let defn := { name, params := ps, result := r, body := proc.describe {} : Definition }
   return ⟨defn, ← interpret scope defn (proc.lower {})⟩
+
+theorem validate_of_bind {C : CdeTop} {interpret : Bind C} {ps : List Param} {r : Cde.Scalar}
+    {scope : Array (Entry (Symbol C.Symbol))} {name : String} {proc : Recorded (C.Proc ps r)}
+    {symbol : Symbol C.Symbol ps r} (linked : bind (C := C) @interpret scope name proc = .ok symbol) :
+    validate (contains scope) name ps r proc.describe = .ok () := by
+  obtain ⟨⟨⟩, checked, _⟩ := exists_of_bind_eq_ok linked
+  exact checked
+
+theorem bind_of_validate {C : CdeTop} {interpret : Bind C} {ps : List Param} {r : Cde.Scalar}
+    {scope : Array (Entry (Symbol C.Symbol))} {name : String} {proc : Recorded (C.Proc ps r)}
+    {v : C.Symbol ps r} (checked : validate (contains scope) name ps r proc.describe = .ok ())
+    (implemented : interpret scope ⟨name, ps, r, proc.describe {}⟩ (proc.lower {}) = .ok v) :
+    ∃ sym, bind (C := C) @interpret scope name proc = .ok sym ∧ sym.value = v ∧ sym.definition.name = name := by
+  unfold bind
+  rw [checked]
+  simp only [implemented, pure, Except.pure]
+  exact ⟨_, rfl, rfl, rfl⟩
+
+/-- On a successful link the symbol contains precisely the target interpretation of this body. -/
+theorem bind_value_of_ok {C : CdeTop} {interpret : Bind C} {ps : List Param} {r : Cde.Scalar}
+    {scope : Array (Entry (Symbol C.Symbol))} {name : String} {proc : Recorded (C.Proc ps r)}
+    {symbol : Symbol C.Symbol ps r} (linked : bind (C := C) @interpret scope name proc = .ok symbol) :
+    interpret scope ⟨name, ps, r, proc.describe {}⟩ (proc.lower {}) = .ok symbol.value := by
+  unfold bind at linked
+  obtain ⟨_, _, checked⟩ := exists_of_bind_eq_ok linked
+  obtain ⟨v, h, out⟩ := exists_of_bind_eq_ok checked
+  cases out
+  exact h
 
 abbrev top (C : CdeTop) (vars : Variables C.toCde) (interpret : Bind C) : CdeTop where
   toCde := backend C.toCde vars
@@ -210,13 +249,19 @@ abbrev top (C : CdeTop) (vars : Variables C.toCde) (interpret : Bind C) : CdeTop
   procBody stmt := unary (.op "body") C.procBody stmt
   argBase hint next := binder (.op "argBase") (fun _ => vars.input) (C.argBase hint) next
   argArray hint next := ⟨fun s =>
-      (.op "argArray" : Term).app ((next (n := .param s.arrays) (atom (.var s.level) vars.input)).describe
+      (.op "argArray" : Term).app ((next (n := .param s.arrays) (bound s.level vars.input)).describe
         {level := s.level + 1, arrays := s.arrays + 1}),
-    fun s => C.argArray hint fun x => (next (atom (.var s.level) x)).lower
+    fun s => C.argArray hint fun x => (next (bound s.level x)).lower
       {level := s.level + 1, arrays := s.arrays + 1}⟩
   bindProc := bind (C := C) @interpret
   registered scope name f := name == f.definition.name && contains scope f.definition
   call {ps _ _} f := call ps (atom (.reference f.definition.name f.definition.params f.definition.result
     f.definition.body) (C.call f.value))
+
+theorem registered_singleton {B : CdeTop} {vars : Variables B.toCde} {link : Bind B}
+    {ps : List Param} {r : Cde.Scalar} (f : Symbol B.Symbol ps r) :
+    (top B vars @link).registered #[⟨f.definition.name, f⟩] f.definition.name f = true := by
+  change (_ && contains _ _) = true
+  simp [contains]
 
 end LeanGen.CdeTop.Link

@@ -31,8 +31,7 @@ abbrev Dim.eval (env : Dim.Env) : Dim → Nat
   | .fixed n => n
   | .param i => env i
 
-/-- Local scope types for bounded indices and arrays. A kernel can inspect a fixed
-dimension directly. A parameter's length is available through the object operation `dim`. -/
+/-- Concrete storage types used when interpreting an object region in a dimension environment. -/
 structure Dim.Types where
   Index : Dim → Type
   Buffer : Dim → Type → Type
@@ -53,7 +52,7 @@ mutual
   /-- Object types. A pointer records the lexical region in which its address is valid. -/
   inductive Ty where
     | scalar (kind : Scalar)
-    /-- A length or cursor, represented by `Nat` in Lean and `size_t` in C. -/
+    /-- A length or cursor, represented by `Nat` in the semantics and a target-width integer in LLVM. -/
     | index
     | bool
     | unit
@@ -97,11 +96,12 @@ abbrev Region.denote := Region.denoteIn (fun _ => 0)
 
 namespace Ty
 
-/-- Pointer-bearing inputs run in the pointee's home region. Scalar buffers use the empty stack. -/
-abbrev inputScope (types : Dim.Types) : Ty → Type
-  | .ptr _ r => r.denoteWith types
-  | .array _ t => inputScope types t
-  | _ => Unit
+/-- Pointer-bearing inputs require the pointee's home region. A value buffer adds no
+storage requirement to the rest of the arguments. -/
+abbrev inputScope (t : Ty) (outer : Region := .closed) : Region := match t with
+  | .ptr _ r => r
+  | .array _ element => inputScope element outer
+  | _ => outer
 
 @[match_pattern] abbrev u8 := scalar .u8
 @[match_pattern] abbrev u16 := scalar .u16
@@ -136,7 +136,7 @@ theorem IsBase.pointee {t : Ty} {r : Region} : IsBase (.ptr t r) → IsBase t
 theorem IsBase.element {n : Dim} {t : Ty} : IsBase (.array n t) → IsBase t
   | .array h => h
 
-/-- C scalar and pointer values admit whole-value reads and writes. -/
+/-- Scalar and pointer values admit whole-value reads and writes. -/
 class inductive ByValue : Ty → Prop
   | scalar (k : Scalar) : ByValue (.scalar k)
   | fin (n : Dim) : ByValue (.fin n)
@@ -146,90 +146,44 @@ class inductive ByValue : Ty → Prop
 
 attribute [instance] ByValue.scalar ByValue.index ByValue.bool ByValue.ptr ByValue.fin
 
-/-- Evidence that the home state is a suffix of the currently active local stack. -/
-class inductive Suffix (home : Type) : Type → Type 1
+/-- A structural path from the current scope to an enclosing storage region. -/
+class inductive Suffix (home : Region) : Region → Type
   | here : Suffix home home
-  | under {σ τ : Type} (outer : Suffix home σ) : Suffix home (τ × σ)
+  | under {σ : Region} {t : Ty} (outer : Suffix home σ) : Suffix home (.local t σ)
 
 attribute [instance] Suffix.here
-instance {home σ τ : Type} [p : Suffix home σ] : Suffix home (τ × σ) := .under p
+instance {home σ : Region} {t : Ty} [p : Suffix home σ] : Suffix home (.local t σ) := .under p
 
-def Suffix.location {home σ α : Type} (path : Suffix home σ)
-    (loc : Location home α) : Location σ α :=
+/-- Interpret a lexical path in the evaluator's concrete state for this invocation. -/
+def Suffix.location {types : Dim.Types} {home σ : Region} {α : Type} (path : Suffix home σ)
+    (loc : Location (home.denoteWith types) α) : Location (σ.denoteWith types) α :=
   match path with
   | .here => loc
-  | @Suffix.under _ _ _ parent =>
-    let outer := parent.location loc
+  | .under parent =>
+    let outer := parent.location (types := types) loc
     ⟨fun s => outer.get s.2, fun v s => (s.1, outer.set v s.2), fun v s => outer.get_set v s.2⟩
 
-/-- A result can cross a binder only when its borrowed addresses are live outside it. -/
-class inductive Live (σ : Type) (types : Dim.Types) : Ty → Prop
-  | scalar (k : Scalar) : Live σ types (.scalar k)
-  | index : Live σ types .index
-  | fin (n : Dim) : Live σ types (.fin n)
-  | bool : Live σ types .bool
-  | unit : Live σ types .unit
-  | ptr {t : Ty} {r : Region} (p : Suffix (r.denoteWith types) σ) (h : Live σ types t) : Live σ types (.ptr t r)
-  | array {n} {t : Ty} (h : Live σ types t) : Live σ types (.array n t)
+/-- A result can cross a binder when every address in it remains live in the enclosing region. -/
+class inductive Live (σ : Region) : Ty → Prop
+  | scalar (k : Scalar) : Live σ (.scalar k)
+  | index : Live σ .index
+  | fin (n : Dim) : Live σ (.fin n)
+  | bool : Live σ .bool
+  | unit : Live σ .unit
+  | ptr {t : Ty} {r : Region} (p : Suffix r σ) (h : Live σ t) : Live σ (.ptr t r)
+  | array {n} {t : Ty} (h : Live σ t) : Live σ (.array n t)
 
 attribute [instance] Live.scalar Live.index Live.fin Live.bool Live.unit
-instance {types : Dim.Types} {σ : Type} {t : Ty} {r : Region}
-    [p : Suffix (r.denoteWith types) σ] [h : Live σ types t] : Live σ types (.ptr t r) := .ptr p h
-instance {types : Dim.Types} {σ : Type} {t : Ty} {n} [h : Live σ types t] :
-    Live σ types (.array n t) := .array h
+instance {σ r : Region} {t : Ty} [p : Suffix r σ] [h : Live σ t] : Live σ (.ptr t r) := .ptr p h
+instance {σ : Region} {t : Ty} {n} [h : Live σ t] : Live σ (.array n t) := .array h
 
-theorem Live.weaken {types : Dim.Types} {σ τ : Type} {t : Ty} [h : Live σ types t] : Live (τ × σ) types t := by
+theorem Live.weaken {σ : Region} {cell t : Ty} [h : Live σ t] : Live (.local cell σ) t := by
   induction h with
   | scalar | index | fin | bool | unit => constructor
   | ptr p _ ih => exact .ptr (.under p) ih
   | array _ ih => exact .array ih
 
-/-- Identify the active local scope when borrowing an address. -/
-class RegionOf (types : Dim.Types) (σ : Type) where
-  region : Region
-  denotes : region.denoteWith types = σ
-
-class ObjectOf (types : Dim.Types) (α : Type) where
-  ty : Ty
-  denotes : ty.denoteWith types = α
-
-variable {types : Dim.Types}
-
-@[reducible] instance (r : Region) : RegionOf types (r.denoteWith types) := ⟨r, rfl⟩
-@[reducible] instance (t : Ty) : ObjectOf types (t.denoteWith types) := ⟨t, rfl⟩
-@[reducible] instance : RegionOf types Unit := ⟨.closed, rfl⟩
-@[reducible] instance : RegionOf types types.Memory := ⟨.root, rfl⟩
-@[reducible] instance {α σ : Type} [a : ObjectOf types α] [r : RegionOf types σ] : RegionOf types (α × σ) :=
-  ⟨.local a.ty r.region, by simp only [Region.denoteWith, a.denotes, r.denotes]⟩
-
-@[reducible] instance (k : Scalar) : ObjectOf types k.denote := ⟨.scalar k, rfl⟩
-@[reducible] instance : ObjectOf types Nat := ⟨.index, rfl⟩
-@[reducible] instance : ObjectOf types Bool := ⟨.bool, rfl⟩
-@[reducible] instance : ObjectOf types UInt8 := ⟨.u8, rfl⟩
-@[reducible] instance : ObjectOf types UInt16 := ⟨.u16, rfl⟩
-@[reducible] instance : ObjectOf types UInt32 := ⟨.u32, rfl⟩
-@[reducible] instance : ObjectOf types UInt64 := ⟨.u64, rfl⟩
-@[reducible] instance : ObjectOf types Int8 := ⟨.i8, rfl⟩
-@[reducible] instance : ObjectOf types Int16 := ⟨.i16, rfl⟩
-@[reducible] instance : ObjectOf types Int32 := ⟨.i32, rfl⟩
-@[reducible] instance : ObjectOf types Int64 := ⟨.i64, rfl⟩
-@[reducible] instance : ObjectOf types Float32 := ⟨.f32, rfl⟩
-@[reducible] instance : ObjectOf types Float := ⟨.f64, rfl⟩
-@[reducible] instance (n : Dim) : ObjectOf types (types.Index n) := ⟨.fin n, rfl⟩
-@[reducible] instance {α : Type} (n : Dim) [a : ObjectOf types α] :
-    ObjectOf types (types.Buffer n α) :=
-  ⟨.array n a.ty, by rw [Ty.denoteWith, a.denotes]⟩
-@[reducible] instance {n : Nat} : ObjectOf types (Fin n) := ⟨.fin (.fixed n), types.fixedIndex n⟩
-@[reducible] instance {α : Type} {n : Nat} [a : ObjectOf types α] : ObjectOf types (Vector α n) :=
-  ⟨.array (.fixed n) a.ty, by simp only [Ty.denoteWith, types.fixedBuffer, a.denotes]⟩
-@[reducible] instance {σ α : Type} [r : RegionOf types σ] [a : ObjectOf types α] : ObjectOf types (Location σ α) :=
-  ⟨.ptr a.ty r.region, by simp only [Ty.denoteWith, a.denotes, r.denotes]⟩
-
-/-- The selected region always describes the current scope, including symbolic extents. -/
-instance {σ : Type} [r : RegionOf types σ] : Suffix (r.region.denoteWith types) σ :=
-  r.denotes.symm ▸ .here
-
-/-- A C initializer tree. Every inline array dimension has a positive fixed extent. -/
+/-- An initializer tree for local storage. Every inline array dimension has a positive fixed extent. -/
 inductive Initializer (Exp : Ty → Type) : Ty → Type
   | value {t : Ty} [ByValue t] (x : Exp t) : Initializer Exp t
   | array {t : Ty} {n : Nat} (elements : Fin (n + 1) → Initializer Exp t) :

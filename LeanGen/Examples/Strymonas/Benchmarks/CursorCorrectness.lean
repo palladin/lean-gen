@@ -11,11 +11,11 @@ namespace LeanGen.Examples.Strymonas.Benchmarks
 
 open Semantics (backend)
 
-private abbrev here (home : Cde.Region) (t : Cde.Ty) : backend.Local (t.denote × home.denote) t :=
+private abbrev here (home : Cde.Region) (t : Cde.Ty) : backend.Local (.local t home) t :=
   ⟨.local t home, .here, fun _ => .ok Cde.Location.fst⟩
 
-private abbrev outer {t : Cde.Ty} {σ τ : Type} (loc : backend.Local σ t) :
-    backend.Local (τ × σ) t := backend.weakenLocal loc
+private abbrev outer {t : Cde.Ty} {σ : Cde.Region} {τ : Cde.Ty} (loc : backend.Local σ t) :
+    backend.Local (.local τ σ) t := backend.weakenLocal loc
 
 private abbrev total := here .closed .u32
 private abbrev cursorRegion : Nat → Cde.Region
@@ -27,7 +27,7 @@ attribute [local simp] Cde.dref Cde.assign Cde.withLocal Cde.weakenLocal Semanti
   Cde.Suffix.location
 
 private abbrev filterAt (xs ys : List UInt32) :=
-  Kernel.filterLoop (σ := Nat × Nat × UInt32 × Unit) backend
+  Kernel.filterLoop (σ := cursorRegion 2) backend
     (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray)
     (outer (outer total)) (outer (cursor 0)) (cursor 1)
 
@@ -168,7 +168,7 @@ private theorem bits_cons (bytes : List UInt8) (i o : Nat) (hi : i < bytes.lengt
 private abbrev DecodeState := Nat × Nat × Nat × Nat × UInt32 × Unit
 
 private noncomputable abbrev decodeAt (xs ys : List UInt8) : Semantics.Stm DecodeState .unit :=
-  Kernel.decodeLoop (σ := DecodeState) backend
+  Kernel.decodeLoop (σ := cursorRegion 4) backend
     (Semantics.array (t := .u8) xs.toArray) (Semantics.array (t := .u8) ys.toArray)
     (outer (outer (outer (outer total)))) (outer (outer (outer (cursor 0)))) (outer (outer (cursor 1)))
     (outer (cursor 2)) (cursor 3)
@@ -181,7 +181,7 @@ private theorem orCount_cons (x y : Bool) (xs ys : List Bool) :
   cases x <;> cases y <;> simp [orCount, UInt32.ofNat_add, UInt32.add_comm]
 
 private noncomputable abbrev decodeStepAt (xs ys : List UInt8) : Semantics.Stm DecodeState .unit :=
-  Kernel.decodeStep (σ := DecodeState) backend
+  Kernel.decodeStep (σ := cursorRegion 4) backend
     (Semantics.array (t := .u8) xs.toArray) (Semantics.array (t := .u8) ys.toArray)
     (outer (outer (outer (outer total)))) (outer (outer (outer (cursor 0)))) (outer (outer (cursor 1)))
     (outer (cursor 2)) (cursor 3)

@@ -1,13 +1,12 @@
-import LeanGen.CCde
+import LeanGen.LLVMCde
 
-/-! A typed process-based C invocation adapter, generated and controlled by Lean.
-Each read-only array is passed as a length and pointer. This module contains
-transport and compilation only; it contains no kernel algorithm or test oracle.
+/-! Lean compiles LLVM modules with Clang and invokes their exports through a generated
+C ABI runner. Each read-only array is passed as a length and pointer.
 -/
 
 set_option autoImplicit false
 
-namespace LeanGen.Testing.CCall
+namespace LeanGen.Testing.NativeCall
 
 /-- A read-only array parameter. Its length is derived from its payload. -/
 structure ArrayArgs (α : Type) where
@@ -18,11 +17,8 @@ structure ArrayArgs (α : Type) where
 def ArrayArgs.ofList {α : Type} (kernel : Nat) (values : List α) : ArrayArgs α :=
   { kernel, values := values |>.toArray }
 
-abbrev U32ArrayArgs := ArrayArgs UInt32
-abbrev U32ArrayArgs.ofList := @ArrayArgs.ofList UInt32
-
-@[simp] theorem U32ArrayArgs.ofList_values_toList (kernel : Nat) (values : List UInt32) :
-    (values |> ofList kernel |>.values |>.toList) = values := by simp [ofList, ArrayArgs.ofList]
+@[simp] theorem ArrayArgs.ofList_values_toList {α : Type} (kernel : Nat) (values : List α) :
+    (ofList kernel values).values.toList = values := by simp [ofList]
 
 structure PairArgs (α : Type) (β : Type := α) where
   kernel : Nat
@@ -38,16 +34,16 @@ private def encodeArray {α : Type} (format : α → String) (xs : Array α) : S
   s!" {xs.size}{values}"
 
 /-- Each scalar travels as its unsigned bit pattern, independent of signedness and precision. -/
-def encodeTyped (k : Cde.Scalar) (args : Array (ArrayArgs k.denote)) : String :=
+private def encodeTyped (k : Cde.Scalar) (args : Array (ArrayArgs k.denote)) : String :=
   args |>.toList |>.map (fun a => s!"{a.kernel}{encodeArray (toString ∘ k.toBits) a.values}\n")
     |> String.join
 
-def encodeArrays (l r : Cde.Scalar) (args : Array (PairArgs l.denote r.denote)) : String :=
+private def encodeArrays (l r : Cde.Scalar) (args : Array (PairArgs l.denote r.denote)) : String :=
   args |>.toList |>.map (fun a =>
     s!"{a.kernel}{encodeArray (toString ∘ l.toBits) a.left}{encodeArray (toString ∘ r.toBits) a.right}\n")
     |> String.join
 
-/-- Array data and the runtime size_t operands of the kernel. -/
+/-- Array data and the target-width indices of the kernel. -/
 structure Indexed (Args : Type) (count : Nat) where
   buffers : Args
   indices : Vector USize count
@@ -62,11 +58,11 @@ private def encodeWithIndices {Args : Type} {count : Nat} (buffers : Args → St
     let fields := a.indices.toList |>.map (fun i => " " ++ toString i.toNat) |> String.join
     buffers a.buffers ++ fields ++ "\n") |> String.join
 
-def encodeIndexed (k : Cde.Scalar) {count : Nat} (args : Array (IndexedArgs k.denote count)) :
+private def encodeIndexed (k : Cde.Scalar) {count : Nat} (args : Array (IndexedArgs k.denote count)) :
     String :=
   encodeWithIndices (fun a => s!"{a.kernel}{encodeArray (toString ∘ k.toBits) a.values}") args
 
-/-- Array elements supported by the C transport. A target index travels as a native size_t. -/
+/-- Array elements supported by the test runner. A target index travels as a native size_t. -/
 inductive InputElement where
   | scalar (kind : Cde.Scalar)
   /-- Each supplied scalar initializes a writable cell. The read-only table holds its address. -/
@@ -90,34 +86,18 @@ private def InputElement.encode (e : InputElement) : e.native → String :=
   | .scalar k | .pointer k => toString ∘ k.toBits
   | .index => toString ∘ USize.toNat
 
-def encodeIndexedPairs (l r : InputElement) {count : Nat}
+private def encodeIndexedPairs (l r : InputElement) {count : Nat}
     (args : Array (IndexedPairArgs l.native r.native count)) : String :=
   encodeWithIndices (fun a =>
     s!"{a.kernel}{encodeArray l.encode a.left}{encodeArray r.encode a.right}") args
-
-abbrev encode := encodeTyped .u32
-
-/-- Decimal replay format of the original byte/word pair entry points. -/
-def encodePairs {α : Type} [ToString α] (args : Array (PairArgs α)) : String :=
-  args |>.toList |>.map (fun a =>
-    s!"{a.kernel}{encodeArray toString a.left}{encodeArray toString a.right}\n") |> String.join
-
-/-- Element choices of the original homogeneous, word-returning pair API. -/
-inductive Element where
-  | word
-  | byte
-
-abbrev Element.scalar : Element → Cde.Scalar
-  | .word => .u32
-  | .byte => .u8
 
 private def decode (k : Cde.Scalar) (text : String) : IO (Array k.denote) := do
   let mut result := #[]
   for line in text |>.splitOn "\n" do
     if line.isEmpty then continue
-    let some bits := line.toNat? | throw (IO.userError s!"Invalid C scalar bits: {line}")
+    let some bits := line.toNat? | throw (IO.userError s!"Invalid scalar bits from kernel: {line}")
     unless bits < 2 ^ k.width do
-      throw (IO.userError s!"C result exceeds {k.width} bits: {line}")
+      throw (IO.userError s!"Kernel result exceeds {k.width} bits: {line}")
     result := result.push (k.ofBits bits)
   return result
 
@@ -125,7 +105,16 @@ private structure Parameter where
   name : String
   element : InputElement
 
-private def Parameter.typeName (p : Parameter) : String := CCde.scalarName p.element.ty
+private def scalarType : Cde.Scalar → String
+  | .int k => (if k.isSigned then "int" else "uint") ++ s!"{k.width}_t"
+  | .f32 => "float"
+  | .f64 => "double"
+
+private def Parameter.typeName (p : Parameter) : String :=
+  match p.element with
+  | .scalar k => scalarType k
+  | .pointer k => scalarType k ++ " *"
+  | .index => "size_t"
 
 private def parameter (name : String) (k : Cde.Scalar) : Parameter :=
   ⟨name, .scalar k⟩
@@ -134,14 +123,14 @@ private def Parameter.reader (p : Parameter) : String :=
   let structName := s!"struct input_{p.name}"
   let (storage, allocate, writeCell) := match p.element with
     | .pointer k =>
-      (s!" {CCde.scalarName (.scalar k)} *cells;",
+      (s!" {scalarType k} *cells;",
         "  a->cells = calloc(a->n ? a->n : 1, sizeof *a->cells);\n  if (!a->cells) return 5;\n",
         "    a->data[i] = &a->cells[i];\n    memcpy(a->data[i], &value, sizeof value);\n")
     | _ => ("", "", "    memcpy(&a->data[i], &value, sizeof value);\n")
   let readElement := match p.element with
     | .index => "    if (fscanf(cases, \"%zu\", &a->data[i]) != 1) return 6;\n"
     | .scalar k | .pointer k =>
-      s!"    uint{k.width}_t bits;\n    {CCde.scalarName (.scalar k)} value;\n" ++
+      s!"    uint{k.width}_t bits;\n    {scalarType k} value;\n" ++
       "    _Static_assert(sizeof bits == sizeof value, \"scalar width\");\n" ++
       s!"    if (fscanf(cases, \"%\" SCNu{k.width}, &bits) != 1) return 6;\n" ++
       "    memcpy(&value, &bits, sizeof value);\n" ++ writeCell
@@ -161,9 +150,14 @@ private inductive Argument where
   | index (name : String)
 
 private def Argument.signature : Argument → String
-  | .buffer p => s!"size_t, {CCde.declaration p.element.ty "*" true}"
-  | .scalar _ k => CCde.scalarName (.scalar k)
+  | .buffer p => s!"size_t, {p.typeName} const *"
+  | .scalar _ k => scalarType k
   | .index _ => "size_t"
+
+private def Argument.nativeTypes : Argument → List LLVM.NativeType
+  | .buffer _ => [.size, .ptr]
+  | .scalar _ k => [.scalar k]
+  | .index _ => [.size]
 
 private def Argument.actual : Argument → String
   | .buffer p => s!"{p.name}.n, {p.name}.n ? {p.name}.data : NULL"
@@ -171,7 +165,7 @@ private def Argument.actual : Argument → String
 
 private def Argument.local : Argument → String
   | .buffer p => s!"  struct input_{p.name} {p.name} = \{0};\n"
-  | .scalar name k => s!"  {CCde.scalarName (.scalar k)} {name};\n  uint{k.width}_t {name}_bits;\n"
+  | .scalar name k => s!"  {scalarType k} {name};\n  uint{k.width}_t {name}_bits;\n"
   | .index name => s!"  size_t {name};\n"
 
 private def Argument.read : Argument → String
@@ -182,18 +176,16 @@ private def Argument.read : Argument → String
     s!"  memcpy(&{name}, &{name}_bits, sizeof {name});\n"
   | .index name => s!"  if (fscanf(cases, \"%zu\", &{name}) != 1) \{ err = 8; goto cleanup; }\n"
 
-private structure Driver where
-  table : String
-  runner : String
+/-- The runner exports main. Give a hosted kernel entry a distinct link name in this executable. -/
+private def kernelSymbol (name : Lean.Name) : Lean.Name :=
+  if name == `main then `lean_gen_object_main else name
 
-/-- The kernel translation unit exports a typed dispatch table. The runner imports only that
-table, so names from its I/O headers cannot collide with user procedures. -/
-private def driverSource (result : Cde.Scalar) (args : List Argument) (names : Array String) : Driver :=
-  -- The hosted entry returns C int. The typed dispatch table carries Int32.
-  let mainAdapter := if names.contains "main" then
-    "static int32_t lean_gen_main_result(void) { return (int32_t)main(); }\n" else ""
-  let entries := names.toList.map (fun n => if n == "main" then "lean_gen_main_result" else n)
-    |> String.intercalate ", "
+/-- The runner selects a function by index. Only the LLVM module needs to spell its symbol. -/
+private def dispatchTable (names : Array String) : String :=
+  let pointers := names.toList.map fun name => s!"ptr @{kernelSymbol (.mkSimple name)}"
+  s!"\n@lean_gen_kernels = constant [{names.size} x ptr] [{String.intercalate ", " pointers}]\n"
+
+private def runnerSource (result : Cde.Scalar) (args : List Argument) (entryCount : Nat) : String :=
   let signature := if args.isEmpty then "void" else args |>.map Argument.signature |> String.intercalate ", "
   let arguments := args |>.map Argument.actual |> String.intercalate ", "
   let buffers := args.filterMap fun | .buffer p => some p | _ => none
@@ -202,10 +194,9 @@ private def driverSource (result : Cde.Scalar) (args : List Argument) (names : A
   let release := buffers |>.map (fun p =>
     let cells := if p.element matches .pointer _ then s!" free({p.name}.cells);" else ""
     s!"  free({p.name}.data); free({p.name}.saved);{cells}\n") |> String.join
-  let t := CCde.scalarName (.scalar result)
-  let table := s!"{t} (*const lean_gen_kernels[{names.size}])({signature})"
-  let runner :=
-    "\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n" ++
+  let t := scalarType result
+  let table := s!"{t} (*const lean_gen_kernels[{entryCount}])({signature})"
+  "#include <stdint.h>\n#include <stddef.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n" ++
     s!"extern {table};\n" ++
     (buffers |>.map Parameter.reader |> String.join) ++
     "static int lean_gen_run_case(FILE *cases, size_t which) {\n" ++
@@ -224,12 +215,16 @@ private def driverSource (result : Cde.Scalar) (args : List Argument) (names : A
     "    if (which >= sizeof lean_gen_kernels / sizeof lean_gen_kernels[0]) return 4;\n" ++
     "    if ((err = lean_gen_run_case(cases, which)) != 0) return err;\n  }\n" ++
     "  fclose(cases);\n  return scanned == EOF ? 0 : 8;\n}\n"
-  ⟨mainAdapter ++ table ++ " = {" ++ entries ++ "};\n", runner⟩
 
-private def mainSource (result : Cde.Scalar) (params : List Parameter) (indexCount : Nat) :
-    Array String → Driver :=
-  let indices := List.range indexCount |>.map fun i => Argument.index s!"arg{i}"
-  driverSource result (params.map .buffer ++ indices)
+private def bufferArguments (params : List Parameter) (indexCount : Nat) : List Argument :=
+  params.map .buffer ++ (List.range indexCount).map (fun i => .index s!"arg{i}")
+
+/-- Use a Clang that can also link the host C ABI runner. Lake puts Lean's
+bundled compiler ahead of the system compiler on PATH. -/
+def clang : IO String := do
+  if let some path ← IO.getEnv "CLANG" then return path
+  if ← System.FilePath.pathExists "/usr/bin/clang" then return "/usr/bin/clang"
+  return "clang"
 
 structure CompilerMode where
   name : String
@@ -241,10 +236,12 @@ def compilerModes : Array CompilerMode := #[
   { name := "sanitized", flags := #["-O1", "-g", "-fsanitize=address,undefined",
       "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"] }]
 
-/-- Compiled C, with a typed batch invocation. All execution is managed by Lean
+/-- Compiled native code with a typed batch invocation. All execution is managed by Lean
 IO. Each call uses a file to avoid pipe backpressure for large random batches. -/
-structure Compiled (Args : Type := U32ArrayArgs) (Result : Type := UInt32) where
+structure Compiled (Args Result : Type) where
   executable : System.FilePath
+  /-- Serialize a replay with the same ABI and bit patterns used by this executable. -/
+  encodeRequest : Array Args → String
   invokeMany : Array Args → IO (Array Result)
 
 /-- Exclusive creation decides ownership even when tasks or processes pick the same name. -/
@@ -268,10 +265,10 @@ private def invoke {Args : Type} (result : Cde.Scalar) (encodeRequest : Array Ar
   let results ← try
     let output ← IO.Process.output { cmd := executable.toString, args := #[request.toString] }
     unless output.exitCode == 0 do
-      throw (IO.userError s!"C execution failed ({mode.name}, exit {output.exitCode})\n{output.stderr}")
+      throw (IO.userError s!"Kernel execution failed ({mode.name}, exit {output.exitCode})\n{output.stderr}")
     let results ← decode result output.stdout
     unless results.size == args.size do
-      throw (IO.userError s!"C returned {results.size} results for {args.size} inputs")
+      throw (IO.userError s!"Kernel returned {results.size} results for {args.size} inputs")
     pure results
   catch err =>
     throw (IO.userError s!"{err}\nExecutable: {executable}\nRequest: {request}")
@@ -280,109 +277,102 @@ private def invoke {Args : Type} (result : Cde.Scalar) (encodeRequest : Array Ar
 
 /-- Every handle owns a distinct source and executable under `directory`.
 Failed invocations retain the exact request beside that executable for replay. -/
-private def compileSource {Args : Type} (result : Cde.Scalar) (directory : System.FilePath) (mode : CompilerMode)
-    (definitions : Array (String × String)) (driver : Array String → Driver)
+private def compileProgram {Args : Type} (result : Cde.Scalar) (directory : System.FilePath)
+    (mode : CompilerMode) (program : LLVM.Program) (entries : Array String) (args : List Argument)
     (encodeRequest : Array Args → String) : IO (Compiled Args result.denote) := do
-  if definitions.isEmpty then throw (IO.userError "Cannot compile an empty kernel set")
-  for (name, _) in definitions do
-    IO.ofExcept (C11.validateProcedureName name)
+  if entries.isEmpty then throw (IO.userError "Cannot compile an empty kernel set")
+  let assembly ← IO.ofExcept (program.toLLVM (symbol := kernelSymbol))
+  let signature : LLVM.Signature := ⟨(args.flatMap Argument.nativeTypes).toArray, .scalar result⟩
+  for name in entries do
+    IO.ofExcept (NativeABI.validateProcedureName name)
+    unless program.any (fun f => f.decl.name == .mkSimple name && f.signature == signature) do
+      throw (IO.userError s!"No kernel '{name}' matches the runner's ABI signature")
   IO.FS.createDirAll directory
   let root ← IO.FS.realPath directory
   let runDir ← reserveUnique fun id => do
     let path := root / s!"run-{id}"
     IO.FS.createDir path
     return path
-  let source := runDir / "kernels.c"
+  let source := runDir / "kernels.ll"
+  let object := runDir / "kernels.o"
   let runner := runDir / "runner.c"
   let executable := runDir / "kernels"
-  let functions := definitions |>.toList |>.map Prod.snd |> String.intercalate "\n"
-  let harness := driver (definitions |>.map Prod.fst)
-  -- The runner owns the process entry point. Rename kernel references to main in the test build.
-  let testMain := "#ifdef LEAN_GEN_TEST_LINKAGE\n#define main lean_gen_object_main\nextern int main(void);\n#endif\n"
-  IO.FS.writeFile source (CCde.preamble ++ testMain ++ functions ++ "\n" ++ harness.table)
-  IO.FS.writeFile runner (CCde.preamble ++ harness.runner)
-  let compiler := (← IO.getEnv "CC") |>.getD "cc"
-  let output ← IO.Process.output {
-    cmd := compiler
-    args := #["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"] ++
-      mode.flags ++ #["-DLEAN_GEN_TEST_LINKAGE", source.toString, runner.toString, "-o", executable.toString] }
-  unless output.exitCode == 0 do
-    throw (IO.userError s!"C compilation failed ({mode.name}) for {source}\n{output.stderr}")
-  return { executable, invokeMany := invoke result encodeRequest runDir executable mode }
+  IO.FS.writeFile source (assembly ++ dispatchTable entries)
+  IO.FS.writeFile runner (runnerSource result args entries.size)
+  let compiler ← clang
+  let compile (args : Array String) := do
+    let output ← IO.Process.output { cmd := compiler, args }
+    unless output.exitCode == 0 do
+      throw (IO.userError s!"Clang failed ({mode.name}) for {source}\n{output.stderr}")
+  compile (mode.flags ++ #["-fverify-intermediate-code", "-Wno-override-module", "-c",
+    source.toString, "-o", object.toString])
+  compile (#["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"] ++ mode.flags ++
+    #[runner.toString, object.toString, "-o", executable.toString])
+  return { executable, encodeRequest, invokeMany := invoke result encodeRequest runDir executable mode }
 
-def compile (directory : System.FilePath) (mode : CompilerMode)
-    (kernels : Array (String × CCde.backend.Stm Unit .u32)) : IO Compiled :=
-  let definitions := kernels |>.map fun (name, body) => (name, CCde.render name body)
-  compileSource .u32 directory mode definitions (mainSource .u32 [parameter "input" .u32] 0) encode
-
-def compilePairs (directory : System.FilePath) (mode : CompilerMode)
-    (element : Element)
-    (kernels : Array (String × Cde.PairKernel (.scalar element.scalar))) :
-    IO (Compiled (PairArgs element.scalar.denote)) :=
-  let definitions := kernels |>.map fun (name, body) => (name, CCde.renderPair name body)
-  compileSource .u32 directory mode definitions
-    (mainSource .u32 [parameter "left" element.scalar, parameter "right" element.scalar] 0)
-    (encodeArrays element.scalar element.scalar)
+private def compileFunctions {Args : Type} (result : Cde.Scalar) (directory : System.FilePath)
+    (mode : CompilerMode) (kernels : Array (Except String LLVM.Function)) (args : List Argument)
+    (encodeRequest : Array Args → String) (dependencies : LLVM.Program := #[]) :
+    IO (Compiled Args result.denote) := do
+  let entries ← IO.ofExcept (kernels.mapM id)
+  compileProgram result directory mode (dependencies ++ entries) (entries.map (·.decl.name.toString))
+    args encodeRequest
 
 /-- Compile kernels sharing an array input type and a scalar result type. -/
 def compileArray (directory : System.FilePath) (mode : CompilerMode)
     (input result : Cde.Scalar)
-    (kernels : Array (String × (CCde.ArrayArg 0 (.scalar input) →
-      CCde.backend.Stm Unit (.scalar result)))) :
+    (kernels : Array (String × (LLVMCde.ArrayArg 0 (.scalar input) →
+      LLVMCde.backend.Stm .closed (.scalar result)))) :
     IO (Compiled (ArrayArgs input.denote) result.denote) :=
-  let definitions := kernels |>.map fun (name, body) => (name, CCde.renderArray input result name body)
-  compileSource result directory mode definitions (mainSource result [parameter "input" input] 0)
+  let definitions := kernels |>.map fun (name, body) => LLVMCde.compileArray input result name body
+  compileFunctions result directory mode definitions (bufferArguments [parameter "input" input] 0)
     (encodeTyped input)
 
 def compileIndexedArray (directory : System.FilePath) (mode : CompilerMode)
     (input result : Cde.Scalar) (count : Nat)
-    (kernels : Array (String × (CCde.ArrayArg 0 (.scalar input) →
-      Vector (CCde.backend.Exp Unit .index) count → CCde.backend.Stm Unit (.scalar result)))) :
+    (kernels : Array (String × (LLVMCde.ArrayArg 0 (.scalar input) →
+      Vector (LLVMCde.backend.Exp .closed .index) count → LLVMCde.backend.Stm .closed (.scalar result)))) :
     IO (Compiled (IndexedArgs input.denote count) result.denote) := do
-  let definitions := kernels |>.map fun (name, body) => (name, CCde.renderIndexedArray input result name body)
-  compileSource result directory mode definitions (mainSource result [parameter "input" input] count)
+  let definitions := kernels |>.map fun (name, body) => LLVMCde.compileIndexedArray input result name body
+  compileFunctions result directory mode definitions (bufferArguments [parameter "input" input] count)
     (encodeIndexed input)
 
 /-- Compile a shaped matrix kernel behind its checked flat-buffer entry point. -/
 def compileMatrix (directory : System.FilePath) (mode : CompilerMode)
-    (element result : Cde.Scalar) (shape : CCde.MatrixShape)
-    (kernels : Array (String × CCde.MatrixKernel CCde.backend shape element result)) :
+    (element result : Cde.Scalar) (shape : LLVMCde.MatrixShape)
+    (kernels : Array (String × LLVMCde.MatrixKernel LLVMCde.backend shape element result)) :
     IO (Compiled (IndexedArgs element.denote shape.indexCount) result.denote) := do
-  let definitions := kernels.map fun (name, body) => (name, CCde.renderMatrix element result shape name body)
-  compileSource result directory mode definitions (mainSource result [parameter "input" element] shape.indexCount)
+  let definitions := kernels.map fun (name, body) => LLVMCde.compileMatrix element result shape name body
+  compileFunctions result directory mode definitions (bufferArguments [parameter "input" element] shape.indexCount)
     (encodeIndexed element)
 
 /-- Compile kernels with two independently typed array parameters. -/
 def compileArrays (directory : System.FilePath) (mode : CompilerMode)
     (l r result : Cde.Scalar)
-    (kernels : Array (String × (CCde.ArrayArg 0 (.scalar l) → CCde.ArrayArg 1 (.scalar r) →
-      CCde.backend.Stm Unit (.scalar result)))) :
+    (kernels : Array (String × (LLVMCde.ArrayArg 0 (.scalar l) → LLVMCde.ArrayArg 1 (.scalar r) →
+      LLVMCde.backend.Stm .closed (.scalar result)))) :
     IO (Compiled (PairArgs l.denote r.denote) result.denote) :=
-  let definitions := kernels |>.map fun (name, body) => (name, CCde.renderArrays l r result name body)
-  compileSource result directory mode definitions (mainSource result [parameter "left" l, parameter "right" r] 0)
+  let definitions := kernels |>.map fun (name, body) => LLVMCde.compileArrays l r result name body
+  compileFunctions result directory mode definitions (bufferArguments [parameter "left" l, parameter "right" r] 0)
     (encodeArrays l r)
 
-/-- Run emitted entry points taking two flat buffers (capacity, data) followed
-by size_t operands. The operands may include logical lengths of rectangular views. -/
-def compileIndexedPairSources (directory : System.FilePath) (mode : CompilerMode)
-    (l r : InputElement) (result : Cde.Scalar) (count : Nat) (definitions : Array (String × String)) :
-    IO (Compiled (IndexedPairArgs l.native r.native count) result.denote) :=
-  compileSource result directory mode definitions
-    (mainSource result [⟨"left", l⟩, ⟨"right", r⟩] count) (encodeIndexedPairs l r)
+/-- Invoke kernels with two flat buffers and target-width indices. Additional definitions
+provide callees in the same LLVM module. Only the listed kernels are dispatch entries. -/
+def compileIndexedPairFunctions (directory : System.FilePath) (mode : CompilerMode)
+    (l r : InputElement) (result : Cde.Scalar) (count : Nat) (kernels : Array (Except String LLVM.Function))
+    (dependencies : LLVM.Program := #[]) : IO (Compiled (IndexedPairArgs l.native r.native count) result.denote) :=
+  compileFunctions result directory mode kernels (bufferArguments [⟨"left", l⟩, ⟨"right", r⟩] count)
+    (encodeIndexedPairs l r) dependencies
 
 def compileIndexedArrays (directory : System.FilePath) (mode : CompilerMode)
     (l r : InputElement) (result : Cde.Scalar) (count : Nat)
-    (kernels : Array (String × (CCde.ArrayArg 0 l.ty → CCde.ArrayArg 1 r.ty →
-      Vector (CCde.backend.Exp Unit .index) count → CCde.backend.Stm Unit (.scalar result)))) :
+    (kernels : Array (String × LLVMCde.IndexedArraysKernel l.ty r.ty result count)) :
     IO (Compiled (IndexedPairArgs l.native r.native count) result.denote) := do
-  let definitions := kernels |>.map fun (name, body) => (name, CCde.renderIndexedArrays name body)
-  compileIndexedPairSources directory mode l r result count definitions
+  let definitions := kernels.map fun (name, body) => LLVMCde.compileIndexedArrays name body
+  compileIndexedPairFunctions directory mode l r result count definitions
 
 /-- The native input for one selected entry: a value for one argument, a tuple for several. -/
-abbrev ProcArgs : List CdeTop.Param → Type
-  | [] => Unit
-  | [p] => p.Input
-  | p :: q :: ps => p.Input × ProcArgs (q :: ps)
+abbrev ProcArgs := CdeTop.ProcArgs
 
 private def encodeParam : (p : CdeTop.Param) → p.Input → String
   | .base k, x => " " ++ toString (k.toBits x)
@@ -393,24 +383,24 @@ private def encodeFields : (ps : List CdeTop.Param) → ProcArgs ps → String
   | [p], x => encodeParam p x
   | p :: q :: ps, (x, xs) => encodeParam p x ++ encodeFields (q :: ps) xs
 
-/-- Replay input uses the same parameter order and scalar bit patterns as the C marshaller. -/
-def encodeProc (ps : List CdeTop.Param) (cases : Array (ProcArgs ps)) : String :=
+/-- Encode each call in parameter order, using the declared width of every scalar. -/
+private def encodeProc (ps : List CdeTop.Param) (cases : Array (ProcArgs ps)) : String :=
   cases |>.toList |>.map (fun xs => "0" ++ encodeFields ps xs ++ "\n") |> String.join
 
 /-- Compile all definitions and invoke the entry returned by the module builder. -/
 def compileModule {ps : List CdeTop.Param} {r : Cde.Scalar} (directory : System.FilePath)
-    (mode : CompilerMode) (program : CCde.top.Module (CdeTop.Ref CCde.top ps r)) :
+    (mode : CompilerMode) (program : LLVMCde.top.Module (CdeTop.Ref LLVMCde.top ps r)) :
     IO (Compiled (ProcArgs ps) r.denote) := do
-  let entry ← IO.ofExcept (CCde.moduleEntry program)
+  let (entry, ir) ← IO.ofExcept (LLVMCde.moduleEntry program)
   let args := ps.zipIdx.map fun (p, i) => match p with
     | .base k => Argument.scalar s!"arg{i}" k
     | .array k => Argument.buffer (parameter s!"arg{i}" k)
-  compileSource r directory mode #[entry] (driverSource r args) (encodeProc ps)
+  compileProgram r directory mode ir #[entry] args (encodeProc ps)
 
 /-- Compile a standalone procedure as a single-entry module. -/
 def compileProc {ps : List CdeTop.Param} {r : Cde.Scalar} (directory : System.FilePath)
-    (mode : CompilerMode) (name : String) (p : CCde.top.Proc ps r) :
+    (mode : CompilerMode) (name : String) (p : LLVMCde.top.Proc ps r) :
     IO (Compiled (ProcArgs ps) r.denote) :=
-  compileModule directory mode (CCde.top.define name p)
+  compileModule directory mode (LLVMCde.top.define name p)
 
-end LeanGen.Testing.CCall
+end LeanGen.Testing.NativeCall

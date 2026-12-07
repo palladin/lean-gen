@@ -7,19 +7,19 @@ namespace LeanGen.Tests
 open scoped LeanGen.Cde
 
 -- Object type codes determine the values seen by the semantic interpreter.
-example {t : Cde.Ty} {σ : Type} : Semantics.backend.Exp σ t = (σ → Except Semantics.Fault t.denote) := rfl
-example {t : Cde.Ty} {σ : Type} :
-    Semantics.backend.Stm σ t = (σ → Except Semantics.Fault (t.denote × σ)) := rfl
+example {t : Cde.Ty} {σ : Cde.Region} : Semantics.backend.Exp σ t = (σ.denote → Except Semantics.Fault t.denote) := rfl
+example {t : Cde.Ty} {σ : Cde.Region} :
+    Semantics.backend.Stm σ t = (σ.denote → Except Semantics.Fault (t.denote × σ.denote)) := rfl
 
-example (C : Cde) (x : C.Exp Unit .u64) : C.Stm Unit .u64 := by
-  fail_if_success have _ : Type := C.Exp Unit String
-  fail_if_success have _ : Type := C.Stm Unit (List UInt64)
-  fail_if_success have _ : Type := C.Exp Unit (.array 2 UInt64)
-  fail_if_success have _ : Type := C.Local Unit UInt64
+example (C : Cde) (x : C.Exp .closed .u64) : C.Stm .closed .u64 := by
+  fail_if_success have _ : Type := C.Exp .closed String
+  fail_if_success have _ : Type := C.Stm .closed (List UInt64)
+  fail_if_success have _ : Type := C.Exp .closed (.array 2 UInt64)
+  fail_if_success have _ : Type := C.Local .closed UInt64
   exact C.ret x
 
 -- The same scalar family supplies the initial literal and the arithmetic inside the loop.
-example {k : Cde.Scalar} {length} (C : Cde) (input : C.Exp Unit (.array length (.scalar k))) :
+example {k : Cde.Scalar} {length} (C : Cde) (input : C.Exp .closed (.array length (.scalar k))) :
     let n := C.num k
     Examples.Strymonas.Benchmarks.Kernel.sumOfSquares C input =
       C.withLocal (n.lit (k.ofNat 0)) fun sum =>
@@ -27,7 +27,7 @@ example {k : Cde.Scalar} {length} (C : Cde) (input : C.Exp Unit (.array length (
           (C.ret (C.dref sum)) := rfl
 
 /-- A local constant captures the value before the subsequent assignment. -/
-def snapshot (C : Cde) : C.Stm Unit .u32 :=
+def snapshot (C : Cde) : C.Stm .closed .u32 :=
   cde {
     let mut x : .u32 := 3
     let saved := x
@@ -36,7 +36,7 @@ def snapshot (C : Cde) : C.Stm Unit .u32 :=
   }
 
 /-- Extending local state keeps the two mutable variables independent. -/
-def nested (C : Cde) : C.Stm Unit .u32 :=
+def nested (C : Cde) : C.Stm .closed .u32 :=
   cde {
     let mut outer : .u32 := 3
     let mut inner := outer
@@ -44,7 +44,7 @@ def nested (C : Cde) : C.Stm Unit .u32 :=
     return inner + outer
   }
 
-def weakened (C : Cde) : C.Stm Unit .u32 :=
+def weakened (C : Cde) : C.Stm .closed .u32 :=
   C.withLocal (C.u32 3) fun outer =>
     C.withLocal (C.u32 100) fun _ =>
       outer |> C.dref |> C.weaken |> C.ret
@@ -54,8 +54,8 @@ example : (nested Semantics.backend |> Semantics.execute) = .ok 10 := rfl
 example : (weakened Semantics.backend |> Semantics.execute) = .ok 3 := rfl
 
 -- Helper arguments use the expected object type. Ordinary Lean arguments keep their host meaning.
-example (C : Cde) (xs : C.Exp Unit (.array 1 .u8)) (words : List UInt32)
-    (toIndex : (byte : C.Exp Unit .u8) → C.Exp Unit .index) :
+example (C : Cde) (xs : C.Exp .closed (.array 1 .u8)) (words : List UInt32)
+    (toIndex : (byte : C.Exp .closed .u8) → C.Exp .closed .index) :
     (cde {
       let n := toIndex (byte := xs[0])
       let mut sum := C.u32 (words |>.foldl (· + ·) 0)
@@ -64,7 +64,7 @@ example (C : Cde) (xs : C.Exp Unit (.array 1 .u8)) (words : List UInt32)
         else if i == 5 then sum += 2
         else sum += 3
       return sum
-    } : C.Stm Unit .u32) =
+    } : C.Stm .closed .u32) =
       C.letL (toIndex (C.arrayGet' xs (C.fin ⟨0, by decide⟩))) fun n =>
         C.withLocal (C.u32 (words |>.foldl (· + ·) 0)) fun sum =>
           C.seq (C.for_ (C.index 1) (C.weaken n) fun i =>
@@ -72,26 +72,26 @@ example (C : Cde) (xs : C.Exp Unit (.array 1 .u8)) (words : List UInt32)
               (C.if_ (C.indexEq i (C.index 5)) (C.addAssign sum (C.u32 2))
                 (C.addAssign sum (C.u32 3)))) (C.ret (C.dref sum)) := rfl
 
-example (C : Cde) : (cde {} : C.Stm Unit .unit) = C.unit := rfl
+example (C : Cde) : (cde {} : C.Stm .closed .unit) = C.unit := rfl
 
-example (C : Cde) (_xs : C.Exp Unit (.array 1 .u32)) (_done : C.Exp Unit .unit) : True := by
-  fail_if_success have _ : C.Stm Unit .u32 := cde { let x : .u32 := 1; x := 2; return x }
-  fail_if_success have _ : C.Stm Unit .u32 := cde { return 1; return 2 }
-  fail_if_success have _ : C.Stm Unit .unit := cde { for _ in _xs do return _done }
-  fail_if_success have _ : C.Stm Unit .index := cde { return 4294967296 }
+example (C : Cde) (_xs : C.Exp .closed (.array 1 .u32)) (_done : C.Exp .closed .unit) : True := by
+  fail_if_success have _ : C.Stm .closed .u32 := cde { let x : .u32 := 1; x := 2; return x }
+  fail_if_success have _ : C.Stm .closed .u32 := cde { return 1; return 2 }
+  fail_if_success have _ : C.Stm .closed .unit := cde { for _ in _xs do return _done }
+  fail_if_success have _ : C.Stm .closed .index := cde { return 4294967296 }
   trivial
 
 -- Mixed precision is explicit at the assignment and argument boundaries.
-example (C : Cde) (_signed : C.Exp Unit (.array 1 .i16)) (_gains : C.Exp Unit (.array 1 .f32)) : True := by
-  fail_if_success have _ : C.Stm Unit .i16 := cde { return _gains[0] + _signed[0] }
-  fail_if_success have _ : C.Stm Unit .u64 := cde {
+example (C : Cde) (_signed : C.Exp .closed (.array 1 .i16)) (_gains : C.Exp .closed (.array 1 .f32)) : True := by
+  fail_if_success have _ : C.Stm .closed .i16 := cde { return _gains[0] + _signed[0] }
+  fail_if_success have _ : C.Stm .closed .u64 := cde {
     let mut acc : .u64 := 0
     acc := _signed[0]
     return acc
   }
   trivial
 
-private def mixedLocals (C : Cde) : C.Stm Unit .f64 :=
+private def mixedLocals (C : Cde) : C.Stm .closed .f64 :=
   cde {
     let mut count : .i16 := -3
     let mut gain : .f32 := 1.5
@@ -106,42 +106,42 @@ private def mixedLocals (C : Cde) : C.Stm Unit .f64 :=
   | .error _ => false
 
 section
-open CCde (backend)
+open LLVMCde (backend)
 
--- A C signature checks both the array element and the result against the kernel.
-example (kernel : CCde.ArrayArg 0 .u64 → backend.Stm Unit .u64) : String := by
-  fail_if_success exact CCde.renderArray .i64 .u64 "squares" kernel
-  fail_if_success exact CCde.renderArray .u64 .i64 "squares" kernel
-  exact CCde.renderArray .u64 .u64 "squares" kernel
+-- The native signature checks both the array element and the result against the kernel.
+example (kernel : LLVMCde.ArrayArg 0 .u64 → backend.Stm .closed .u64) : Except String LLVM.Function := by
+  fail_if_success exact LLVMCde.compileArray .i64 .u64 "squares" kernel
+  fail_if_success exact LLVMCde.compileArray .u64 .i64 "squares" kernel
+  exact LLVMCde.compileArray .u64 .u64 "squares" kernel
 
--- These conversions must stay ill-typed after specializing a kernel to C.
-example (_p : backend.Exp Unit .bool) (_x : backend.Exp Unit .u32)
-    (_r : backend.Local Unit .u32) (_s : backend.Stm Unit .bool)
-    (_a : CCde.ArrayArg 0 .bool) : True := by
-  fail_if_success have _ : backend.Exp Unit .u32 := _p
-  fail_if_success have _ : backend.Local Unit .u32 := _x
-  fail_if_success have _ : backend.Exp Unit .u32 := _r
-  fail_if_success have _ : backend.Stm Unit .u32 := _s
-  fail_if_success have _ : CCde.ArrayArg 0 .u32 := _a
-  fail_if_success have _ : backend.Exp (UInt32 × Unit) .u32 := _x
-  fail_if_success have _ : backend.Local (UInt32 × Unit) .u32 := _r
-  fail_if_success have _ : backend.Stm (UInt32 × Unit) .bool := _s
-  fail_if_success have _ : backend.Exp Unit .index := backend.index (2 ^ 64)
-  fail_if_success have _ : backend.Exp Unit .u32 := backend.modConst _x 0
+-- These conversions must stay ill-typed after specializing a kernel to the LLVM backend.
+example (_p : backend.Exp .closed .bool) (_x : backend.Exp .closed .u32)
+    (_r : backend.Local .closed .u32) (_s : backend.Stm .closed .bool)
+    (_a : LLVMCde.ArrayArg 0 .bool) : True := by
+  fail_if_success have _ : backend.Exp .closed .u32 := _p
+  fail_if_success have _ : backend.Local .closed .u32 := _x
+  fail_if_success have _ : backend.Exp .closed .u32 := _r
+  fail_if_success have _ : backend.Stm .closed .u32 := _s
+  fail_if_success have _ : LLVMCde.ArrayArg 0 .u32 := _a
+  fail_if_success have _ : backend.Exp (.local .u32 .closed) .u32 := _x
+  fail_if_success have _ : backend.Local (.local .u32 .closed) .u32 := _r
+  fail_if_success have _ : backend.Stm (.local .u32 .closed) .bool := _s
+  fail_if_success have _ : backend.Exp .closed .index := backend.index (2 ^ 64)
+  fail_if_success have _ : backend.Exp .closed .u32 := backend.modConst _x 0
   trivial
 
 end
 
-example (C : Cde) : C.index? (σ := Unit) USize.size = none := by simp [Cde.index?]
+example (C : Cde) : C.index? (σ := .closed) USize.size = none := by simp [Cde.index?]
 
 example (C : Cde) (n : Nat) (fits : n < USize.size) :
-    C.index? (σ := Unit) n = some (C.index n fits) := by simp [Cde.index?, fits]
+    C.index? (σ := .closed) n = some (C.index n fits) := by simp [Cde.index?, fits]
 
-example (C : Cde) : C.index? (σ := Unit) (2 ^ 64) = none := by
+example (C : Cde) : C.index? (σ := .closed) (2 ^ 64) = none := by
   simp [Cde.index?, Nat.not_lt_of_ge USize.size_le]
 
 example (n : Nat) (fits : n < USize.size) :
-    (Semantics.backend.index n fits) () = .ok n := rfl
+    (Semantics.backend.index (σ := .closed) n fits) () = .ok n := rfl
 
 open Semantics (backend execute)
 
@@ -178,10 +178,10 @@ example : (backend.while_ (backend.indexLt (backend.index 0) (backend.index 1))
 example : (checked.while_ (checked.indexLt (checked.index 0) (checked.index 1)) checked.unit
     |> execute) = .error .timeout := rfl
 
-example : checked.while_ (checked.indexLt (checked.index 1) (checked.index 0)) checked.unit () =
+example : checked.while_ (σ := .closed) (checked.indexLt (checked.index 1) (checked.index 0)) checked.unit () =
     .ok ((), ()) := rfl
 
-example : checked.while_ (checked.indexLt (checked.index 0) (checked.index 1))
+example : checked.while_ (σ := .closed) (checked.indexLt (checked.index 0) (checked.index 1))
     (checked.arrayGet (t := .u8) (n := 0) (fun _ => .ok #v[]) (checked.checkFin 0 (checked.index 0)) fun _ => checked.unit) () =
       .error .outOfBounds := rfl
 

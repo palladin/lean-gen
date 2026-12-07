@@ -24,7 +24,7 @@ inductive Scalar where
   | int (kind : IntType)
   | f32
   | f64
-  deriving DecidableEq, BEq
+  deriving DecidableEq, BEq, ReflBEq
 
 /-- The Lean values represented by this numeric object type. -/
 abbrev Scalar.denote : Scalar → Type
@@ -134,6 +134,11 @@ def width : Scalar → Nat
 def toBits : (k : Scalar) → k.denote → Nat
   | .int k => fun x => (k.toInt x % (2 ^ k.width : Nat)).toNat
   | .f32 | .f64 => fun x => x.toBits.toNat
+
+theorem toBits_u64 (x : UInt64) : Scalar.u64.toBits x = x.toNat := by
+  change ((x.toNat : Int) % (2 ^ 64 : Nat)).toNat = _
+  rw [Int.emod_eq_of_lt (by omega) (by exact_mod_cast x.toNat_lt_size)]
+  rfl
 
 def ofBits : (k : Scalar) → Nat → k.denote
   | .int k => fun n => k.ofInt n

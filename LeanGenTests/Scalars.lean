@@ -40,7 +40,7 @@ private def observe (k : Cde.Scalar) : k.denote → Nat :=
   | .f64 => fun x => if x.isNaN then 0x7ff8000000000000 else x.toBits.toNat
 
 private def lastValue {k : Cde.Scalar} (C : Cde) {n}
-    (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
+    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
   cde {
     let mut last : .scalar k := 0
     for x in input do last := x
@@ -48,7 +48,7 @@ private def lastValue {k : Cde.Scalar} (C : Cde) {n}
   }
 
 private def selfCompare {k : Cde.Scalar} (C : Cde) {n}
-    (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
+    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
   cde {
     let mut result : .scalar k := 0
     for x in input do
@@ -60,7 +60,7 @@ private def selfCompare {k : Cde.Scalar} (C : Cde) {n}
   }
 
 private def arithmetic {k : Cde.Scalar} (C : Cde) {n}
-    (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
+    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
   cde {
     let mut acc : .scalar k := 0
     for x in input do
@@ -71,7 +71,7 @@ private def arithmetic {k : Cde.Scalar} (C : Cde) {n}
   }
 
 private def divide {k : Cde.Scalar} (C : Cde) {n}
-    (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
+    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
   cde {
     let mut acc : .scalar k := 0
     for i in [:C.arrayLen input] do
@@ -83,7 +83,7 @@ private def divide {k : Cde.Scalar} (C : Cde) {n}
 /-- With x equal to one ulp at 1, the product rounds to 1. Contracting the
 multiplication and subtraction would give a nonzero result. -/
 private def rounding {k : Cde.Scalar} (C : Cde) {n}
-    (input : C.Exp Unit (.array n (.scalar k))) : C.Stm Unit (.scalar k) :=
+    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
   cde {
     let mut result : .scalar k := 0
     for x in input do result := (1 + x) * (1 - x) - 1
@@ -91,43 +91,47 @@ private def rounding {k : Cde.Scalar} (C : Cde) {n}
   }
 
 private def convertLast (src dst : Cde.Scalar)
-    (C : Cde) {n} (input : C.Exp Unit (.array n (.scalar src))) : C.Stm Unit (.scalar dst) :=
+    (C : Cde) {n} (input : C.Exp .closed (.array n (.scalar src))) : C.Stm .closed (.scalar dst) :=
   cde {
     let mut last : .scalar dst := C.lit (dst.ofBits 0)
     for x in input do last := C.cast dst x
     return last
   }
 
-/-- The C result retains the destination type, so narrowing the result again cannot hide
-an incorrect cast. Each input/output type pair has its own compiled C signature. -/
-private def checkConversion (directory : System.FilePath) (mode : CCall.CompilerMode)
+/-- The kernel result retains the destination type, so narrowing the result again cannot hide
+an incorrect cast. Each input/output type pair has its own native ABI signature. -/
+private def checkConversion (directory : System.FilePath) (mode : NativeCall.CompilerMode)
     (config : Configuration) (src dst : Cde.Scalar) [Plausible.Arbitrary (List src.denote)]
     [Plausible.Shrinkable src.denote] [Repr src.denote] (fixed : Array (List src.denote)) : IO Nat := do
-  let name := s!"cast_{CCde.scalarName (.scalar src)}_to_{CCde.scalarName (.scalar dst)}"
-  let compiled ← CCall.compileArray directory mode src dst #[(name, convertLast src dst CCde.backend)]
-  let test : Differential (List src.denote) Nat (CCall.ArrayArgs src.denote) dst.denote := {
+  let kindName : Cde.Scalar → String
+    | .int k => (if k.isSigned then "i" else "u") ++ toString k.width
+    | .f32 => "f32"
+    | .f64 => "f64"
+  let name := s!"cast_{kindName src}_to_{kindName dst}"
+  let compiled ← NativeCall.compileArray directory mode src dst #[(name, convertLast src dst LLVMCde.backend)]
+  let test : Differential (List src.denote) Nat (NativeCall.ArrayArgs src.denote) dst.denote := {
     spec := fun xs => xs.getLast? |>.map (src.convert dst) |>.getD (dst.ofBits 0) |> observe dst
-    adapter := ⟨CCall.ArrayArgs.ofList 0, Except.ok ∘ observe dst⟩
+    adapter := ⟨NativeCall.ArrayArgs.ofList 0, Except.ok ∘ observe dst⟩
     invokeMany := compiled.invokeMany }
   let report ← test.run config fixed
-  checkReport name compiled (CCall.encodeTyped src) mode config test report
+  checkReport name compiled mode config test report
 
 private def targets : List Cde.Scalar :=
   [.u8, .u16, .u32, .u64, .i8, .i16, .i32, .i64, .f32, .f64]
 
 private structure Case (k : Cde.Scalar) where
   name : String
-  kernel : CCde.ArrayArg 0 (.scalar k) → CCde.backend.Stm Unit (.scalar k)
+  kernel : LLVMCde.ArrayArg 0 (.scalar k) → LLVMCde.backend.Stm .closed (.scalar k)
   spec : List k.denote → k.denote
   bits : k.denote → Nat
 
-private def checkFamily (directory : System.FilePath) (mode : CCall.CompilerMode)
+private def checkFamily (directory : System.FilePath) (mode : NativeCall.CompilerMode)
     (config : Configuration) (k : Cde.Scalar) [OfNat k.denote 0] [OfNat k.denote 1]
     [Neg k.denote] [Add k.denote] [Sub k.denote] [Mul k.denote] [Div k.denote]
     [BEq k.denote] [LT k.denote] [DecidableLT k.denote] [Repr k.denote] : IO Nat := do
   let _ : Plausible.Arbitrary (List k.denote) := ⟨Plausible.Gen.listOf (scalarGen k)⟩
   let _ : Plausible.Shrinkable k.denote := shrinkScalar k
-  let C := CCde.backend
+  let C := LLVMCde.backend
   let cases : Array (Case k) := #[
     ⟨"identity_bits", lastValue C, (·.getLast?.getD 0), k.toBits⟩,
     ⟨"self_compare", selfCompare C, fun xs =>
@@ -142,14 +146,14 @@ private def checkFamily (directory : System.FilePath) (mode : CCall.CompilerMode
       fun xs => xs.getLast? |>.map (fun x => (1 + x) * (1 - x) - 1) |>.getD 0, observe k⟩
   let sample := edges k
   let constants := sample.toArray.zipIdx |>.map fun (x, i) =>
-    (s!"literal_{i}", fun _ : CCde.ArrayArg 0 (.scalar k) => C.ret (C.lit x))
+    (s!"literal_{i}", fun _ : LLVMCde.ArrayArg 0 (.scalar k) => C.ret (C.lit x))
   let kernels := cases |>.map fun c => (c.name, c.kernel)
-  let compiled ← CCall.compileArray directory mode k k (kernels ++ constants)
-  let args := constants.zipIdx |>.map fun (_, i) => CCall.ArrayArgs.ofList (cases.size + i) []
+  let compiled ← NativeCall.compileArray directory mode k k (kernels ++ constants)
+  let args := constants.zipIdx |>.map fun (_, i) => NativeCall.ArrayArgs.ofList (cases.size + i) []
   let results ← compiled.invokeMany args
   unless results.map k.toBits == (sample |>.map k.toBits |>.toArray) do
     let request := compiled.executable.withFileName "literal-failure.txt"
-    IO.FS.writeFile request (CCall.encodeTyped k args)
+    IO.FS.writeFile request (compiled.encodeRequest args)
     throw (IO.userError s!"Scalar literal bit mismatch ({mode.name})\nExecutable: {compiled.executable}\nRequest: {request}")
   let min := k.ofBits (2 ^ (k.width - 1))
   let ones := k.ofBits (2 ^ k.width - 1)
@@ -157,30 +161,30 @@ private def checkFamily (directory : System.FilePath) (mode : CCall.CompilerMode
     (sample |>.map (fun x => [x]) |>.toArray)
   let mut count := constants.size
   for (c, i) in cases.zipIdx do
-    let test : Differential (List k.denote) Nat (CCall.ArrayArgs k.denote) k.denote :=
-      ⟨c.bits ∘ c.spec, ⟨CCall.ArrayArgs.ofList i, .ok ∘ c.bits⟩, compiled.invokeMany⟩
+    let test : Differential (List k.denote) Nat (NativeCall.ArrayArgs k.denote) k.denote :=
+      ⟨c.bits ∘ c.spec, ⟨NativeCall.ArrayArgs.ofList i, .ok ∘ c.bits⟩, compiled.invokeMany⟩
     let report ← test.run config fixed
-    count := count + (← checkReport c.name compiled (CCall.encodeTyped k) mode config test report)
+    count := count + (← checkReport c.name compiled mode config test report)
   for dst in targets do
     count := count + (← checkConversion directory mode config k dst fixed)
   return count
 
-private def checkMixed (directory : System.FilePath) (mode : CCall.CompilerMode)
+private def checkMixed (directory : System.FilePath) (mode : NativeCall.CompilerMode)
     (config : Configuration) : IO Nat := do
   let _ : Plausible.Arbitrary (List Int16 × List Float32) := ⟨do
     return (← Plausible.Gen.listOf (scalarGen .i16), ← Plausible.Gen.listOf (scalarGen .f32))⟩
   let _ : Plausible.Shrinkable Int16 := shrinkScalar .i16
   let _ : Plausible.Shrinkable Float32 := shrinkScalar .f32
-  let compiled ← CCall.compileArrays directory mode .i16 .f32 .u64
-    #[("sum_levels", Examples.MixedScalars.Kernel.sumLevels CCde.backend)]
+  let compiled ← NativeCall.compileArrays directory mode .i16 .f32 .u64
+    #[("sum_levels", Examples.MixedScalars.Kernel.sumLevels LLVMCde.backend)]
   let test : Differential (List Int16 × List Float32) UInt64 _ UInt64 := {
     spec := fun (samples, gains) => Examples.MixedScalars.Spec.sumLevels samples gains
-    adapter := ⟨CCall.PairArgs.ofLists 0, .ok⟩
+    adapter := ⟨NativeCall.PairArgs.ofLists 0, .ok⟩
     invokeMany := compiled.invokeMany }
   let report ← test.run config #[([], []), ([1], []), ([], [1.0]),
     ([-10, 7, 300, 11], [1.0, 0.5, 1.0]), ([-32768, 32767], [-1.0, 10.0]),
     ([1, 1, 1], [Float32.ofBits 0x7f800000, Float32.ofBits 0xff800000, Float32.ofBits 0x7fc00001])]
-  checkReport "sum_levels" compiled (CCall.encodeArrays .i16 .f32) mode config test report
+  checkReport "sum_levels" compiled mode config test report
 
 /-- Both a literal and a bound word must force unsigned arithmetic on ILP32 and LLP64. -/
 private def wideProduct (C : CdeTop) : C.Proc [.base .u32] .u32 :=
@@ -193,23 +197,22 @@ private def wideProduct (C : CdeTop) : C.Proc [.base .u32] .u32 :=
 example : ((Semantics.runProc "wide_product" wideProduct).map (fun f => (f 0, f 1))) =
     .ok (.ok 2, .ok 3) := by rfl'
 
-private def checkWideProduct (directory : System.FilePath) (mode : CCall.CompilerMode) : IO Nat := do
-  let proc := wideProduct CCde.top
-  let compiled ← CCall.compileProc directory mode "wide_product" proc
+private def checkWideProduct (directory : System.FilePath) (mode : NativeCall.CompilerMode) : IO Nat := do
+  let proc := wideProduct LLVMCde.top
+  let compiled ← NativeCall.compileProc directory mode "wide_product" proc
   unless (← compiled.invokeMany #[0, 1]) == #[2, 3] do
     throw (IO.userError s!"Incorrect UInt32 product ({mode.name})")
-  -- Clang's freestanding headers let the native suite also check 32-bit long targets.
   if mode.name == "O2" then
-    let cc := (← IO.getEnv "CC").getD "cc"
-    if (← IO.Process.output {cmd := cc, args := #["--version"]}).stdout.contains "clang" then
-      let source := CCde.preamble ++ (← IO.ofExcept (CCde.ppProc "wide_product" proc))
-      for target in ["i386-unknown-none", "x86_64-pc-windows-msvc"] do
-        let output ← IO.Process.output {cmd := cc, args := #["-target", target, "-ffreestanding",
-          "-std=c11", "-Werror", "-pedantic-errors", "-fsyntax-only", "-x", "c", "-"]} (some source)
-        unless output.exitCode == 0 do throw (IO.userError s!"{target}: {output.stderr}")
+    let clang ← NativeCall.clang
+    let program ← IO.ofExcept (LLVMCde.compileModule (LLVMCde.top.define "wide_product" proc))
+    for (target, width) in [("i386-unknown-none", LLVM.SizeWidth.w32), ("x86_64-pc-windows-msvc", .w64)] do
+      let source ← IO.ofExcept (LLVM.Program.toLLVM program ⟨width, target⟩)
+      let output ← IO.Process.output {cmd := clang, args := #["-target", target,
+        "-S", "-x", "ir", "-", "-o", "-"]} (some source)
+      unless output.exitCode == 0 do throw (IO.userError s!"{target}: {output.stderr}")
   return 2
 
-def checkScalars (directory : System.FilePath) (mode : CCall.CompilerMode)
+def checkScalars (directory : System.FilePath) (mode : NativeCall.CompilerMode)
     (config : Configuration) : IO Nat := do
   let generated ← WordPrograms.check directory mode config
   let mut count := generated + (← checkMixed directory mode config) + (← checkWideProduct directory mode)

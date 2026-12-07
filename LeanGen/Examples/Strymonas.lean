@@ -1,4 +1,4 @@
-import LeanGen.CCde
+import LeanGen.LLVMCde
 import LeanGen.Examples.Strymonas.AmRadio.Spec
 import LeanGen.Examples.Strymonas.Benchmarks.Correctness
 import LeanGen.Examples.Strymonas.Correctness
@@ -6,31 +6,28 @@ import LeanGen.Examples.Strymonas.GnuRadioFm.Spec
 import LeanGen.Examples.Strymonas.SlidingWindow.Spec
 import LeanGen.Examples.Strymonas.StreamItFm.Spec
 
-/-! Runnable examples used by both the C emitter and the compiled-C/spec tests. -/
+/-! Runnable kernels and ordinary Lean specifications for native differential tests. -/
 
 set_option autoImplicit false
 
 namespace LeanGen.Examples.Strymonas
 
-structure Example (Input : Type) where
+universe u
+
+structure Example (Input : Type) (Program : Type u) where
   name : String
   spec : Input → UInt32
-  program : CCde.backend.Stm Unit .u32
+  program : Program
 
-def arrayExamples : Array (Example (List UInt32)) :=
-  let C := CCde.backend
-  #[⟨"sum_squares", Benchmarks.Spec.sumOfSquares, Benchmarks.Kernel.sumOfSquares C CCde.input⟩,
-    ⟨"sum", Benchmarks.Spec.sum, Benchmarks.Kernel.sum C CCde.input⟩,
-    ⟨"sum_squares_even", Benchmarks.Spec.sumOfSquaresEven, Benchmarks.Kernel.sumOfSquaresEven C CCde.input⟩]
+def arrayExamples : Array (Example (List UInt32) (LLVMCde.ArrayArg 0 .u32 → LLVMCde.Stm .closed .u32)) :=
+  let C := LLVMCde.backend
+  #[⟨"sum_squares", Benchmarks.Spec.sumOfSquares, Benchmarks.Kernel.sumOfSquares C⟩,
+    ⟨"sum", Benchmarks.Spec.sum, Benchmarks.Kernel.sum C⟩,
+    ⟨"sum_squares_even", Benchmarks.Spec.sumOfSquaresEven, Benchmarks.Kernel.sumOfSquaresEven C⟩]
 
-def closedExamples : Array (Example Unit) := #[
-  ⟨"ex2", fun _ => Spec.ex2, Kernel.ex2 CCde.backend⟩,
-  ⟨"same_st", fun _ => Spec.sameSt, Kernel.sameSt CCde.backend⟩]
-
-def kernels : Array (String × CCde.backend.Stm Unit .u32) :=
-  let arrays := arrayExamples |>.map fun e => (e.name, e.program)
-  let closed := closedExamples |>.map fun e => (e.name, e.program)
-  arrays ++ closed
+def closedExamples : Array (Example Unit (CdeTop.Kernel [] .u32)) := #[
+  ⟨"ex2", fun _ => Spec.ex2, .of fun C => C.procBody (Kernel.ex2 C.toCde)⟩,
+  ⟨"same_st", fun _ => Spec.sameSt, .of fun C => C.procBody (Kernel.sameSt C.toCde)⟩]
 
 structure PairExample (t : Cde.Ty) where
   name : String
@@ -50,12 +47,13 @@ def wordPairs : Array (PairExample .u32) :=
 def bytePairs : Array (PairExample .u8) :=
   #[⟨"decoding", Benchmarks.Spec.decoding, Benchmarks.Kernel.decoding⟩]
 
-/-- All runnable kernels, rendered with their corresponding C signatures. -/
-def renderKernels : Array String :=
-  let unary := kernels |>.map fun (name, body) => CCde.render name body
-  let words := wordPairs |>.map fun e => CCde.renderPair e.name e.program
-  let bytes := bytePairs |>.map fun e => CCde.renderPair e.name e.program
-  let squares64 := CCde.renderArray .u64 .u64 "sum_squares_u64" (Benchmarks.Kernel.sumOfSquares CCde.backend)
-  #[squares64] ++ unary ++ words ++ bytes
+/-- Compile all runnable kernels with their native ABI signatures. -/
+def compileModule : Except String LLVM.Program := do
+  let squares64 ← LLVMCde.compileKernel "sum_squares_u64" (Benchmarks.Kernel.sumOfSquaresProc 0)
+  let unary ← arrayExamples.mapM fun e => LLVMCde.compileArray .u32 .u32 e.name e.program
+  let closed ← closedExamples.mapM fun e => LLVMCde.compileKernel e.name e.program
+  let words ← wordPairs.mapM fun e => LLVMCde.compilePair e.name e.program
+  let bytes ← bytePairs.mapM fun e => LLVMCde.compilePair e.name e.program
+  return squares64 ++ unary ++ closed.flatten ++ words ++ bytes
 
 end LeanGen.Examples.Strymonas

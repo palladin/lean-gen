@@ -7,7 +7,7 @@ mutable array arguments, procedures, and PkCde is tracked in docs/PORTING.md.
 The Lean backend distinguishes size arithmetic from indices bounded by an array dimension.
 
 `σ` describes the local state available at a program point. Introducing a local of object type `t`
-extends the state to `t.denoteWith C.dimTypes × σ`. Arrays, bounded indices and scoped
+extends its lexical region to `.local t σ`. Arrays, bounded indices and scoped
 pointers are object types. A scalar write requires a pointer to live storage.
 -/
 set_option autoImplicit false
@@ -65,95 +65,93 @@ structure Cde.SizeOps (Exp : Cde.Ty → Type) where
   toUInt64 : Exp .index → Exp .u64
 
 /-- The operations that interpret a low-level kernel. A failed index check reports
-`.outOfBounds` in the Lean semantics and aborts the generated C computation. -/
+`.outOfBounds` in the Lean semantics and aborts the native kernel. -/
 structure Cde where
   /-- An expression of object type `t` can read the local state `σ`. -/
-  Exp : (σ : Type) → (t : Cde.Ty) → Type
+  Exp : (σ : Cde.Region) → (t : Cde.Ty) → Type
   /-- A statement can update local state `σ` and produce a result of object type `t`. -/
-  Stm : (σ : Type) → (t : Cde.Ty) → Type
-  /-- Lean types used for local storage. Read runtime extents with `dim` or `arrayLen`. -/
-  dimTypes : Cde.Dim.Types := .ofEnv (fun _ => 0)
+  Stm : (σ : Cde.Region) → (t : Cde.Ty) → Type
   /-- Select a scalar's operations, usable at each local scope of the kernel. -/
-  num : (k : Cde.Scalar) → ⦃σ : Type⦄ → Cde.Num (Exp σ) k
+  num : (k : Cde.Scalar) → ⦃σ : Cde.Region⦄ → Cde.Num (Exp σ) k
   /-- Select the size arithmetic in the current kernel scope. -/
-  sizeOps : ⦃σ : Type⦄ → Cde.SizeOps (Exp σ)
+  sizeOps : ⦃σ : Cde.Region⦄ → Cde.SizeOps (Exp σ)
   /-- Convert between scalar types with the rounding and range rules of `Cde.Scalar.convert`. -/
-  convert : {σ : Type} → (src dst : Cde.Scalar) → Exp σ (.scalar src) → Exp σ (.scalar dst)
+  convert : {σ : Cde.Region} → (src dst : Cde.Scalar) → Exp σ (.scalar src) → Exp σ (.scalar dst)
   /-- Unsigned 32-bit remainder by a nonzero literal chosen by the generator. -/
-  modConst : {σ : Type} → Exp σ .u32 → (divisor : UInt32) →
+  modConst : {σ : Cde.Region} → Exp σ .u32 → (divisor : UInt32) →
     (nonzero : divisor ≠ 0 := by decide) → Exp σ .u32
   /-- Bitwise AND of two unsigned 32-bit words. -/
-  logAnd : {σ : Type} → Exp σ .u32 → Exp σ .u32 → Exp σ .u32
+  logAnd : {σ : Cde.Region} → Exp σ .u32 → Exp σ .u32 → Exp σ .u32
 
   /-- Boolean conjunction. Evaluate the right operand only when the left is true. -/
-  and : {σ : Type} → Exp σ .bool → Exp σ .bool → Exp σ .bool
+  and : {σ : Cde.Region} → Exp σ .bool → Exp σ .bool → Exp σ .bool
   /-- Boolean disjunction. Evaluate the right operand only when the left is false. -/
-  or : {σ : Type} → Exp σ .bool → Exp σ .bool → Exp σ .bool
+  or : {σ : Cde.Region} → Exp σ .bool → Exp σ .bool → Exp σ .bool
 
   /-- Select a by-value result, evaluating only the chosen branch. -/
-  cond : {σ : Type} → {t : Cde.Ty} → [Cde.ByValue t] → Exp σ .bool → Exp σ t → Exp σ t → Exp σ t
+  cond : {σ : Cde.Region} → {t : Cde.Ty} → [Cde.ByValue t] → Exp σ .bool → Exp σ t → Exp σ t → Exp σ t
   /-- Evaluate the value when the condition holds, otherwise report a bounds fault. -/
-  check : {σ : Type} → {t : Cde.Ty} → [Cde.ByValue t] → Exp σ .bool → Exp σ t → Exp σ t
+  check : {σ : Cde.Region} → {t : Cde.Ty} → [Cde.ByValue t] → Exp σ .bool → Exp σ t → Exp σ t
 
   /-- Read a dimension as an index, either its fixed length or the procedure's size parameter. -/
-  dim : {σ : Type} → Cde.Dim → Exp σ .index
+  dim : {σ : Cde.Region} → Cde.Dim → Exp σ .index
   /-- Embed a generator-known index whose Lean `Fin n` value already proves the fixed bound. -/
-  fin : {σ : Type} → {n : Nat} → Fin n → Exp σ (.fin (.fixed n))
+  fin : {σ : Cde.Region} → {n : Nat} → Fin n → Exp σ (.fin (.fixed n))
   /-- Check the raw index against dimension `n` and give the result the object type `.fin n`. -/
-  checkFin : {σ : Type} → (n : Cde.Dim) → Exp σ .index → Exp σ (.fin n)
+  checkFin : {σ : Cde.Region} → (n : Cde.Dim) → Exp σ .index → Exp σ (.fin n)
   /-- Visit indices from zero up to the dimension's length, in order, with a bound at each step. -/
-  forFin : {σ : Type} → (n : Cde.Dim) → (Exp σ (.fin n) → Stm σ .unit) → Stm σ .unit
+  forFin : {σ : Cde.Region} → (n : Cde.Dim) → (Exp σ (.fin n) → Stm σ .unit) → Stm σ .unit
   /-- Read an array element using an index of the same dimension. Each use evaluates the read. -/
-  arrayGet' : {σ : Type} → {n : Cde.Dim} → {t : Cde.Ty} →
+  arrayGet' : {σ : Cde.Region} → {n : Cde.Dim} → {t : Cde.Ty} →
     Exp σ (.array n t) → Exp σ (.fin n) → Exp σ t
   /-- Shorten a pointer's lifetime to the current scope. -/
-  borrow : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteWith dimTypes) σ] →
-    [here : Cde.RegionOf dimTypes σ] → Exp σ (.ptr t r) → Exp σ (.ptr t here.region)
+  borrow : {σ : Cde.Region} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix r σ] →
+    Exp σ (.ptr t r) → Exp σ (.ptr t σ)
   /-- Read through a live pointer. An array lvalue can be subscripted in place. -/
-  load : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteWith dimTypes) σ] →
+  load : {σ : Cde.Region} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix r σ] →
     Exp σ (.ptr t r) → Exp σ t
   /-- Write a value through a live pointer. Aliases observe the write. -/
-  store : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix (r.denoteWith dimTypes) σ] →
+  store : {σ : Cde.Region} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix r σ] →
     [Cde.ByValue t] → Exp σ (.ptr t r) → Exp σ t → Stm σ .unit
   /-- Take the address of a bounded array element, preserving its storage region. -/
-  elementAddr : {σ : Type} → {t : Cde.Ty} → {r : Cde.Region} → {n : Cde.Dim} →
+  elementAddr : {σ : Cde.Region} → {t : Cde.Ty} → {r : Cde.Region} → {n : Cde.Dim} →
     Exp σ (.ptr (.array n t) r) → Exp σ (.fin n) → Exp σ (.ptr t r)
 
   /-- The empty statement. -/
-  unit : {σ : Type} → Stm σ .unit
+  unit : {σ : Cde.Region} → Stm σ .unit
   /-- Run the first statement, then run the second in its resulting state. -/
-  seq : {σ : Type} → {t : Cde.Ty} → Stm σ .unit → Stm σ t → Stm σ t
+  seq : {σ : Cde.Region} → {t : Cde.Ty} → Stm σ .unit → Stm σ t → Stm σ t
   /-- Evaluate the condition and execute the selected statement branch. -/
-  if_ : {σ : Type} → Exp σ .bool → Stm σ .unit → Stm σ .unit → Stm σ .unit
+  if_ : {σ : Cde.Region} → Exp σ .bool → Stm σ .unit → Stm σ .unit → Stm σ .unit
   /-- Evaluate an expression once on entry and bind that value throughout the body. -/
-  letL : {σ : Type} → {t u : Cde.Ty} → [Cde.ByValue t] → Exp σ t → (Exp σ t → Stm σ u) → Stm σ u
+  letL : {σ : Cde.Region} → {t u : Cde.Ty} → [Cde.ByValue t] → Exp σ t → (Exp σ t → Stm σ u) → Stm σ u
   /-- Initialize a mutable local and pass its address to the body. Its storage lives for that body. -/
-  newRef : {σ : Type} → {t u : Cde.Ty} → [Cde.ByValue t] → [Cde.Live σ dimTypes t] → [Cde.Live σ dimTypes u] →
-    [r : Cde.RegionOf dimTypes (t.denoteWith dimTypes × σ)] → Exp σ t →
-    (Exp (t.denoteWith dimTypes × σ) (.ptr t r.region) → Stm (t.denoteWith dimTypes × σ) u) → Stm σ u
+  newRef : {σ : Cde.Region} → {t u : Cde.Ty} → [Cde.ByValue t] → [Cde.Live σ t] → [Cde.Live σ u] →
+    Exp σ t →
+    (Exp (.local t σ) (.ptr t (.local t σ)) → Stm (.local t σ) u) → Stm σ u
   /-- Initialize a nonempty inline array and pass its address to the body.
   The initializer determines the element type and extent. The array lives for the body. -/
-  newArray : {σ : Type} → {t u : Cde.Ty} → {n : Nat} → [NeZero n] →
-    [Cde.Live σ dimTypes t] → [Cde.Live σ dimTypes u] → [r : Cde.RegionOf dimTypes (Vector (t.denoteWith dimTypes) n × σ)] →
+  newArray : {σ : Cde.Region} → {t u : Cde.Ty} → {n : Nat} → [NeZero n] →
+    [Cde.Live σ t] → [Cde.Live σ u] →
     [Cde.IsBase t] → Cde.Initializer (Exp σ) (.array (.fixed n) t) →
-    (Exp (Vector (t.denoteWith dimTypes) n × σ) (.ptr (.array (.fixed n) t) r.region) →
-      Stm (Vector (t.denoteWith dimTypes) n × σ) u) → Stm σ u
+    (Exp (.local (.array (.fixed n) t) σ) (.ptr (.array (.fixed n) t) (.local (.array (.fixed n) t) σ)) →
+      Stm (.local (.array (.fixed n) t) σ) u) → Stm σ u
   /-- Use an outer expression under one more local. In state `(local, outer)` it reads `outer`. -/
-  weaken : {σ τ : Type} → {t : Cde.Ty} → Exp σ t → Exp (τ × σ) t
+  weaken : {σ : Cde.Region} → {τ t : Cde.Ty} → Exp σ t → Exp (.local τ σ) t
   /-- Evaluate both bounds on entry, then visit `lo ≤ i < hi` in increasing unit steps. -/
-  for_ : {σ : Type} → (lo hi : Exp σ .index) →
+  for_ : {σ : Cde.Region} → (lo hi : Exp σ .index) →
     (Exp σ .index → Stm σ .unit) → Stm σ .unit
   /-- Reevaluate the condition before each iteration, including the first. -/
-  while_ : {σ : Type} → Exp σ .bool → Stm σ .unit → Stm σ .unit
+  while_ : {σ : Cde.Region} → Exp σ .bool → Stm σ .unit → Stm σ .unit
   /-- Evaluate the expression and use it as the statement's result. -/
-  ret : {σ : Type} → {t : Cde.Ty} → [Cde.ByValue t] → Exp σ t → Stm σ t
+  ret : {σ : Cde.Region} → {t : Cde.Ty} → [Cde.ByValue t] → Exp σ t → Stm σ t
 
 namespace Cde
 
-variable {σ : Type} {t u : Ty}
+variable {σ : Cde.Region} {t u : Ty}
 
-/-- Embed an index literal that fits the generator's `USize`. The C backend also checks the target. -/
-abbrev index (C : Cde) {σ : Type} (n : Nat) (fits : n < USize.size := by
+/-- Embed an index literal that fits the generator's `USize`. The LLVM emitter also checks the target width. -/
+abbrev index (C : Cde) {σ : Cde.Region} (n : Nat) (fits : n < USize.size := by
     first | assumption | exact Nat.lt_of_lt_of_le (by decide) USize.le_size) : C.Exp σ .index :=
   let value : Fin USize.size := ⟨n, fits⟩
   C.dim (.fixed value.val)
@@ -196,9 +194,9 @@ def indexMulAdd (a b c limit : C.Exp σ .index) : C.Exp σ .index :=
 end
 
 /-- A named mutable binder in kernel notation carries its pointer and scope evidence. -/
-structure Local (C : Cde) (σ : Type) (t : Ty) where
+structure Local (C : Cde) (σ : Cde.Region) (t : Ty) where
   home : Region
-  path : Suffix (home.denoteWith C.dimTypes) σ
+  path : Suffix home σ
   pointer : C.Exp σ (.ptr t home)
 
 abbrev dref (C : Cde) [ByValue t] (x : Local C σ t) : C.Exp σ t :=
@@ -207,16 +205,15 @@ abbrev dref (C : Cde) [ByValue t] (x : Local C σ t) : C.Exp σ t :=
 abbrev assign (C : Cde) [ByValue t] (x : Local C σ t) (v : C.Exp σ t) : C.Stm σ .unit :=
   @C.store σ t x.home x.path _ x.pointer v
 
-abbrev addr (C : Cde) [r : RegionOf C.dimTypes σ] (x : Local C σ t) : C.Exp σ (.ptr t r.region) :=
-  @C.borrow σ t x.home x.path r x.pointer
+abbrev addr (C : Cde) (x : Local C σ t) : C.Exp σ (.ptr t σ) :=
+  @C.borrow σ t x.home x.path x.pointer
 
-abbrev weakenLocal (C : Cde) {τ : Type} (x : Local C σ t) : Local C (τ × σ) t :=
+abbrev weakenLocal (C : Cde) {τ : Ty} (x : Local C σ t) : Local C (.local τ σ) t :=
   ⟨x.home, .under x.path, C.weaken x.pointer⟩
 
-abbrev withLocal (C : Cde) [ByValue t] [Live σ C.dimTypes t] [Live σ C.dimTypes u]
-    [r : RegionOf C.dimTypes (t.denoteWith C.dimTypes × σ)] (initial : C.Exp σ t)
-    (body : Local C (t.denoteWith C.dimTypes × σ) t → C.Stm (t.denoteWith C.dimTypes × σ) u) : C.Stm σ u :=
-  C.newRef initial fun p => body ⟨r.region, r.denotes.symm ▸ .here, p⟩
+abbrev withLocal (C : Cde) [ByValue t] [Live σ t] [Live σ u] (initial : C.Exp σ t)
+    (body : Local C (.local t σ) t → C.Stm (.local t σ) u) : C.Stm σ u :=
+  C.newRef initial fun p => body ⟨.local t σ, .here, p⟩
 
 def arrayLen (C : Cde) {n} (_ : C.Exp σ (.array n t)) : C.Exp σ .index := C.dim n
 
@@ -226,8 +223,8 @@ def getAtIndex (C : Cde) {n} (xs : C.Exp σ (.array n t)) (i : C.Exp σ .index) 
 
 /-- A word-returning kernel over two independently sized arguments. -/
 abbrev PairKernel (t : Ty) := (C : Cde) → {n m : Dim} →
-  C.Exp (t.inputScope C.dimTypes) (.array n t) → C.Exp (t.inputScope C.dimTypes) (.array m t) →
-    C.Stm (t.inputScope C.dimTypes) .u32
+  C.Exp t.inputScope (.array n t) → C.Exp t.inputScope (.array m t) →
+    C.Stm t.inputScope .u32
 
 section
 variable (C : Cde) {k : Scalar}
@@ -274,8 +271,8 @@ def addAssign (C : Cde) {k : Scalar} (target : Local C σ (.scalar k))
     |> C.assign target
 
 /-- Initialize a local accumulator, execute its body, and return its final value. -/
-def withAccumulator (C : Cde) [ByValue t] [Live σ C.dimTypes t] [RegionOf C.dimTypes (t.denoteWith C.dimTypes × σ)] (initial : C.Exp σ t)
-    (body : Local C (t.denoteWith C.dimTypes × σ) t → C.Stm (t.denoteWith C.dimTypes × σ) .unit) : C.Stm σ t :=
+def withAccumulator (C : Cde) [ByValue t] [Live σ t] (initial : C.Exp σ t)
+    (body : Local C (.local t σ) t → C.Stm (.local t σ) .unit) : C.Stm σ t :=
   C.withLocal initial fun sum => C.seq (body sum) (sum |> C.dref |> C.ret)
 
 end Cde

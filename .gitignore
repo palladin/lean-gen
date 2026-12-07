@@ -1,7 +1,7 @@
 # Lake dependencies, generated Lean code, native objects, and executables.
 /.lake/
 
-# Generated C, test binaries, requests, and failure replays (all reproducible).
+# Generated LLVM modules, test binaries, requests, and failure replays (all reproducible).
 /build/
 
 # Publish the README and its linked example guides. Keep other Markdown notes local.

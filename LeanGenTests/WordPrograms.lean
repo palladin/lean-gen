@@ -1,4 +1,4 @@
-import LeanGenTests.CCall
+import LeanGenTests.NativeCall
 
 /-! Generate byte expression shapes as test data. Evaluate each case with ordinary
 UInt8 operations and send the same inputs to the compiled kernel. -/
@@ -31,7 +31,7 @@ private def Expr.eval (x y : UInt8) : Expr → UInt8
     | .add => l + r | .sub => l - r | .mul => l * r | .div => l / r
     | .lt => if l < r then 251 else x
 
-private def Expr.emit (C : Cde) {σ : Type} (x y : C.Exp σ .u8) : Expr → C.Exp σ .u8
+private def Expr.emit (C : Cde) {σ : Cde.Region} (x y : C.Exp σ .u8) : Expr → C.Exp σ .u8
   | .x => x
   | .y => y
   | .literal n => C.lit n
@@ -82,21 +82,21 @@ private instance : Plausible.Shrinkable Case := ⟨fun c =>
   c.bound.shrink.map (fun e => {c with bound := e}) ++ c.body.shrink.map (fun e => {c with body := e}) ++
   (Plausible.Shrinkable.shrink (c.x, c.y)).map (fun (x, y) => {c with x, y})⟩
 
-private def Case.kernel (c : Case) (xs : CCde.ArrayArg 0 .u8) : CCde.Stm Unit .u8 :=
-  let C := CCde.backend
+private def Case.kernel (c : Case) (xs : LLVMCde.ArrayArg 0 .u8) : LLVMCde.Stm .closed .u8 :=
+  let C := LLVMCde.backend
   let x := C.getAtIndex xs (C.index 0)
   let y := C.getAtIndex xs (C.index 1)
   C.letL (c.bound.emit C x y) fun z => C.ret (c.body.emit C z y)
 
-private def runBatch (dir : System.FilePath) (mode : CCall.CompilerMode) (cases : Array Case) :
+private def runBatch (dir : System.FilePath) (mode : NativeCall.CompilerMode) (cases : Array Case) :
     IO (Array UInt8) := do
   let kernels := cases.zipIdx.map fun (c, i) => (s!"word_{i}", c.kernel)
-  let compiled ← CCall.compileArray dir mode .u8 .u8 kernels
+  let compiled ← NativeCall.compileArray dir mode .u8 .u8 kernels
   compiled.invokeMany (cases.zipIdx.map fun (c, i) => ⟨i, #[c.x, c.y]⟩)
 
 /-- Isolate a failing compile or run before shrinking, so the diagnostic always
 belongs to the particular expression reported. Successful suites compile in one batch. -/
-private def observations (dir : System.FilePath) (mode : CCall.CompilerMode) (cases : Array Case) :
+private def observations (dir : System.FilePath) (mode : NativeCall.CompilerMode) (cases : Array Case) :
     IO (Array (Except String UInt8)) := do
   if cases.isEmpty then return #[]
   try return (← runBatch dir mode cases).map .ok
@@ -108,7 +108,7 @@ private def observations (dir : System.FilePath) (mode : CCall.CompilerMode) (ca
         return .ok result[0]!
       catch err => return .error (toString err)
 
-private def destinations (C : Cde) : Array (String × C.Stm Unit .u8) := Id.run do
+private def destinations (C : Cde) : Array (String × C.Stm .closed .u8) := Id.run do
   let negOne := C.neg (C.lit (k := .u8) 1)
   return #[("return_byte", C.ret negOne),
     ("let_byte", C.letL negOne C.ret),
@@ -120,9 +120,9 @@ private def destinations (C : Cde) : Array (String × C.Stm Unit .u8) := Id.run 
     ("array_byte", C.newArray (.array fun _ : Fin 1 => .value negOne) fun p =>
       C.ret (C.arrayGet' (C.load p) (C.fin (0 : Fin 1))))]
 
-private def checkPredicates (dir : System.FilePath) (mode : CCall.CompilerMode) : IO Nat := do
-  let C := CCde.backend
-  let pred (which : Nat) (xs : CCde.ArrayArg 0 .u8) :=
+private def checkPredicates (dir : System.FilePath) (mode : NativeCall.CompilerMode) : IO Nat := do
+  let C := LLVMCde.backend
+  let pred (which : Nat) (xs : LLVMCde.ArrayArg 0 .u8) :=
     let x := C.getAtIndex xs (C.index 0)
     let invalid := C.equal (C.getAtIndex xs (C.arrayLen xs)) (C.lit 0)
     let disjoint := C.and (C.lt x (C.lit 1)) (C.gt x (C.lit 7))
@@ -131,19 +131,19 @@ private def checkPredicates (dir : System.FilePath) (mode : CCall.CompilerMode) 
       | 1 => C.or (C.equal x x) invalid
       | _ => C.or disjoint invalid
     C.ret (C.cond p (C.lit (k := .u8) 1) (C.lit 0))
-  let stored := (destinations C).map fun (name, body) => (name, fun _ : CCde.ArrayArg 0 .u8 => body)
-  let compiled ← CCall.compileArray dir mode .u8 .u8 <|
+  let stored := (destinations C).map fun (name, body) => (name, fun _ : LLVMCde.ArrayArg 0 .u8 => body)
+  let compiled ← NativeCall.compileArray dir mode .u8 .u8 <|
     #[("disjoint", pred 0), ("short_or", pred 1), ("demand_right", pred 2)] ++ stored
   let bytes := (Array.range 256).map Nat.toUInt8
-  let args := (bytes.map fun x => CCall.ArrayArgs.ofList 0 [x]) ++ (bytes.map fun x => .ofList 1 [x]) ++
+  let args := (bytes.map fun x => NativeCall.ArrayArgs.ofList 0 [x]) ++ (bytes.map fun x => .ofList 1 [x]) ++
     (stored.zipIdx.map fun (_, i) => .ofList (i + 3) [])
   let expected := (bytes.map fun x => if x < 1 && x > 7 then (1 : UInt8) else 0) ++
     Array.replicate bytes.size 1 ++ Array.replicate stored.size (-(1 : UInt8))
   unless (← compiled.invokeMany args) == expected do throw (IO.userError s!"Byte regression ({mode.name})")
-  checkRejected compiled (CCall.encodeTyped .u8) "demanded-right-operand" (.ofList 2 [3])
+  checkRejected compiled "demanded-right-operand" (.ofList 2 [3])
   return args.size
 
-def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) : IO Nat := do
+def check (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) : IO Nat := do
   let fixed ← checkPredicates dir mode
   let property : Differential Case UInt8 Case (Except String UInt8) := {
     spec := fun c => c.body.eval (c.bound.eval c.x c.y) c.y

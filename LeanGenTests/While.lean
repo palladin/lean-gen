@@ -1,4 +1,5 @@
-import LeanGenTests.CCall
+import LeanGen.LLVM.Eval
+import LeanGenTests.NativeCall
 import Std.Tactic.BVDecide
 
 set_option autoImplicit false
@@ -27,7 +28,7 @@ private theorem stays_in_loop : ∀ s : State, odd s.1 → Semantics.whileLoop b
     simp only [byteGuard, step, decide_eq_true (positive_of_odd _ hs)]
     exact ih _ (add_two_odd _ hs)
 
-private def kernel (C : Cde) (x : C.Exp Unit .u8) : C.Stm Unit .u32 :=
+private def kernel (C : Cde) (x : C.Exp .closed .u8) : C.Stm .closed .u32 :=
   C.withLocal x fun i => C.seq (C.while_ (C.gt (C.dref i) (C.lit 0)) (C.addAssign i (C.lit 2)))
     (C.ret (C.u32 7))
 
@@ -53,7 +54,7 @@ private def caller (C : CdeTop) : C.Module (CdeTop.Ref C [.base .u8] .u32) := do
 private def countedCaller (C : CdeTop) (useFin : Bool) : C.Module (CdeTop.Ref C [.array .u8] .u32) := do
   let cycle ← C.define "byte_cycle" (loopProc C)
   C.define "cycle_in_loop" <| C.argArray "xs" fun xs =>
-    let visit (x : C.Exp Unit .u8) := C.letL (cycle x) fun _ => C.unit
+    let visit (x : C.Exp .closed .u8) := C.letL (cycle x) fun _ => C.unit
     let loop := if useFin then C.forFin _ fun i => visit (C.arrayGet' xs i)
       else C.for_ (C.index 0) (C.arrayLen xs) fun i => visit (C.getAtIndex xs i)
     C.procBody (C.seq loop (C.ret (C.u32 17)))
@@ -91,22 +92,28 @@ private def ordered (C : CdeTop) (comparison : Bool) : C.Module (CdeTop.Ref C [.
 example (comparison : Bool) : ((Semantics.runModule (fun C => ordered C comparison)).map (·.symbol 1)) =
     .ok (.error .outOfBounds) := by cases comparison <;> rfl'
 
-/-- Clang's Windows x64 target evaluates nested C call arguments right to left.
-Inspect calls in the entry block even when the host uses the other order. -/
+-- The step budget spans named calls. A source bounds failure reaches abort before the cycle.
+#guard (do
+  let p ← (LLVMCde.compileModule (ordered LLVMCde.top false)).toOption
+  return (LLVM.Eval.execute p `order_probe #[.word 1] 128).map Prod.fst) matches some (.error .aborted)
+
+#guard (do
+  let p ← (LLVMCde.compileModule (caller LLVMCde.top)).toOption
+  return (LLVM.Eval.execute p `ignore_cycle_result #[.word 1] 128).map Prod.fst) matches some (.error .outOfFuel)
+
+/-- Compile the IR for a second ABI and check the order of the two calls in its entry block. -/
 private def checkWindowsOrder : IO Unit := do
-  let cc := (← IO.getEnv "CC").getD "cc"
-  unless (← IO.Process.output {cmd := cc, args := #["--version"]}).stdout.contains "clang" do return
-  IO.FS.withTempDir fun dir => do
-    IO.FS.writeFile (dir / "stdlib.h") "_Noreturn void abort(void);\n"
-    for comparison in [false, true] do
-      let src := CCde.preamble ++ (← IO.ofExcept (CCde.ppModule (ordered CCde.top comparison)))
-      let out ← IO.Process.output {cmd := cc, args := #["-target", "x86_64-pc-windows-msvc", "-ffreestanding",
-        "-std=c11", "-I", dir.toString, "-O0", "-S", "-emit-llvm", "-x", "c", "-", "-o", "-"]} (some src)
-      unless out.exitCode == 0 do throw (IO.userError out.stderr)
-      let entry := ((out.stdout.splitOn "@order_probe(").getLast! |>.splitOn "\n}").head!
-      let [before, after] := entry.splitOn "@first_arg(" | throw (IO.userError "Missing first operand")
-      unless !before.contains "@second_arg(" && after.contains "@second_arg(" do
-        throw (IO.userError s!"Incorrect operand order in Windows x64 output:\n{entry}")
+  let clang ← NativeCall.clang
+  for comparison in [false, true] do
+    let p ← IO.ofExcept (LLVMCde.compileModule (ordered LLVMCde.top comparison))
+    let src ← IO.ofExcept (p.toLLVM ⟨.w64, "x86_64-pc-windows-msvc"⟩)
+    let out ← IO.Process.output {cmd := clang, args := #["-target", "x86_64-pc-windows-msvc",
+      "-O0", "-S", "-emit-llvm", "-x", "ir", "-", "-o", "-"]} (some src)
+    unless out.exitCode == 0 do throw (IO.userError out.stderr)
+    let entry := ((out.stdout.splitOn "@order_probe(").getLast! |>.splitOn "\n}").head!
+    let [before, after] := entry.splitOn "@first_arg(" | throw (IO.userError "Missing first operand")
+    unless !before.contains "@second_arg(" && after.contains "@second_arg(" do
+      throw (IO.userError s!"Incorrect operand order in Windows x64 output:\n{entry}")
 
 /-- The guard rereads a mutable counter. Skipped operands and branches would fault. -/
 private def guardedCalls (C : CdeTop) : C.Module (CdeTop.Ref C [.base .u32] .u32) := do
@@ -125,41 +132,41 @@ private def guardedCalls (C : CdeTop) : C.Module (CdeTop.Ref C [.base .u32] .u32
 
 /-- The semantic proof supplies the divergent input. Bound the executable observation
 with a child process and reap it even when the regression fails. -/
-private def checkCycle {α : Type} (compiled : CCall.Compiled α UInt32) (encode : Array α → String)
+private def checkCycle {α : Type} (compiled : NativeCall.Compiled α UInt32)
     (even : Array α) (oddInput : α) (evenResult : UInt32) : IO Nat := do
   unless (← compiled.invokeMany even) == Array.replicate even.size evenResult do
     throw (IO.userError s!"Incorrect terminating byte cycle: {compiled.executable}")
   let request := compiled.executable.withFileName "odd-cycle.txt"
-  IO.FS.writeFile request (encode #[oddInput])
+  IO.FS.writeFile request (compiled.encodeRequest #[oddInput])
   if let some rc ← exitWithin compiled.executable request 400 then
     throw (IO.userError s!"Divergent byte cycle exited with {rc}: {compiled.executable}")
   IO.FS.removeFile request
   return even.size + 1
 
-def check (dir : System.FilePath) (mode : CCall.CompilerMode) : IO Nat := do
-  let direct ← CCall.compileProc dir mode "byte_cycle" (loopProc CCde.top)
-  let indirect ← CCall.compileModule dir mode (caller CCde.top)
-  let scalar c := checkCycle c (CCall.encodeProc [.base .u8]) #[0, 2, 254] 1
+def check (dir : System.FilePath) (mode : NativeCall.CompilerMode) : IO Nat := do
+  let direct ← NativeCall.compileProc dir mode "byte_cycle" (loopProc LLVMCde.top)
+  let indirect ← NativeCall.compileModule dir mode (caller LLVMCde.top)
+  let scalar c := checkCycle c #[0, 2, 254] 1
   let mut count := (← scalar direct 7) + (← scalar indirect 17)
   for comparison in [false, true] do
-    let target ← CCall.compileModule dir mode (ordered CCde.top comparison)
+    let target ← NativeCall.compileModule dir mode (ordered LLVMCde.top comparison)
     unless (← target.invokeMany #[0]) == #[10] do throw (IO.userError "Incorrect ordered call result")
-    checkRejected target (CCall.encodeProc [.base .u8]) "left-fault-before-right-loop" 1
+    checkRejected target "left-fault-before-right-loop" 1
     count := count + 2
   if mode.name == "O2" then checkWindowsOrder
-  let guarded ← CCall.compileModule dir mode (guardedCalls CCde.top)
+  let guarded ← NativeCall.compileModule dir mode (guardedCalls LLVMCde.top)
   let inputs := #[0, 1, 2, 3, 10, 0xffffffff]
   unless (← guarded.invokeMany inputs) == inputs.map (min · 3) do
     throw (IO.userError "Incorrect condition evaluation in guarded_calls")
   count := count + inputs.size
   for element in [false, true] do
-    let store ← CCall.compileModule dir mode (checkedStore CCde.top element)
+    let store ← NativeCall.compileModule dir mode (checkedStore LLVMCde.top element)
     unless (← store.invokeMany #[0]) == #[7] do throw (IO.userError "Incorrect value in checked store")
-    checkRejected store (CCall.encodeProc [.base .u8]) "store-destination-before-value" 1
+    checkRejected store "store-destination-before-value" 1
     count := count + 2
   for useFin in [false, true] do
-    let compiled ← CCall.compileModule dir mode (countedCaller CCde.top useFin)
-    count := count + (← checkCycle compiled (CCall.encodeProc [.array .u8]) #[#[], #[2], #[0, 254]] #[1] 17)
+    let compiled ← NativeCall.compileModule dir mode (countedCaller LLVMCde.top useFin)
+    count := count + (← checkCycle compiled #[#[], #[2], #[0, 254]] #[1] 17)
   return count
 
 end LeanGenTests.While

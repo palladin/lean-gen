@@ -7,8 +7,8 @@ namespace LeanGen.Examples.MixedScalars.Kernel
 open scoped LeanGen.Cde
 
 def sumLevels (C : Cde) {n m}
-    (samples : C.Exp Unit (.array n .i16)) (gains : C.Exp Unit (.array m .f32)) :
-    C.Stm Unit .u64 :=
+    (samples : C.Exp .closed (.array n .i16)) (gains : C.Exp .closed (.array m .f32)) :
+    C.Stm .closed .u64 :=
   cde {
     let mut total : .u64 := 0
     for i in [:C.indexMin (C.dim n) (C.dim m)] do
