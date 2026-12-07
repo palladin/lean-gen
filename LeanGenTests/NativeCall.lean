@@ -1,4 +1,4 @@
-import LeanGen.Testing.CCall
+import LeanGen.Testing.NativeCall
 import LeanGen.Testing.Differential
 import LeanGenTests.Basic
 
@@ -7,16 +7,17 @@ set_option autoImplicit false
 namespace LeanGenTests
 
 open LeanGen LeanGen.Testing
+open NativeCall (ArrayArgs Compiled)
 open scoped LeanGen.Cde
 
 def checkReport {Input Output Args Result : Type} [Repr Input] [Repr Output]
-    (name : String) (compiled : CCall.Compiled Args Result) (encodeRequest : Array Args → String)
-    (mode : CCall.CompilerMode) (config : Configuration)
+    (name : String) (compiled : Compiled Args Result)
+    (mode : NativeCall.CompilerMode) (config : Configuration)
     (test : Differential Input Output Args Result)
     (report : Report Input Output) : IO Nat := do
   if let some failure := report.failure then
     let request := compiled.executable.withFileName "failure.txt"
-    #[failure.input |> test.adapter.lower] |> encodeRequest |> IO.FS.writeFile request
+    #[failure.input |> test.adapter.lower] |> compiled.encodeRequest |> IO.FS.writeFile request
     IO.FS.writeFile (compiled.executable.withFileName "failure-details.txt")
       s!"kernel={name}, seed={config.seed}, samples={config.numTests}, mode={mode.name}\n{repr failure}\n"
     throw (IO.userError (s!"{name} disagrees with the Lean spec after {report.shrinks} shrinks" ++
@@ -43,10 +44,10 @@ def exitWithin (executable request : System.FilePath) (timeoutMs : Nat) : IO (Op
   return status
 
 /-- Run a single invalid request and verify that the generated bounds check aborts. -/
-def checkRejected {Args Result : Type} (compiled : CCall.Compiled Args Result)
-    (encode : Array Args → String) (name : String) (args : Args) : IO Unit := do
+def checkRejected {Args Result : Type} (compiled : Compiled Args Result)
+    (name : String) (args : Args) : IO Unit := do
   let request := compiled.executable.withFileName s!"reject-{name}.txt"
-  IO.FS.writeFile request (encode #[args])
+  IO.FS.writeFile request (compiled.encodeRequest #[args])
   let some rc ← exitWithin compiled.executable request 5000
     | throw <| IO.userError s!"{name} timed out before the expected bounds fault: {request}"
   let aborted := if System.Platform.isWindows then 3 else 134
@@ -54,20 +55,20 @@ def checkRejected {Args Result : Type} (compiled : CCall.Compiled Args Result)
     throw <| IO.userError s!"{name}: expected SIGABRT, received exit {rc}: {request}"
   IO.FS.removeFile request
 
-private def count (C : Cde) {size} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
+private def count (C : Cde) {size} (input : C.Exp .closed (.array size .u32)) : C.Stm .closed .u32 :=
   C.withAccumulator (C.u32 0) fun acc =>
     C.forArray (C.weaken input) fun _ => C.addAssign acc (C.u32 1)
 
-private def writeOnly (C : Cde) : C.Stm Unit .u32 :=
+private def writeOnly (C : Cde) : C.Stm .closed .u32 :=
   C.withLocal (C.u32 0) fun x => C.seq (C.assign x (C.u32 7)) (C.ret (C.u32 42))
 
-private def lastIteration (C : Cde) (hi : Nat) (fits : hi < USize.size) : C.Stm Unit .u32 :=
+private def lastIteration (C : Cde) (hi : Nat) (fits : hi < USize.size) : C.Stm .closed .u32 :=
   let lo := C.index (hi - 1) (Nat.lt_of_le_of_lt (Nat.sub_le hi 1) fits)
   C.withAccumulator (C.u32 0) fun acc =>
     C.for_ lo (C.index hi fits) fun _ => C.addAssign acc (C.u32 1)
 
 /-- Comparisons, remainder and bound locals must observe wrapped UInt32 values. -/
-private def wordArithmetic (C : Cde) : C.Stm Unit .u32 :=
+private def wordArithmetic (C : Cde) : C.Stm .closed .u32 :=
   cde {
     let mut x : .u32 := 0xffffffff
     let mut passed : .u32 := 0
@@ -83,7 +84,7 @@ private def wordArithmetic (C : Cde) : C.Stm Unit .u32 :=
   }
 
 /-- The loop keeps its original bound when its body changes the source local. -/
-private def boundSnapshot (C : Cde) {size} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
+private def boundSnapshot (C : Cde) {size} (input : C.Exp .closed (.array size .u32)) : C.Stm .closed .u32 :=
   cde {
     let mut upper : .index := C.arrayLen input
     let mut count : .u32 := 0
@@ -93,8 +94,8 @@ private def boundSnapshot (C : Cde) {size} (input : C.Exp Unit (.array size .u32
     return count
   }
 
-/-- Exercise index arithmetic at SIZE_MAX without allocating a large input. -/
-private def indexBoundaries (C : Cde) {size} (input : C.Exp Unit (.array size .u32)) : C.Stm Unit .u32 :=
+/-- Exercise index arithmetic at the target's largest index with a small input. -/
+private def indexBoundaries (C : Cde) {size} (input : C.Exp .closed (.array size .u32)) : C.Stm .closed .u32 :=
   C.withAccumulator (C.u32 0) fun passed =>
     let largest := C.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
     let n := C.arrayLen (C.weaken input)
@@ -110,13 +111,13 @@ private def indexBoundaries (C : Cde) {size} (input : C.Exp Unit (.array size .u
     C.seq (check (C.indexDiv n zero) zero) (check (C.indexMod n zero) n)
 
 /-- Force each checked expression, including operands of zero quotients and products. -/
-private def rejectedSizes (C : Cde) : Array (String × C.Stm Unit .u32) :=
-  let zero := C.index (σ := Unit) 0
+private def rejectedSizes (C : Cde) : Array (String × C.Stm .closed .u32) :=
+  let zero := C.index (σ := .closed) 0
   let one := C.index 1
   let largest := C.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
   let invalid := C.indexBound zero zero
   let invalidWord := C.sizeOps.toUInt64 invalid
-  let force (e : C.Exp Unit .index) := C.letL e fun _ => C.ret (C.u32 7)
+  let force (e : C.Exp .closed .index) := C.letL e fun _ => C.ret (C.u32 7)
   #[("checked_dividend", force (C.indexDiv invalid zero)),
     ("checked_product_limit", force (C.indexProductUpTo zero zero invalid)),
     ("checked_self_comparison", force (C.cond (C.indexEq invalid invalid) zero zero)),
@@ -132,24 +133,24 @@ private def requests (directory : System.FilePath) : IO (Array System.FilePath) 
     if entry.fileName |>.startsWith "call-" then some entry.path else none
 
 /-- Two concurrent failed calls must each report an executable and an exact, replayable request. -/
-private def checkReplay (compiled : CCall.Compiled) : IO Unit := do
+private def checkReplay (compiled : Compiled (ArrayArgs UInt32) UInt32) : IO Unit := do
   let some directory := compiled.executable.parent | throw (IO.userError "Missing run directory")
   unless (← requests directory) |>.isEmpty do
-    throw (IO.userError "Successful C calls left request files behind")
-  let batches := #[#[CCall.U32ArrayArgs.ofList 0 [2, 3], .ofList 99 []], #[.ofList 99 [17]]]
+    throw (IO.userError "Successful kernel calls left request files behind")
+  let batches : Array (Array (ArrayArgs UInt32)) := #[#[.ofList 0 [2, 3], .ofList 99 []], #[.ofList 99 [17]]]
   let calls ← batches |>.mapM fun batch => batch |> compiled.invokeMany |> IO.asTask
   let outcomes ← calls |>.mapM (m := BaseIO) IO.wait
   let files ← requests directory
   unless files.size == batches.size do
     throw (IO.userError s!"Expected {batches.size} retained requests, found {files.size}")
   for (batch, outcome) in batches |>.zip outcomes do
-    let .error err := outcome | throw (IO.userError "C accepted an unknown kernel selector")
+    let .error err := outcome | throw (IO.userError "Runner accepted an unknown kernel selector")
     let message := toString err
     let some file := files.find? (fun path => message.contains path.toString)
       | throw (IO.userError s!"Missing replay path in diagnostic: {err}")
     unless message.contains compiled.executable.toString && message.contains "exit 4" &&
-        (← IO.FS.readFile file) == CCall.encode batch do
-      throw (IO.userError s!"Failed C call reported the wrong replay: {err}")
+        (← IO.FS.readFile file) == compiled.encodeRequest batch do
+      throw (IO.userError s!"Failed kernel call reported the wrong replay: {err}")
     let replay ← IO.Process.output { cmd := compiled.executable.toString, args := #[file.toString] }
     unless replay.exitCode == 4 do
       throw (IO.userError s!"Replaying {file} returned exit {replay.exitCode}")
@@ -157,24 +158,24 @@ private def checkReplay (compiled : CCall.Compiled) : IO Unit := do
   files.forM IO.FS.removeFile
 
 /-- Recompile in the same directory and mode, then exercise both handles. -/
-def checkCCall (directory : System.FilePath) (mode : CCall.CompilerMode)
-    (squares : CCall.Compiled) : IO Unit := do
-  let C := CCde.backend
+def checkNativeCall (directory : System.FilePath) (mode : NativeCall.CompilerMode)
+    (squares : Compiled (ArrayArgs UInt32) UInt32) : IO Unit := do
+  let C := LLVMCde.backend
   let xs : List UInt32 := [2, 3]
   let high := lastIteration C (USize.size / 2) (Nat.div_lt_self USize.size_pos (by decide))
   let last := lastIteration C (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
-  let cases : Array (String × C.Stm Unit .u32 × UInt32) := #[
-    ("sum", Examples.Strymonas.Benchmarks.Kernel.sum C CCde.input, xs |>.sum),
-    ("count", count C CCde.input, xs |>.length |> UInt32.ofNat),
-    ("constant", C.ret (C.u32 42), 42), ("write_only", writeOnly C, 42),
-    ("unused_local", Tests.weakened C, 3), ("snapshot", Tests.snapshot C, 3),
-    ("nested", Tests.nested C, 10), ("high_bit", high, 1), ("max_index", last, 1),
-    ("index_boundaries", indexBoundaries C CCde.input, 9), ("word_arithmetic", wordArithmetic C, 63),
-    ("bound_snapshot", boundSnapshot C CCde.input, xs |>.length |> UInt32.ofNat)]
-  let rejected := rejectedSizes C
+  let cases : Array (String × (LLVMCde.ArrayArg 0 .u32 → C.Stm .closed .u32) × UInt32) := #[
+    ("sum", Examples.Strymonas.Benchmarks.Kernel.sum C, xs.sum),
+    ("count", count C, UInt32.ofNat xs.length),
+    ("constant", fun _ => C.ret (C.u32 42), 42), ("write_only", fun _ => writeOnly C, 42),
+    ("unused_local", fun _ => Tests.weakened C, 3), ("snapshot", fun _ => Tests.snapshot C, 3),
+    ("nested", fun _ => Tests.nested C, 10), ("high_bit", fun _ => high, 1), ("max_index", fun _ => last, 1),
+    ("index_boundaries", indexBoundaries C, 9), ("word_arithmetic", fun _ => wordArithmetic C, 63),
+    ("bound_snapshot", boundSnapshot C, UInt32.ofNat xs.length)]
+  let rejected := (rejectedSizes C).map fun (name, body) => (name, fun _ : LLVMCde.ArrayArg 0 .u32 => body)
   let kernels := cases |>.map fun (name, body, _) => (name, body)
-  let fixtures ← CCall.compile directory mode (kernels ++ rejected)
-  let args := CCall.U32ArrayArgs.ofList 0 xs
+  let fixtures ← NativeCall.compileArray directory mode .u32 .u32 (kernels ++ rejected)
+  let args := ArrayArgs.ofList 0 xs
   let first ← #[args] |> squares.invokeMany |> IO.asTask
   let actual ← Array.range cases.size
     |>.map (fun kernel => { args with kernel })
@@ -183,7 +184,7 @@ def checkCCall (directory : System.FilePath) (mode : CCall.CompilerMode)
     unless value == expected do
       throw (IO.userError s!"{name} ({mode.name}) returned {value}, expected {expected}")
   for ((name, _), i) in rejected.zipIdx do
-    checkRejected fixtures CCall.encode name (.ofList (cases.size + i) [])
+    checkRejected fixtures name (.ofList (cases.size + i) [])
   for (name, body) in rejectedSizes Semantics.backend do
     let .error .outOfBounds := Semantics.execute (t := .u32) body
       | throw (IO.userError s!"{name}: expected a bounds fault in Lean")

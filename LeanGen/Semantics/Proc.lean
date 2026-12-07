@@ -1,4 +1,5 @@
-import LeanGen.CdeTop.Link
+import LeanGen.CdeTop.Projection
+import LeanGen.CdeTop.Uniform
 import LeanGen.Semantics
 
 set_option autoImplicit false
@@ -16,6 +17,13 @@ abbrev Function (ps : List CdeTop.Param) (r : Cde.Scalar) : Type :=
   match ps with
   | [] => Unit → Except Fault r.denote
   | p :: rest => p.Input → Proc r rest
+
+/-- Apply concrete arguments to a curried semantic procedure in declaration order. -/
+def applyInputs {r : Cde.Scalar} : (ps : List CdeTop.Param) → Function ps r →
+    CdeTop.ProcArgs ps → Except Fault r.denote
+  | [], f, () => f ()
+  | [_], f, x => f x
+  | _ :: q :: ps, f, (x, xs) => applyInputs (q :: ps) (f x) xs
 
 private def suspend {r : Cde.Scalar} (ps : List CdeTop.Param) (body : Unit → Proc r ps) :
     Function ps r :=
@@ -60,8 +68,8 @@ private def linkedAt {ps : List CdeTop.Param} {r : Cde.Scalar} (defs : Definitio
       return h.2.1 ▸ h.2.2 ▸ e.symbol
   throw s!"Expected procedure '{name}' with its declared signature at position {slot}"
 
-/-- Only array parameters consume dimension slots. The concrete frame interprets
-each formal in the calling convention shared by the structural linker and C. -/
+/-- Array parameters consume dimension slots in declaration order. Scalar parameters
+preserve the current slot for the next array, as in the LLVM procedure lowering. -/
 private abbrev target (env : Cde.Dim.Env) : CdeTop where
   toCde := backendWith env
   Proc := fun ps r => Nat → Proc r ps
@@ -95,7 +103,7 @@ private def withSizes {r : Cde.Scalar} (ps : List CdeTop.Param) (lengths : Array
   | .array _ :: rest => fun xs => withSizes rest (lengths.push xs.size) (fun env => body env xs)
 
 /-- Link a scalar-only body once. Specialize an array body when its arguments supply the extents. -/
-private abbrev bindDefinition {Exports : CdeTop → Type}
+abbrev bindDefinition {Exports : CdeTop → Type}
     (program : (C : CdeTop) → C.Module (Exports C)) : CdeTop.BindProc (frame (fun _ => 0)) :=
   CdeTop.Link.bind (C := target (fun _ => 0)) fun {ps r} scope key body => do
     let specialize (env : Cde.Dim.Env) : Except String (Function ps r) := do
@@ -109,7 +117,8 @@ private abbrev bindDefinition {Exports : CdeTop → Type}
     if scope.isEmpty then return suspend ps fun () => body 0
     specialize (fun _ => 0)
 
-private def linkDefinitions {Exports : CdeTop → Type}
+/-- Link definitions in declaration order before resolving the selected exports. -/
+def linkDefinitions {Exports : CdeTop → Type}
     (program : (C : CdeTop) → C.Module (Exports C)) : Except String Definitions :=
   ((program (frame (fun _ => 0))).linkWith (@bindDefinition _ program)).map Prod.snd
 
@@ -134,5 +143,137 @@ def runProc {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
     (p : (C : CdeTop) → C.Proc ps r) : Except String (Function ps r) :=
   let program (C : CdeTop) := C.define name (p C)
   (runModule (Exports := fun C => CdeTop.Ref C ps r) program).map (·.symbol.value)
+
+/-- Selecting the sole definition recovers the function produced by the semantic linker. -/
+theorem runProc_of_linked {ps : List CdeTop.Param} {r : Cde.Scalar} {name : String}
+    {p : (C : CdeTop) → C.Proc ps r} {f : CdeTop.Link.Symbol Function ps r}
+    (linked : linkDefinitions (Exports := fun C => CdeTop.Ref C ps r)
+      (fun C => C.define name (p C)) = .ok #[⟨name, f⟩])
+    (named : f.definition.name = name) : runProc name p = .ok f.value := by
+  subst name
+  have first : linkedAt #[⟨f.definition.name, f⟩] 0 f.definition.name = .ok f := by
+    simp [linkedAt, pure, Except.pure]
+  unfold runProc runModule
+  simp only [linked, Except.toOption, Option.getD, CdeTop.linkWith_define, Array.size_empty, first,
+    bind, Except.bind, pure, Except.pure]
+  have registered := CdeTop.Link.registered_singleton (B := target (fun _ => 0))
+    (vars := variables (fun _ => 0)) (link := @resolve (fun _ => 0) #[⟨f.definition.name, f⟩]) f
+  dsimp only [CdeTop.CheckExport.check]
+  rw [ite_eq_left registered]
+  rfl
+
+/-- Interpret a uniform standalone kernel with the same curried calling convention. -/
+def runKernel {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
+    (kernel : CdeTop.Kernel ps r) : Except String (Function ps r) :=
+  runProc name fun C => kernel C
+
+/-- The procedure body seen when the semantic runner specializes a standalone kernel
+to the array lengths of an invocation. -/
+def describeKernel {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r)
+    (env : Cde.Dim.Env) (s : CdeTop.Link.Scope) : CdeTop.Link.Term :=
+  (p (frame env)).describe s
+
+private theorem enter_suspend {r : Cde.Scalar} (ps : List CdeTop.Param) (body : Unit → Proc r ps) :
+    enter ps (suspend ps body) = body () := by cases ps <;> rfl
+
+/-- Direct semantic body of a standalone kernel, specialized once its array lengths are known. -/
+def kernelFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r) : Function ps r :=
+  let body := fun env => p (target env) 0
+  if ps.any (fun | .array _ => true | .base _ => false) then
+    suspend ps fun () => withSizes ps #[] body
+  else suspend ps fun () => body (fun _ => 0)
+
+def applyBody {r : Cde.Scalar} (ps : List CdeTop.Param) (f : Proc r ps) (xs : CdeTop.ProcArgs ps) :=
+  applyInputs ps (suspend ps fun () => f) xs
+
+theorem applyBody_cons {r : Cde.Scalar} (p : CdeTop.Param) (ps : List CdeTop.Param)
+    (f : Proc r (p :: ps)) (xs : CdeTop.ProcArgs (p :: ps)) :
+    applyBody (p :: ps) f xs =
+      applyBody ps (f (CdeTop.ProcArgs.uncons p ps xs).1) (CdeTop.ProcArgs.uncons p ps xs).2 := by
+  cases ps with
+  | nil => rfl
+  | cons q qs => cases qs <;> rfl
+
+/-- The source interpreter underneath the validated standalone procedure. -/
+abbrev kernelOperations (env : Cde.Dim.Env) := (target env).toOperations
+
+theorem kernel_argArray {env : Cde.Dim.Env} {k r : Cde.Scalar} {ps : List CdeTop.Param}
+    (hint : String) (next : {n : Cde.Dim} → (kernelOperations env).Exp .closed (.array n (.scalar k)) →
+      (kernelOperations env).Proc ps r) (slot : Nat) (xs : Array k.denote) (length : xs.size = env slot) :
+    ((kernelOperations env).argArray hint @next) slot xs =
+      next (n := .param slot) (fun _ => .ok (xs.toVector.cast length)) (slot+1) := by
+  change (if h : xs.size = env slot then _ else _) = _
+  rw [dite_eq_left length]
+
+private theorem apply_withSizes {r : Cde.Scalar} : (ps : List CdeTop.Param) → (xs : CdeTop.ProcArgs ps) →
+    (lengths : Array Nat) → (body : Cde.Dim.Env → Proc r ps) →
+    applyBody ps (withSizes ps lengths body) xs =
+      applyBody ps (body fun i => (CdeTop.ProcArgs.sizes ps xs lengths)[i]?.getD 0) xs
+  | [], (), _, _ => rfl
+  | [p], _, _, _ => by cases p <;> rfl
+  | .base _ :: q :: ps, (x, xs), lengths, body =>
+    apply_withSizes (q :: ps) xs lengths (fun env => body env x)
+  | .array _ :: q :: ps, (x, xs), lengths, body =>
+    apply_withSizes (q :: ps) xs (lengths.push x.size) (fun env => body env x)
+
+private theorem sizes_without_arrays : (ps : List CdeTop.Param) → (xs : CdeTop.ProcArgs ps) →
+    ps.any (fun | .array _ => true | .base _ => false) = false → CdeTop.ProcArgs.sizes ps xs = #[]
+  | [], (), _ => rfl
+  | [.base _], _, _ => rfl
+  | [.array _], _, h => by contradiction
+  | .array _ :: _ :: _, _, h => by contradiction
+  | .base _ :: q :: ps, (_, xs), h => sizes_without_arrays (q :: ps) xs h
+
+/-- Evaluate the underlying source operations with dimensions read from the actual
+arguments. This applies to every mixture of scalar and read-only array parameters. -/
+def evalKernel {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r) (xs : CdeTop.ProcArgs ps) :
+    Except Fault r.denote :=
+  let env := fun i => (CdeTop.ProcArgs.sizes ps xs)[i]?.getD 0
+  applyBody ps (p (target env) 0) xs
+
+theorem applyInputs_kernelFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r)
+    (xs : CdeTop.ProcArgs ps) : applyInputs ps (kernelFunction p) xs = evalKernel p xs := by
+  unfold kernelFunction evalKernel
+  split
+  · exact apply_withSizes ps xs #[] _
+  · rename_i noArrays
+    rw [sizes_without_arrays ps xs (Bool.eq_false_iff.mpr noArrays)]
+    rfl
+
+theorem runKernel_of_validate {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String) (p : CdeTop.Kernel ps r)
+    (checked : CdeTop.Link.validate (fun _ => false) name ps r (describeKernel p (fun _ => 0)) = .ok ()) :
+    runKernel name p = .ok (kernelFunction p) := by
+  let program (C : CdeTop) := C.define name (p C)
+  have project (env : Cde.Dim.Env) : (p (frame env)).lower {} = p (target env) :=
+    CdeTop.Link.lower_kernel p (target env) (variables env) (@resolve env #[]) {}
+  have located (env : Cde.Dim.Env) : (program (frame env)).procedureAfter (ps := ps) (r := r)
+      #[] name = .ok (p (frame env)) := CdeTop.procedureAfter_define _ _ _
+  have first : ∃ f, bindDefinition (Exports := fun C => CdeTop.Ref C ps r) program #[] name
+      (p (frame (fun _ => 0))) = .ok f ∧ f.value = kernelFunction p ∧ f.definition.name = name := by
+    apply CdeTop.Link.bind_of_validate (C := target (fun _ => 0)) (scope := #[]) (name := name)
+      (proc := p (frame (fun _ => 0)))
+    · rw [CdeTop.Link.contains_empty]
+      exact checked
+    · dsimp only [kernelFunction]
+      split
+      · simp only [located, bind, Except.bind, pure, Except.pure, enter_suspend, project]
+      · rw [project]
+        rfl
+  obtain ⟨f, bound, value, named⟩ := first
+  unfold runKernel
+  rw [← value]
+  apply runProc_of_linked (named := named)
+  change linkDefinitions program = _
+  unfold linkDefinitions
+  rw [show program (frame (fun _ => 0)) = (frame (fun _ => 0)).define name (p (frame (fun _ => 0))) from rfl,
+    CdeTop.linkWith_define, bound]
+  rfl
+
+theorem describeKernel_eq {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r)
+    (env : Cde.Dim.Env) {B : CdeTop} {vars : CdeTop.Link.Variables B.toCde} {link : CdeTop.Link.Bind B}
+    (s : CdeTop.Link.Scope) :
+    describeKernel p env s = (p (CdeTop.Link.top B vars @link)).describe s :=
+  CdeTop.Link.uniform_same_description (A := target env) (B := B) p.is_uniform
+    (variables env) vars (@resolve env #[]) @link s
 
 end LeanGen.Semantics

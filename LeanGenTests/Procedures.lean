@@ -8,73 +8,90 @@ namespace LeanGenTests.Procedures
 open LeanGen LeanGen.Testing LeanGen.Examples.Procedures
 open scoped LeanGen.Cde
 
+-- Applying a related callee to a computed scalar and a sized array preserves the relation.
+example {A B : CdeTop.Operations} {R : CdeTop.Operations.Relation A B} {σ : Cde.Region} {n : Cde.Dim}
+    {f : A.Symbol [.base .u64, .array .u8] .u64} {g : B.Symbol [.base .u64, .array .u8] .u64}
+    (callee : R.symbol _ _ f g) {x y} (scalar : R.exp σ .u64 x y)
+    {xs ys} (array : R.exp σ (.array n .u8) xs ys) :
+    CdeTop.Operations.Derives R (.exp σ .u64) (A.call f (A.add x x) xs) (B.call g (B.add y y) ys) := by
+  cde_derivation
+
 private def checkEntry {ps : List CdeTop.Param} {Input : Type} [Repr Input]
     [Plausible.Arbitrary Input] [Plausible.Shrinkable Input] (dir : System.FilePath)
-    (mode : CCall.CompilerMode) (config : Configuration) (name : String)
-    (program : CCde.top.Module (CdeTop.Ref CCde.top ps .u64))
-    (spec : Input → UInt64) (lower : Input → CCall.ProcArgs ps) (edges : Array Input) : IO Nat := do
-  let compiled ← CCall.compileModule dir mode program
-  let test : Differential Input UInt64 (CCall.ProcArgs ps) UInt64 := {
+    (mode : NativeCall.CompilerMode) (config : Configuration) (name : String)
+    (program : LLVMCde.top.Module (CdeTop.Ref LLVMCde.top ps .u64))
+    (spec : Input → UInt64) (lower : Input → NativeCall.ProcArgs ps) (edges : Array Input) : IO Nat := do
+  let compiled ← NativeCall.compileModule dir mode program
+  let test : Differential Input UInt64 (NativeCall.ProcArgs ps) UInt64 := {
     spec, adapter := { lower, liftResult := .ok }, invokeMany := compiled.invokeMany }
   let report ← test.run config edges
-  checkReport name compiled (CCall.encodeProc ps) mode config test report
+  checkReport name compiled mode config test report
 
 -- A scalar callee cannot be applied to an array or used as a statement.
-example (C : CdeTop) (square : Unary C) (_xs : C.Exp Unit (.array 2 .u64))
-    (x : C.Exp Unit .u64) : C.Stm Unit .u64 := by
+example (C : CdeTop) (square : Unary C) (_xs : C.Exp .closed (.array 2 .u64))
+    (x : C.Exp .closed .u64) : C.Stm .closed .u64 := by
   fail_if_success exact C.ret (square _xs)
   fail_if_success exact square x
   exact C.ret (square x)
 
-example (f : CCde.top.Symbol [.base .u64] .u64) : CCde.top.Symbol [.base .u64] .u64 := by
-  fail_if_success have _ : CCde.top.Symbol [.array .u32] .u64 := f
+example (f : LLVMCde.top.Symbol [.base .u64] .u64) : LLVMCde.top.Symbol [.base .u64] .u64 := by
+  fail_if_success have _ : LLVMCde.top.Symbol [.array .u32] .u64 := f
   exact f
 
-private def linkedSource := (CCde.ppModule (procedures CCde.top)).toOption.getD ""
+private def linkedSource := (LLVMCde.ppModule (procedures LLVMCde.top)).toOption.getD ""
 
-#guard (linkedSource.splitOn "uint64_t square(").length == 2
-#guard (linkedSource.splitOn "square(x)").length == 3
+#guard (linkedSource.splitOn "define i64 @square(").length == 2
+#guard (linkedSource.splitOn "call i64 @square(").length == 3
 
-#guard !(CCde.ppModule (do
-  let _ ← CCde.top.define "square" (Kernel.square CCde.top)
-  CCde.top.define "square" (Kernel.square CCde.top))).isOk
+#guard !(LLVMCde.ppModule (do
+  let _ ← LLVMCde.top.define "square" (Kernel.square LLVMCde.top)
+  LLVMCde.top.define "square" (Kernel.square LLVMCde.top))).isOk
 
 -- A reference from another module must resolve to the definition its caller used.
 private def foreignCaller : Except String String := do
-  let square ← (CCde.top.define "square" (Kernel.square CCde.top)).run
-  CCde.ppModule (do
-    let _ ← CCde.top.define "square" <| CCde.top.argBase (k := .u64) "x" fun x =>
-      CCde.top.procBody (CCde.top.ret x)
-    CCde.top.define "caller" (Kernel.squarePlusOne CCde.top square))
+  let square ← (LLVMCde.top.define "square" (Kernel.square LLVMCde.top)).run
+  LLVMCde.ppModule (do
+    let _ ← LLVMCde.top.define "square" <| LLVMCde.top.argBase (k := .u64) "x" fun x =>
+      LLVMCde.top.procBody (LLVMCde.top.ret x)
+    LLVMCde.top.define "caller" (Kernel.squarePlusOne LLVMCde.top square))
 
 #guard !foreignCaller.isOk
-#guard !(CCde.ppProc "" (Kernel.square CCde.top)).isOk
-#guard !(CCde.ppProc "return" (Kernel.square CCde.top)).isOk
-#guard !(CCde.ppProc "PTRDIFF_MAX" (Kernel.square CCde.top)).isOk
+#guard !(LLVMCde.ppProc "" (Kernel.square LLVMCde.top)).isOk
+#guard (LLVMCde.ppProc "return" (Kernel.square LLVMCde.top)).isOk
+#guard (LLVMCde.ppProc "PTRDIFF_MAX" (Kernel.square LLVMCde.top)).isOk
 
 private def floatEcho (C : CdeTop) : C.Proc [.base .f64] .f64 :=
   C.argBase "DECIMAL_DIG" fun x => C.procBody (C.ret x)
 
-#guard !(CCde.ppProc "DECIMAL_DIG" (floatEcho CCde.top)).isOk
-#guard !(Semantics.runProc "DECIMAL_DIG" floatEcho).isOk
-#guard !(CCde.ppProc "bad_capture" <| CCde.top.argArray (k := .u32) "xs" fun _ =>
-  CCde.top.procBody (CCde.top.ret (CCde.top.getAtIndex CCde.input (CCde.top.index 0)))).isOk
+-- The module exports a keyword and calls through a symbol sharing a libc naming prefix.
+private def namedEcho (C : CdeTop) : C.Module (CdeTop.Ref C [.base .f64] .f64) := do
+  let echo ← C.define "PTRDIFF_MAX" (floatEcho C)
+  let forward ← C.define "strided_echo" (C.argBase "x" fun x => C.procBody (C.ret (echo x)))
+  C.define "return" (C.argBase "x" fun x => C.procBody (C.ret (forward x)))
 
--- A hosted C compiler can replace calls to abs with its built-in implementation.
+#guard (LLVMCde.ppProc "DECIMAL_DIG" (floatEcho LLVMCde.top)).isOk
+#guard (Semantics.runProc "DECIMAL_DIG" floatEcho).isOk
+#guard !(LLVMCde.ppProc "bad_capture" <| LLVMCde.top.argArray (k := .u32) "xs" fun xs =>
+  let free := CdeTop.Link.external "unbound" (xs.lower {})
+  LLVMCde.top.procBody (LLVMCde.top.ret (LLVMCde.top.getAtIndex free (LLVMCde.top.index 0)))).isOk
+
+-- LLVM recognizes standard library calls by symbol name.
 private def plusTwo (C : CdeTop) : C.Proc [.base .i32] .i32 :=
   C.argBase "x" fun x => C.procBody (C.ret (C.add x (C.lit 2)))
 
-#guard !(CCde.ppProc "abs" (plusTwo CCde.top)).isOk
-#guard !(CCde.ppProc "div" (plusTwo CCde.top)).isOk
-#guard !(CCde.ppProc "sqrtf" (plusTwo CCde.top)).isOk
+#guard !(LLVMCde.ppProc "abs" (plusTwo LLVMCde.top)).isOk
+#guard !(LLVMCde.ppProc "div" (plusTwo LLVMCde.top)).isOk
+#guard !(LLVMCde.ppProc "sqrtf" (plusTwo LLVMCde.top)).isOk
+#guard !(LLVMCde.ppProc "memcpy" (plusTwo LLVMCde.top)).isOk
 #guard !(Semantics.runProc "abs" plusTwo).isOk
-#guard (CCde.ppProc "abs_offset" (plusTwo CCde.top)).isOk
-#guard (CCde.render "abs" (CCde.backend.ret (CCde.backend.u32 7))).startsWith "#error"
+#guard (Semantics.runProc "total" plusTwo).isOk
+#guard (LLVMCde.ppProc "abs_offset" (plusTwo LLVMCde.top)).isOk
+#guard !(LLVMCde.compileArray .u32 .u32 "abs" fun _ => LLVMCde.backend.ret (LLVMCde.backend.u32 7)).isOk
 
 private abbrev Mixed : List CdeTop.Param := [.base .i16, .array .u64, .base .f32, .array .u64]
 
 /-- Forward two independent array bounds, a signed scalar, and a floating-point scalar.
-The exported names deliberately coincide with the printer's usual local names. -/
+The exported names deliberately coincide with binder hints. -/
 private def mixed (C : CdeTop) : C.Module (CdeTop.Ref C Mixed .u64) := do
   let square ← C.define "x" (Kernel.square C)
   let sum ← C.define "acc" (Kernel.sumOfSquares C square)
@@ -83,7 +100,7 @@ private def mixed (C : CdeTop) : C.Module (CdeTop.Ref C Mixed .u64) := do
     C.argBase "x" fun offset => C.argArray "n" fun left =>
       C.argBase "gain" fun gain => C.argArray "acc" fun right =>
         C.procBody <| cde {
-          return sum left - sum right + C.cast .u64 offset + C.cast .u64 gain + bias.invoke (σ := Unit)
+          return sum left - sum right + C.cast .u64 offset + C.cast .u64 gain + bias.invoke (σ := .closed)
         }
   C.define "forward" <|
     C.argBase "offset" fun offset => C.argArray "left" fun left =>
@@ -122,10 +139,10 @@ private def hostedMain (C : CdeTop) : C.Module (CdeTop.Ref C [] .i32) := do
 private def wrongMainResult (C : CdeTop) : C.Proc [] .u64 := C.procBody (C.ret (C.lit 7))
 
 #guard !(Semantics.runProc "main" wrongMainResult).isOk
-#guard !(CCde.ppProc "main" (wrongMainResult CCde.top)).isOk
+#guard !(LLVMCde.ppProc "main" (wrongMainResult LLVMCde.top)).isOk
 #guard !(Semantics.runProc "main" plusTwo).isOk
-#guard !(CCde.ppProc "main" (plusTwo CCde.top)).isOk
-#guard (CCde.render "main" (CCde.backend.ret (CCde.backend.u32 7))).startsWith "#error"
+#guard !(LLVMCde.ppProc "main" (plusTwo LLVMCde.top)).isOk
+#guard !(LLVMCde.compileArray .u32 .u32 "main" fun _ => LLVMCde.backend.ret (LLVMCde.backend.u32 7)).isOk
 
 /-- The callee observes its own slots, including when a caller swaps two different lengths. -/
 private def swappedDimensions (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8, .array .u8] .u64) := do
@@ -155,9 +172,9 @@ private def independentModule (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8]
 example : ((Semantics.runModule independentModule).map (·.symbol #[1, 2])) = .ok (.ok 7) := by rfl'
 
 -- A parameter extent is an object-language expression, including in a scalar return.
-example (C : Cde) (n : Cde.Dim) : C.Exp Unit .index := by
+example (C : Cde) (n : Cde.Dim) : C.Exp .closed .index := by
   fail_if_success have _ : Nat := n.eval C.sizes
-  fail_if_success have _ : Nat := n.eval C.dimTypes
+  fail_if_success have _ : Cde.Dim.Types := C.dimTypes
   exact C.dim n
 
 private def arrayLength (C : CdeTop) : C.Proc [.array .u8] .u64 :=
@@ -189,13 +206,13 @@ private def sharedLength (C : CdeTop) :
     C.newArray (.array fun _ : Fin 2 => .value (C.lit (k := .u8) 0)) fun p =>
       C.ret (copy (C.load p))
   C.define "shared_length" <| C.argArray "first" fun _ => C.argArray "second" fun ys =>
-    C.procBody (C.ret (C.add (localLength.invoke (σ := Unit)) (copy ys)))
+    C.procBody (C.ret (C.add (localLength.invoke (σ := .closed)) (copy ys)))
 
 example : ((Semantics.runModule sharedLength).map (fun f => f.symbol #[0] #[2, 4, 6])) =
     .ok (.ok 5) := by rfl'
 
-/-- The extra definition forces the C printer to rename the formal `x`. Copies
-of the identity function and its caller may also use different binder hints. -/
+/-- An export and a parameter may share a name. Copies of the identity function and
+its caller may use different binder hints while denoting the same linked procedure. -/
 private def copied (C : CdeTop) (alterLeaf alterCaller : Bool) : C.Module (CdeTop.Ref C [] .u32) :=
   let pair (hint : String) (leafChanged callerChanged : Bool) := do
     let leaf ← C.define "identity_u32" <| C.argBase hint fun x =>
@@ -228,17 +245,17 @@ private def entryExport (C : CdeTop) (name : String) (outside : Bool) : C.Module
   return ⟨name, ← rawExport C outside⟩
 
 #guard !(Semantics.runModule (fun C => entryExport C "chosen" true)).isOk
-#guard !(CCde.ppModule (some <$> entryExport CCde.top "chosen" true)).isOk
-#guard !(CCde.ppModule (entryExport CCde.top "other" false)).isOk
-#guard (CCde.ppModule (entryExport CCde.top "chosen" false)).isOk
+#guard !(LLVMCde.ppModule (some <$> entryExport LLVMCde.top "chosen" true)).isOk
+#guard !(LLVMCde.ppModule (entryExport LLVMCde.top "other" false)).isOk
+#guard (LLVMCde.ppModule (entryExport LLVMCde.top "chosen" false)).isOk
 #guard (Semantics.runModule (fun C => entryExport C "chosen" false)).isOk
 
 #guard !(Semantics.runModule renamedExport).isOk
-#guard !(CCde.moduleEntry (renamedExport CCde.top)).isOk
+#guard !(LLVMCde.moduleEntry (renamedExport LLVMCde.top)).isOk
 #guard !(Semantics.runModule (fun C => rawExport C true)).isOk
-#guard !(CCde.ppModule (rawExport CCde.top true)).isOk
-#guard !(CCde.ppModule (some <$> rawExport CCde.top true)).isOk
-#guard (CCde.ppModule (rawExport CCde.top false)).isOk
+#guard !(LLVMCde.ppModule (rawExport LLVMCde.top true)).isOk
+#guard !(LLVMCde.ppModule (some <$> rawExport LLVMCde.top true)).isOk
+#guard (LLVMCde.ppModule (rawExport LLVMCde.top false)).isOk
 example : ((Semantics.runModule (fun C => rawExport C false)).map (·.value ())) = .ok (.ok 1) := by rfl'
 
 private def wrongPair (C : CdeTop) : C.Module (Bool × CdeTop.Ref C [] .u32) := do
@@ -251,12 +268,12 @@ private def optionalExport (C : CdeTop) (outside : Bool) : C.Module (Option (Cde
 private def groupedExports (C : CdeTop) : C.Module (List (Array (Option (CdeTop.Ref C [] .u32)))) := do
   return [#[], #[none, ← optionalExport C true]]
 
-private def linksWrapped {α : Type} [CdeTop.CheckExport CCde.top α]
-    (wrap : CdeTop.Ref CCde.top [] .u32 → α) : Bool :=
-  (CCde.ppModule (wrap <$> wrongExport CCde.top)).isOk
+private def linksWrapped {α : Type} [CdeTop.CheckExport LLVMCde.top α]
+    (wrap : CdeTop.Ref LLVMCde.top [] .u32 → α) : Bool :=
+  (LLVMCde.ppModule (wrap <$> wrongExport LLVMCde.top)).isOk
 
 /-- Both independently bound formals start at level zero. A nested definition
-can return its own formal, while capturing the outer one would leave it free in C. -/
+can return its own formal, while capturing the outer one would leave it unbound in the compiled function. -/
 private def captureProbe (C : CdeTop) : C.Proc [.base .u32] .u32 :=
   C.argBase "outer_arg" fun x =>
     let nested (capture : Bool) := C.define "capture_probe" <| C.argBase (k := .u32) "inner_arg" fun y =>
@@ -275,71 +292,71 @@ example : ((Semantics.runModule (fun C => copied C false false)).map (·.symbol 
 #guard !(Semantics.runModule (fun C => copied C false true)).isOk
 #guard !(Semantics.runModule wrongExport).isOk
 #guard !(Semantics.runModule wrongPair).isOk
-#guard !(CCde.ppModule (wrongPair CCde.top)).isOk
-#guard !(CCde.ppModule (wrongExport CCde.top)).isOk
-#guard !(CCde.moduleEntry (wrongExport CCde.top)).isOk
+#guard !(LLVMCde.ppModule (wrongPair LLVMCde.top)).isOk
+#guard !(LLVMCde.ppModule (wrongExport LLVMCde.top)).isOk
+#guard !(LLVMCde.moduleEntry (wrongExport LLVMCde.top)).isOk
 #guard !(Semantics.runModule (fun C => optionalExport C true)).isOk
-#guard !(CCde.ppModule (optionalExport CCde.top true)).isOk
+#guard !(LLVMCde.ppModule (optionalExport LLVMCde.top true)).isOk
 #guard !(Semantics.runModule groupedExports).isOk
-#guard !(CCde.ppModule (groupedExports CCde.top)).isOk
+#guard !(LLVMCde.ppModule (groupedExports LLVMCde.top)).isOk
 #guard !linksWrapped (fun f => (Except.ok #v[f] : Except String _))
 #guard !linksWrapped (fun f => (Except.error (Sum.inr f) : Except (Sum Unit _) Unit))
-#guard linksWrapped (fun _ => (none : Option (CdeTop.Ref CCde.top [] .u32)))
+#guard linksWrapped (fun _ => (none : Option (CdeTop.Ref LLVMCde.top [] .u32)))
 example : ((Semantics.runModule (fun C => optionalExport C false)).map (fun f => f.map (·.symbol ()))) =
     .ok (some (.ok 1)) := by rfl'
 example (x : UInt32) : ((Semantics.runProc "capture_probe" captureProbe).map (· x)) =
     .ok (.ok x) := by rfl'
 example : ((Semantics.runProc "copy_probe" copyProbe).map (· ())) = .ok (.ok 7) := by rfl'
 
-private def checkCopies (dir : System.FilePath) (mode : CCall.CompilerMode) : IO Nat := do
-  let c ← CCall.compileModule dir mode (copied CCde.top false false)
-  let probe ← CCall.compileProc dir mode "copy_probe" (copyProbe CCde.top)
-  let capture ← CCall.compileProc dir mode "capture_probe" (captureProbe CCde.top)
+private def checkCopies (dir : System.FilePath) (mode : NativeCall.CompilerMode) : IO Nat := do
+  let c ← NativeCall.compileModule dir mode (copied LLVMCde.top false false)
+  let probe ← NativeCall.compileProc dir mode "copy_probe" (copyProbe LLVMCde.top)
+  let capture ← NativeCall.compileProc dir mode "capture_probe" (captureProbe LLVMCde.top)
   let inputs := #[0, 34, 0xffffffff]
   unless (← c.invokeMany #[()]) == #[23] && (← probe.invokeMany #[()]) == #[7] &&
       (← capture.invokeMany inputs) == inputs do
-    throw (IO.userError s!"C procedure identity disagrees with the Lean examples ({mode.name})")
+    throw (IO.userError s!"Native procedure identity disagrees with the Lean examples ({mode.name})")
   return 2 + inputs.size
 
-def check (dir : System.FilePath) (mode : CCall.CompilerMode) (config : Configuration) : IO Nat := do
+def check (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) : IO Nat := do
   let cycles ← While.check dir mode
   let copies ← checkCopies dir mode
-  let echo ← CCall.compileProc dir mode "float_echo" (floatEcho CCde.top)
+  let echo ← NativeCall.compileModule dir mode (namedEcho LLVMCde.top)
   let floating := #[0.0, -0.0, 7.5]
   unless (← echo.invokeMany floating).map Float.toBits == floating.map Float.toBits do
-    throw (IO.userError "Incorrect floating-point identity with a macro parameter hint")
-  let entry ← CCall.compileModule dir mode (hostedMain CCde.top)
+    throw (IO.userError "Incorrect result from a keyword-named LLVM export")
+  let entry ← NativeCall.compileModule dir mode (hostedMain LLVMCde.top)
   unless (← entry.invokeMany #[()]) == #[-513] do
     throw (IO.userError "The compiled main procedure returned the wrong scalar")
-  let checked ← CCall.compileModule dir mode (checkedCall CCde.top)
-  checkRejected checked (CCall.encodeProc [.array .u64]) "empty-call-argument" #[]
-  let program := procedures CCde.top
+  let checked ← NativeCall.compileModule dir mode (checkedCall LLVMCde.top)
+  checkRejected checked "empty-call-argument" #[]
+  let program := procedures LLVMCde.top
   let scalars := #[0, 3, 0xffffffffffffffff]
   let sq ← checkEntry dir mode config "square" (Exports.square <$> program) Spec.square id scalars
   let plus ← checkEntry dir mode config "square_plus_one" (Exports.squarePlusOne <$> program)
     Spec.squarePlusOne id scalars
   let sum ← checkEntry dir mode config "sum_of_squares" (Exports.sumOfSquares <$> program)
     Spec.sumOfSquares List.toArray #[[], [1, 2, 3], [0xffffffffffffffff, 1]]
-  let localArray ← checkEntry dir mode { config with numTests := 0 } "from_local" (fromLocal CCde.top)
+  let localArray ← checkEntry dir mode { config with numTests := 0 } "from_local" (fromLocal LLVMCde.top)
     (fun () => 13) id #[()]
-  let slots ← checkEntry dir mode config "swapped_dimensions" (swappedDimensions CCde.top)
+  let slots ← checkEntry dir mode config "swapped_dimensions" (swappedDimensions LLVMCde.top)
     (fun (xs, ys) => 100 * ys.length.toUInt64 + xs.length.toUInt64)
     (fun (xs, ys) => (xs.toArray, ys.toArray))
     (#[(List.replicate 3 0, [0]), ([4, 5], []), ([], [1, 2]), ([], [])] :
       Array (List UInt8 × List UInt8))
   let arrays : Array (List UInt8) := #[[], [2, 4, 6], List.replicate 17 1]
-  let probe ← checkEntry dir mode config "probe" (independentModule CCde.top)
+  let probe ← checkEntry dir mode config "probe" (independentModule LLVMCde.top)
     (fun _ => 7) List.toArray arrays
-  let lengths ← checkEntry dir mode config "array_length" (exportedLength CCde.top)
+  let lengths ← checkEntry dir mode config "array_length" (exportedLength LLVMCde.top)
     (fun xs => xs.length.toUInt64) List.toArray arrays
-  let shared ← checkEntry dir mode config "shared_length" (sharedLength CCde.top)
+  let shared ← checkEntry dir mode config "shared_length" (sharedLength LLVMCde.top)
     (fun (_, ys) => 2 + ys.length.toUInt64) (fun (xs, ys) => (xs.toArray, ys.toArray))
     (#[(List.replicate 3 0, [0]), ([4, 5], []), ([], [1, 2, 3])] : Array (List UInt8 × List UInt8))
   -- Generate ordinary integer gains with an exact binary32 representation.
   let _ : Plausible.Arbitrary Int16 := ⟨UInt16.toInt16 <$> Plausible.Arbitrary.arbitrary⟩
   let _ : Plausible.Shrinkable Int16 := ⟨fun x =>
     Plausible.Shrinkable.shrink x.toUInt16 |>.map UInt16.toInt16⟩
-  let mixedCases ← checkEntry dir mode config "forward" (mixed CCde.top)
+  let mixedCases ← checkEntry dir mode config "forward" (mixed LLVMCde.top)
     (fun (offset, left, gain, right_) =>
       Spec.sumOfSquares left - Spec.sumOfSquares right_ + offset.toInt64.toUInt64 + gain.toUInt64 + 3)
     (fun (offset, left, gain, right_) =>

@@ -1,28 +1,13 @@
 set_option autoImplicit false
 
-namespace LeanGen.C11
+namespace LeanGen.NativeABI
 
-/-- Identifier suitable for a C11 binder in the generated translation unit. -/
-def usableIdentifier (name : String) : Bool :=
-  let keywords := ["auto", "break", "case", "char", "const", "continue", "default", "do", "double",
-    "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
-    "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
-    "union", "unsigned", "void", "volatile", "while"]
-  let reserved := ["size_t", "ptrdiff_t", "max_align_t", "wchar_t", "intptr_t", "uintptr_t",
-    "intmax_t", "uintmax_t", "memcpy", "abort", "offsetof", "NULL", "SIZE_MAX", "CHAR_BIT", "DECIMAL_DIG",
-    "div_t", "ldiv_t", "lldiv_t", "MB_LEN_MAX", "MB_CUR_MAX", "RAND_MAX", "EXIT_SUCCESS", "EXIT_FAILURE"]
-  let prefixes := ["lean_gen_", "LEAN_GEN_", "FLT_", "DBL_", "LDBL_"]
-  let intMacro := (name.startsWith "INT" || name.startsWith "UINT") &&
-    ["_C", "_MIN", "_MAX", "_WIDTH"].any (name.endsWith ·)
-  let limitMacro := ["PTRDIFF", "SIG_ATOMIC", "WCHAR", "WINT", "CHAR", "SCHAR", "UCHAR",
-    "SHRT", "USHRT", "LONG", "ULONG", "LLONG", "ULLONG"].any fun stem =>
-      name == stem ++ "_MIN" || name == stem ++ "_MAX"
+/-- Unquoted symbol names supported by the native backend and the system linker. -/
+private def usableIdentifier (name : String) : Bool :=
   !name.isEmpty && name.front.isAlpha && name.toList.all (fun c => c.isAlphanum || c == '_') &&
-    !keywords.contains name && !reserved.contains name && !prefixes.any (name.startsWith ·) &&
-    !intMacro && !limitMacro && !((name.startsWith "int" || name.startsWith "uint") && name.endsWith "_t")
+    !name.startsWith "lean_gen_"
 
--- C11 library identifiers with external linkage (7.1.3 and the library headers).
--- The str*, mem*, wcs*, character-classification and thread families are covered below.
+-- Hosted runtime symbols may be recognized by LLVM or resolved by the system linker.
 private def libraryNames : List String := [
   "abort", "abs", "aligned_alloc", "at_quick_exit", "atexit", "atof", "atoi", "atol", "atoll",
   "bsearch", "calloc", "div", "exit",
@@ -49,7 +34,29 @@ private def libraryNames : List String := [
   "wprintf", "wscanf", "fgetwc", "fgetws", "fputwc", "fputws", "fwide", "getwc", "getwchar",
   "putwc", "putwchar", "ungetwc",
   "wmemchr", "wmemcmp", "wmemcpy", "wmemmove", "wmemset", "wctrans", "wctype", "call_once",
-  "math_errhandling", "errno"]
+  "errno",
+  "memchr", "memcmp", "memcpy", "memmove", "memset", "memccpy", "memcpy_s", "memmove_s", "memset_s",
+  "memset_explicit", "memmem", "mempcpy", "memrchr", "memset_pattern4", "memset_pattern8", "memset_pattern16",
+  "strcat", "strchr", "strcmp", "strcoll", "strcpy", "strcspn", "strdup", "strerror", "strlen",
+  "strncat", "strncmp", "strncpy", "strndup", "strnlen", "strpbrk", "strrchr", "strspn", "strstr",
+  "strtod", "strtof", "strtoimax", "strtok", "strtol", "strtold", "strtoll", "strtoul", "strtoull",
+  "strtoumax", "strxfrm", "strcasecmp", "strncasecmp", "strcasestr", "strchrnul", "strlcat",
+  "strlcpy", "strsep", "strtok_r", "strerror_r", "strcat_s", "strcpy_s", "strerror_s",
+  "strerrorlen_s", "strncat_s", "strncpy_s", "strnlen_s", "strtok_s",
+  "wcscat", "wcschr", "wcscmp", "wcscoll", "wcscpy", "wcscspn", "wcsftime", "wcslen", "wcsncat",
+  "wcsncmp", "wcsncpy", "wcspbrk", "wcsrchr", "wcsspn", "wcsstr", "wcstod", "wcstof", "wcstoimax",
+  "wcstok", "wcstol", "wcstold", "wcstoll", "wcstoul", "wcstoull", "wcstoumax", "wcsxfrm",
+  "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower", "isprint", "ispunct",
+  "isspace", "isupper", "isxdigit", "tolower", "toupper", "iswalnum", "iswalpha", "iswblank",
+  "iswcntrl", "iswctype", "iswdigit", "iswgraph", "iswlower", "iswprint", "iswpunct", "iswspace",
+  "iswupper", "iswxdigit", "towlower", "towupper", "towctrans", "isascii", "toascii", "isatty",
+  "isinf", "isinff", "isinfl", "isnan", "isnanf", "isnanl",
+  "atomic_thread_fence", "atomic_signal_fence", "atomic_flag_test_and_set", "atomic_flag_clear",
+  "atomic_flag_test_and_set_explicit", "atomic_flag_clear_explicit",
+  "cnd_broadcast", "cnd_destroy", "cnd_init", "cnd_signal", "cnd_timedwait", "cnd_wait",
+  "mtx_destroy", "mtx_init", "mtx_lock", "mtx_timedlock", "mtx_trylock", "mtx_unlock",
+  "thrd_create", "thrd_current", "thrd_detach", "thrd_equal", "thrd_exit", "thrd_join",
+  "thrd_sleep", "thrd_yield", "tss_create", "tss_delete", "tss_get", "tss_set"]
 
 -- Real and complex functions have float, double and long double spellings.
 private def mathNames : List String := [
@@ -66,21 +73,18 @@ private def mathNames : List String := [
   "cerf", "cerfc", "cexp2", "cexpm1", "clog10", "clog1p", "clog2", "clgamma", "ctgamma"]
 
 private def reservedExternal (name : String) : Bool :=
-  let families := ["str", "mem", "wcs", "is", "to", "atomic_", "cnd_", "mtx_", "thrd_", "tss_"]
-  let family := families.any fun stem =>
-    name.startsWith stem && (name.drop stem.length).front.isLower
-  family || libraryNames.contains name || mathNames.contains name ||
+  libraryNames.contains name || mathNames.contains name ||
     ((name.endsWith "f" || name.endsWith "l") && mathNames.contains (name.dropEnd 1).toString)
 
 /-- Check an external function name before emitting its definition or compiling an entry point. -/
 def validateProcedureName (name : String) : Except String Unit := do
   unless usableIdentifier name && !reservedExternal name do
-    throw s!"Invalid or reserved C procedure name '{name}'"
+    throw s!"Invalid or reserved native procedure name '{name}'"
 
-/-- Of the hosted entry signatures, the object language can express int main(void). -/
+/-- A hosted executable may export a nullary, signed 32-bit entry point. -/
 def validateProcedure (name : String) (isNullaryInt32 : Bool) : Except String Unit := do
   validateProcedureName name
   if name == "main" && !isNullaryInt32 then
-    throw "The hosted C entry point 'main' requires a nullary procedure returning Int32"
+    throw "The hosted entry point 'main' requires a nullary procedure returning Int32"
 
-end LeanGen.C11
+end LeanGen.NativeABI

@@ -10,11 +10,11 @@ set_option autoImplicit false
 
 namespace LeanGen.Cde
 
-scoped instance (C : Cde) {σ : Type} {k : Scalar} : Add (C.Exp σ (.scalar k)) := ⟨C.add⟩
-scoped instance (C : Cde) {σ : Type} {k : Scalar} : Mul (C.Exp σ (.scalar k)) := ⟨C.mul⟩
-scoped instance (C : Cde) {σ : Type} {k : Scalar} : Sub (C.Exp σ (.scalar k)) := ⟨C.sub⟩
-scoped instance (C : Cde) {σ : Type} {k : Scalar} : Neg (C.Exp σ (.scalar k)) := ⟨C.neg⟩
-scoped instance (C : Cde) {σ : Type} {k : Scalar} : Div (C.Exp σ (.scalar k)) := ⟨C.div⟩
+scoped instance (C : Cde) {σ : Region} {k : Scalar} : Add (C.Exp σ (.scalar k)) := ⟨C.add⟩
+scoped instance (C : Cde) {σ : Region} {k : Scalar} : Mul (C.Exp σ (.scalar k)) := ⟨C.mul⟩
+scoped instance (C : Cde) {σ : Region} {k : Scalar} : Sub (C.Exp σ (.scalar k)) := ⟨C.sub⟩
+scoped instance (C : Cde) {σ : Region} {k : Scalar} : Neg (C.Exp σ (.scalar k)) := ⟨C.neg⟩
+scoped instance (C : Cde) {σ : Region} {k : Scalar} : Div (C.Exp σ (.scalar k)) := ⟨C.div⟩
 
 scoped infix:25 " += " => Cde.addAssign _
 
@@ -23,56 +23,56 @@ namespace Block
 universe u
 
 /-- A path from a local's defining scope to the scope in which it is used. -/
-private class Scope (outer inner : Type) where
+private class Scope (outer inner : Region) where
   exp (C : Cde) {t : Ty} : C.Exp outer t → C.Exp inner t
   loc (C : Cde) {t : Ty} : C.Local outer t → C.Local inner t
 
-private instance {σ : Type} : Scope σ σ := ⟨fun _ => id, fun _ => id⟩
+private instance {σ : Region} : Scope σ σ := ⟨fun _ => id, fun _ => id⟩
 
-private instance (priority := low) {σ τ β : Type} [s : Scope σ τ] : Scope σ (β × τ) :=
+private instance (priority := low) {σ τ : Region} {β : Ty} [s : Scope σ τ] : Scope σ (.local β τ) :=
   ⟨fun C {_} x => C.weaken (s.exp C x), fun C {_} x => C.weakenLocal (s.loc C x)⟩
 
 -- Both endpoint types are known at each use. These coercions apply only inside a block.
-scoped instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] [ByValue t] (x : C.Local σ t) :
+scoped instance (C : Cde) {σ τ : Region} {t : Ty} [s : Scope σ τ] [ByValue t] (x : C.Local σ t) :
     CoeDep (C.Local σ t) x (C.Exp τ t) := ⟨C.dref (s.loc C x)⟩
 
-scoped instance (C : Cde) {σ τ β : Type} {t : Ty} [s : Scope σ τ] (x : C.Local σ t) :
-    CoeDep (C.Local σ t) x (C.Local (β × τ) t) := ⟨C.weakenLocal (s.loc C x)⟩
+scoped instance (C : Cde) {σ τ : Region} {β : Ty} {t : Ty} [s : Scope σ τ] (x : C.Local σ t) :
+    CoeDep (C.Local σ t) x (C.Local (.local β τ) t) := ⟨C.weakenLocal (s.loc C x)⟩
 
-scoped instance (C : Cde) {σ τ β : Type} {t : Ty} [s : Scope σ τ] (x : C.Exp σ t) :
-    CoeDep (C.Exp σ t) x (C.Exp (β × τ) t) := ⟨C.weaken (s.exp C x)⟩
+scoped instance (C : Cde) {σ τ : Region} {β : Ty} {t : Ty} [s : Scope σ τ] (x : C.Exp σ t) :
+    CoeDep (C.Exp σ t) x (C.Exp (.local β τ) t) := ⟨C.weaken (s.exp C x)⟩
 
 /-- The source determines the element type even for an unannotated local binding. -/
-private class Value (C : Cde) (σ : Type) (source : Type u) (t : outParam Ty) where
+private class Value (C : Cde) (σ : Region) (source : Type u) (t : outParam Ty) where
   read : source → C.Exp σ t
 
-private instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] [ByValue t] : Value C τ (C.Local σ t) t :=
+private instance (C : Cde) {σ τ : Region} {t : Ty} [s : Scope σ τ] [ByValue t] : Value C τ (C.Local σ t) t :=
   ⟨fun x => C.dref (s.loc C x)⟩
 
-private instance (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] : Value C τ (C.Exp σ t) t :=
+private instance (C : Cde) {σ τ : Region} {t : Ty} [s : Scope σ τ] : Value C τ (C.Exp σ t) t :=
   ⟨s.exp C⟩
 
-private abbrev read (C : Cde) {σ : Type} {source : Type u} {t : Ty} [v : Value C σ source t] (x : source) : C.Exp σ t :=
+private abbrev read (C : Cde) {σ : Region} {source : Type u} {t : Ty} [v : Value C σ source t] (x : source) : C.Exp σ t :=
   v.read x
 
-private abbrev target (C : Cde) {σ τ : Type} {t : Ty} [s : Scope σ τ] (x : C.Local σ t) : C.Local τ t :=
+private abbrev target (C : Cde) {σ τ : Region} {t : Ty} [s : Scope σ τ] (x : C.Local σ t) : C.Local τ t :=
   s.loc C x
 
-scoped instance (C : Cde) {σ : Type} {k : Scalar} (n : Nat) :
+scoped instance (C : Cde) {σ : Region} {k : Scalar} (n : Nat) :
     OfNat (C.Exp σ (.scalar k)) n := ⟨C.lit (k.ofNat n)⟩
 
-scoped instance (C : Cde) {σ : Type} {k : Scalar} [OfScientific k.denote] :
+scoped instance (C : Cde) {σ : Region} {k : Scalar} [OfScientific k.denote] :
     OfScientific (C.Exp σ (.scalar k)) := ⟨fun m s e => C.lit (OfScientific.ofScientific m s e)⟩
 
 -- Every supported target can represent these index literals. Larger indices use C.index with a proof.
-scoped instance (C : Cde) {σ : Type} (n : Nat) [NeZero (2^32 - n)] : OfNat (C.Exp σ .index) n :=
+scoped instance (C : Cde) {σ : Region} (n : Nat) [NeZero (2^32 - n)] : OfNat (C.Exp σ .index) n :=
   ⟨C.index n (Nat.lt_of_lt_of_le (Nat.sub_pos_iff_lt.mp (Nat.pos_of_ne_zero (NeZero.ne _)))
     USize.le_size)⟩
 
 private class Comparison (C : Cde) (t : Ty) where
-  equal {σ : Type} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
-  lt {σ : Type} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
-  gt {σ : Type} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
+  equal {σ : Region} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
+  lt {σ : Region} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
+  gt {σ : Region} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
 
 private instance (C : Cde) {k : Scalar} : Comparison C (.scalar k) := ⟨C.equal, C.lt, C.gt⟩
 private instance (C : Cde) : Comparison C .index := ⟨C.indexEq, C.indexLt, fun x y => C.indexLt y x⟩

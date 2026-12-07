@@ -59,15 +59,15 @@ private theorem sumIndices_correct (values : List UInt32) (count : backend.Exp A
     (hlen : ∀ s, count s = .ok values.length)
     (hget : ∀ i x s, values[i]? = some x → value (fun _ => .ok i) s = .ok x) :
     Semantics.execute (Kernel.sumIndices backend count value) = .ok (Spec.sum values) := by
-  change Semantics.execute (backend.withAccumulator (backend.u32 0) _) = _
+  change Semantics.execute (backend.withAccumulator (σ := .closed) (backend.u32 0) _) = _
   unfold Semantics.execute
-  rw [Semantics.withAccumulator_eq_ok (t := .u32) 0 _ () () (Spec.sum values) ?_]
+  rw [Semantics.withAccumulator_eq_ok (Γ := .closed) (t := .u32) 0 _ () () (Spec.sum values) ?_]
   · rfl
   let loc : backend.Local Acc .u32 := Semantics.localOf Cde.Location.fst
   let body := fun i => backend.addAssign loc (value (fun _ => .ok i))
   change (count (0, ()) >>= fun n => Semantics.loop body 0 (n - 0) (0, ())) = _
   rw [hlen]
-  let update := fun (s : Acc) (x : UInt32) => (s.1 + x, s.2)
+  let update := fun (s : Acc.denote) (x : UInt32) => (s.1 + x, s.2)
   have loop := Semantics.loop_eq_foldl values body update (fun i x s h => by
     simp [body, loc, Cde.addAssign, hget i x s h, update]) values 0 (0, ()) (by simp)
   have hfold := List.foldl_hom (fun a : UInt32 => (a, ())) (g₁ := (· + ·))
@@ -81,21 +81,21 @@ private theorem sumRows_correct (xs ys : List UInt32) (f : UInt32 → UInt32 →
       (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray) op) =
       .ok (Spec.sum (rows f xs ys)) := by
   let row := fun a x => ys |>.foldl (fun z y => z + f x y) a
-  change Semantics.execute (backend.withAccumulator (backend.u32 0) _) = _
+  change Semantics.execute (backend.withAccumulator (σ := .closed) (backend.u32 0) _) = _
   unfold Semantics.execute
-  rw [Semantics.withAccumulator_eq_ok (t := .u32) 0 _ () () (xs |>.foldl row 0) ?_]
+  rw [Semantics.withAccumulator_eq_ok (Γ := .closed) (t := .u32) 0 _ () () (xs |>.foldl row 0) ?_]
   · simp [row, rows, Spec.sum, List.foldl_flatMap, List.foldl_map]
-  let update := fun (s : Acc) x => (row s.1 x, s.2)
+  let update := fun (s : Acc.denote) x => (row s.1 x, s.2)
   let loc : backend.Local Acc .u32 := Semantics.localOf Cde.Location.fst
   let step := fun x y => backend.addAssign loc (op x y)
-  have outer := Semantics.forArray_eq_foldl (t := .u32) xs.toArray
+  have outer := Semantics.forArray_eq_foldl (Γ := Acc) (t := .u32) xs.toArray
     (fun x => backend.forArray (Semantics.array (t := .u32) ys.toArray) (step x)) update ?_ (0, ())
   · have hfold := List.foldl_hom (fun a : UInt32 => (a, ())) (g₁ := row) (g₂ := update)
       (l := xs) (init := 0) (by intros; rfl)
     simpa only [List.foldl_toArray, hfold, Semantics.array] using outer
   intro x s
-  let inner := fun (s : Acc) y => (s.1 + f x y, s.2)
-  have loop := Semantics.forArray_eq_foldl (t := .u32) ys.toArray (step (fun _ => .ok x)) inner (fun y st => by
+  let inner := fun (s : Acc.denote) y => (s.1 + f x y, s.2)
+  have loop := Semantics.forArray_eq_foldl (Γ := Acc) (t := .u32) ys.toArray (step (fun _ => .ok x)) inner (fun y st => by
     simp [step, loc, Cde.addAssign, hop, inner]) s
   have hfold := List.foldl_hom (fun a : UInt32 => (a, s.2)) (g₁ := fun z y => z + f x y)
     (g₂ := inner) (l := ys) (init := s.1) (by intros; rfl)

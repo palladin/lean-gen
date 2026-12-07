@@ -18,6 +18,36 @@ abbrev Param.Input : Param → Type
   | .base k => k.denote
   | .array k => Array k.denote
 
+/-- Concrete arguments of a standalone call. A single parameter takes its ordinary
+Lean value, and multiple parameters form a right-associated tuple in signature order. -/
+abbrev ProcArgs : List Param → Type
+  | [] => Unit
+  | [p] => p.Input
+  | p :: q :: ps => p.Input × ProcArgs (q :: ps)
+
+def ProcArgs.uncons (p : Param) : (ps : List Param) → ProcArgs (p :: ps) → p.Input × ProcArgs ps
+  | [], x => (x, ())
+  | _ :: _, pair => pair
+
+/-- Visit actual arguments and their declared types in procedure order. -/
+def ProcArgs.foldl {α : Type} (step : α → (p : Param) → p.Input → α) :
+    (ps : List Param) → ProcArgs ps → α → α
+  | [], (), acc => acc
+  | [p], x, acc => step acc p x
+  | p :: q :: ps, (x, xs), acc => foldl step (q :: ps) xs (step acc p x)
+
+theorem ProcArgs.foldl_cons {α : Type} (f : α → (p : Param) → p.Input → α) (p : Param)
+    (ps : List Param) (xs : ProcArgs (p :: ps)) (start : α) :
+    foldl f (p :: ps) xs start =
+      foldl f ps (uncons p ps xs).2 (f start p (uncons p ps xs).1) := by
+  cases ps <;> rfl
+
+/-- Array lengths in dimension-slot order. Scalar parameters do not occupy a slot. -/
+def ProcArgs.sizes (ps : List Param) (xs : ProcArgs ps) (initial : Array Nat := #[]) : Array Nat :=
+  foldl (fun acc p => match p with
+    | .base _ => fun _ => acc
+    | .array _ => fun vs => acc.push vs.size) ps xs initial
+
 /-- At a call site each array brings its own dimension, including a fixed local extent. -/
 abbrev Call (E : Cde.Ty → Type) (result : Cde.Scalar) : List Param → Type
   | [] => E (.scalar result)
@@ -33,20 +63,29 @@ structure Entry (S : List Param → Cde.Scalar → Type) where
 
 end CdeTop
 
-/-- Procedure construction shares the expression and statement interpreter of its kernel. -/
-structure CdeTop extends Cde where
+/-- The operations visible while constructing a procedure. Symbols can be called at their
+declared signatures. The runner owns their creation and the outcome of linking. -/
+structure CdeTop.Operations extends Cde where
   /-- A procedure body with its remaining parameter binders. -/
   Proc : List CdeTop.Param → Cde.Scalar → Type
   /-- The result of interpreting a completed, named definition. -/
   Symbol : List CdeTop.Param → Cde.Scalar → Type
   /-- Finish binding the parameters and use the statement as the function body. -/
-  procBody : {r : Cde.Scalar} → Stm Unit (.scalar r) → Proc [] r
+  procBody : {r : Cde.Scalar} → Stm .closed (.scalar r) → Proc [] r
   /-- Bind a scalar parameter for use in subsequent binders and the body. -/
   argBase : {k r : Cde.Scalar} → {ps : List CdeTop.Param} → String →
-    (Exp Unit (.scalar k) → Proc ps r) → Proc (.base k :: ps) r
+    (Exp .closed (.scalar k) → Proc ps r) → Proc (.base k :: ps) r
   /-- Bind a read-only array together with the dimension of this particular argument. -/
   argArray : {k r : Cde.Scalar} → {ps : List CdeTop.Param} → String →
-    ({n : Cde.Dim} → Exp Unit (.array n (.scalar k)) → Proc ps r) → Proc (.array k :: ps) r
+    ({n : Cde.Dim} → Exp .closed (.array n (.scalar k)) → Proc ps r) → Proc (.array k :: ps) r
+  /-- Apply a supplied procedure in the caller's local scope. -/
+  call : {ps : List CdeTop.Param} → {r : Cde.Scalar} → {σ : Cde.Region} →
+    Symbol ps r → CdeTop.Call (Exp σ) r ps
+
+instance : Coe CdeTop.Operations Cde := ⟨CdeTop.Operations.toCde⟩
+
+/-- A runner adds module linking and export validation to the procedure operations. -/
+structure CdeTop extends CdeTop.Operations where
   /-- Interpret a definition in the context of earlier declarations. -/
   bindProc : {ps : List CdeTop.Param} → {r : Cde.Scalar} → Array (CdeTop.Entry Symbol) →
     String → Proc ps r → Except String (Symbol ps r)
@@ -54,11 +93,8 @@ structure CdeTop extends Cde where
   registered : {ps : List CdeTop.Param} → {r : Cde.Scalar} → Array (CdeTop.Entry Symbol) →
     String → Symbol ps r → Bool := fun {ps r} scope name _ =>
       scope.any fun e => e.name == name && e.params == ps && e.result == r
-  /-- Apply a named, scalar-returning procedure in the caller's local scope. -/
-  call : {ps : List CdeTop.Param} → {r : Cde.Scalar} → {σ : Type} →
-    Symbol ps r → CdeTop.Call (Exp σ) r ps
-
-instance : Coe CdeTop Cde := ⟨CdeTop.toCde⟩
+instance : Coe CdeTop CdeTop.Operations := ⟨CdeTop.toOperations⟩
+instance : Coe CdeTop Cde := ⟨fun C => C.toCde⟩
 
 namespace CdeTop
 
@@ -170,15 +206,31 @@ def Module.run {α : Type} (m : Module C α) [CheckExport C α] : Except String 
   m.link.map Prod.fst
 
 /-- Apply a reference in the current expression scope. With zero parameters this is the call. -/
-abbrev Ref.invoke (f : Ref C ps r) {σ : Type} : Call (C.Exp σ) r ps :=
+abbrev Ref.invoke (f : Ref C ps r) {σ : Cde.Region} : Call (C.Exp σ) r ps :=
   C.call f.symbol
 
-instance : CoeFun (Ref C ps r) (fun _ => {σ : Type} → Call (C.Exp σ) r ps) :=
+instance : CoeFun (Ref C ps r) (fun _ => {σ : Cde.Region} → Call (C.Exp σ) r ps) :=
   ⟨fun f {_} => f.invoke⟩
 
 /-- Register one definition. Later kernels in the module can share the returned reference. -/
 def define (C : CdeTop) (name : String) (proc : C.Proc ps r) : C.Module (Ref C ps r) :=
   .declare name proc fun f => pure ⟨name, f⟩
+
+theorem linkWith_define (C : CdeTop) (name : String) (proc : C.Proc ps r) (link : BindProc C) :
+    (C.define name proc).linkWith @link = (do
+      let symbol ← link #[] name proc
+      pure (⟨name, symbol⟩, #[⟨name, symbol⟩])) := by
+  simp [define, Module.linkWith, Module.linkWith.visit, pure, Except.pure]
+
+theorem procedureAfter_define (C : CdeTop) (name : String) (proc : C.Proc ps r) :
+    (C.define name proc).procedureAfter (ps := ps) (r := r) #[] name = .ok proc := by
+  simp [define, Module.procedureAfter, Module.procedureAfter.visit, pure, Except.pure]
+
+theorem exists_of_bind_eq_ok {ε α β : Type} {a : Except ε α} {k : α → Except ε β} {v : β}
+    (h : (a >>= k) = .ok v) : ∃ x, a = .ok x ∧ k x = .ok v := by
+  cases a with
+  | error _ => cases h
+  | ok x => exact ⟨x, rfl, h⟩
 
 end CdeTop
 end LeanGen

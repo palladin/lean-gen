@@ -1,7 +1,5 @@
-import LeanGen.Cde
 import LeanGen.Cde.Notation
-import LeanGen.CdeTop
-import LeanGen.Semantics
-import LeanGen.Semantics.Proc
-import LeanGen.CCde
+import LeanGen.LLVM.KernelPreservation
+import LeanGen.LLVM.Preservation
+import LeanGen.LLVM.WordPreservation
 import LeanGen.Examples

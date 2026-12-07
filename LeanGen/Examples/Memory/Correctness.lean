@@ -32,7 +32,7 @@ theorem inlineAt_correct (matrix : Vector (Vector UInt64 3) 2) (i : Fin 2) (j : 
 theorem matrixAt_correct (env : Cde.Dim.Env) {rows cols : Cde.Dim}
     (matrix : Vector (Vector UInt64 (cols.eval env)) (rows.eval env))
     (i : Fin (rows.eval env)) (j : Fin (cols.eval env)) :
-    Semantics.executeWith env (u := .u64) (Kernel.matrixAt (Semantics.backendWith env) (m := rows) (n := cols)
+    Semantics.executeWith env (u := .u64) (Kernel.matrixAt (Semantics.backendWith env) (σ := .closed) (m := rows) (n := cols)
       (fun _ => .ok matrix) (fun _ => .ok i) (fun _ => .ok j)) = .ok (Spec.matrixAt matrix i j) :=
   rfl
 

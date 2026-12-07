@@ -8,7 +8,7 @@ set_option autoImplicit false
 
 namespace LeanGen.Examples.Procedures
 
-/-- Interpret the same definitions and named calls as the C module. -/
+/-- Interpret the same definitions and named calls as the native module. -/
 def exports : Except String (Semantics.ModuleExports procedures) := Semantics.runModule procedures
 
 theorem square_correct (x : UInt64) :

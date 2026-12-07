@@ -12,7 +12,7 @@ The specification squares each list element and folds the results with addition.
 
 ```lean
 import LeanGen
-import LeanGen.Testing.CCall
+import LeanGen.Testing.NativeCall
 import LeanGen.Testing.Differential
 
 open LeanGen LeanGen.Testing
@@ -34,14 +34,14 @@ def Spec.sumOfSquares (xs : List UInt64) : UInt64 :=
 Lean infers that `n` has type `Cde.Dim` from `.array n .u64`. At a call,
 Lean infers the value of `n` from the input array's type. The loop reads each
 element with an index of type `.fin n`. The backend argument `(C : Cde)`
-supplies the operations used by the `cde` block. In `C.Stm Unit .u64`,
-`Unit` is the initial local state and `.u64` is the result's object type.
-Its Lean denotation is `UInt64`, and the C backend emits `uint64_t`.
+supplies the operations used by the `cde` block. In `C.Stm .closed .u64`,
+`.closed` means there are no enclosing local cells. The result type `.u64`
+denotes Lean `UInt64` and lowers to LLVM `i64`.
 [Object types](../../LeanGen/Cde/Ty.lean) · [Benchmark kernels](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean)
 
 ```lean
-def Kernel.sumOfSquares (C : Cde) {n} (input : C.Exp Unit (.array n .u64)) :
-    C.Stm Unit .u64 :=
+def Kernel.sumOfSquares (C : Cde) {n} (input : C.Exp .closed (.array n .u64)) :
+    C.Stm .closed .u64 :=
   cde {
     let mut sum : .u64 := 0
     for x in input do
@@ -54,15 +54,15 @@ The block expands to calls on `C`. The two definitions are equal by `rfl` for
 every backend.
 
 ```lean
-def desugared (C : Cde) {n} (input : C.Exp Unit (.array n .u64)) :
-    C.Stm Unit .u64 :=
+def desugared (C : Cde) {n} (input : C.Exp .closed (.array n .u64)) :
+    C.Stm .closed .u64 :=
   C.withLocal (C.lit (k := .u64) 0) fun sum =>
     C.seq
       (C.forArray (C.weaken input) fun x =>
         C.addAssign sum (C.mul x x))
       (C.ret (C.dref sum))
 
-example (C : Cde) {n} (xs : C.Exp Unit (.array n .u64)) :
+example (C : Cde) {n} (xs : C.Exp .closed (.array n .u64)) :
     Kernel.sumOfSquares C xs = desugared C xs := rfl
 ```
 
@@ -70,8 +70,8 @@ example (C : Cde) {n} (xs : C.Exp Unit (.array n .u64)) :
 <summary>Expand the loop and assignment into primitive operations</summary>
 
 ```lean
-def primitives (C : Cde) {n} (input : C.Exp Unit (.array n .u64)) :
-    C.Stm Unit .u64 :=
+def primitives (C : Cde) {n} (input : C.Exp .closed (.array n .u64)) :
+    C.Stm .closed .u64 :=
   C.newRef (C.lit (k := .u64) 0) fun p =>
     C.seq
       (C.forFin n fun i =>
@@ -79,7 +79,7 @@ def primitives (C : Cde) {n} (input : C.Exp Unit (.array n .u64)) :
           C.store p (C.add (C.load p) (C.mul x x)))
       (C.ret (C.load p))
 
-example (C : Cde) {n} (xs : C.Exp Unit (.array n .u64)) :
+example (C : Cde) {n} (xs : C.Exp .closed (.array n .u64)) :
     desugared C xs = primitives C xs := rfl
 ```
 
@@ -118,71 +118,103 @@ interpreter gives a nonterminating loop the mathematical denotation
 `.error .diverged`. Executing such a loop runs forever.
 [Semantic interpreter](../../LeanGen/Semantics.lean)
 
-## Generating C
+## Compiling and evaluating the IR
 
-Passing `CCde.backend` to the same kernel selects the C interpretation.
-[Code generator](../../LeanGen/CCde.lean)
+The named kernel packages this loop with one read-only array parameter.
+`compileKernel` lowers it to a program containing a `Lean.IR` declaration and
+typed native primitives. `LLVM.Eval.execute` interprets that program.
+The general compiler theorem applies directly to the kernel.
+[Kernel](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean) ·
+[Compiler correctness](../../LeanGen/LLVM/KernelPreservation.lean)
 
 ```lean
-def cKernel := Kernel.sumOfSquares CCde.backend (n := .param 0)
-def generatedC := CCde.preamble ++ CCde.renderArray .u64 .u64 "sum_squares_u64" cKernel
+def squares := Examples.Strymonas.Benchmarks.Kernel.sumOfSquaresProc 0
+
+def compiledSquares := LLVMCde.compileKernel "sum_squares_u64" squares
+
+example : LLVM.Preservation.KernelCorrect squares :=
+  LLVM.Preservation.kernel_correct squares
+
+def assembly : Except String String := do
+  (← compiledSquares).toLLVM
 ```
 
-```c
-#include <stdint.h>
-#include <stddef.h>
+With a 64-bit target the printer emits this function. `%v0` is the length,
+`%v1` is the data pointer, and `%v3` holds the sum. At `j1`, the `phi` takes
+the starting index from `entry` or the incremented index from `then0`.
+A valid index enters `then0`, which loads, squares, accumulates, and jumps back.
+The empty array takes the exit on the first check and returns zero.
 
-uint64_t sum_squares_u64(size_t n, const uint64_t *input) {
-  uint64_t acc = 0;
-  for (size_t i = 0; i < n; ++i) {
-    const uintmax_t x = input[i];
-    acc += x * x;
-  }
-  return acc;
+```llvm
+define i64 @sum_squares_u64(i64 %v0, ptr %v1) sanitize_address {
+entry:
+  %v3 = alloca i64, i64 1
+  %v2 = add i64 0, 0
+  store i64 %v2, ptr %v3
+  %v5 = add i64 0, 0
+  br label %j1
+j1:
+  %v6 = phi i64 [ %v5, %entry ], [ %v15, %then0 ]
+  %v7.test = icmp ult i64 %v6, %v0
+  %v7 = zext i1 %v7.test to i8
+  switch i8 %v7, label %then0 [ i8 0, label %else0 ]
+then0:
+  %v8 = getelementptr i64, ptr %v1, i64 %v6
+  %v9 = load i64, ptr %v8
+  %v10 = load i64, ptr %v3
+  %v11 = mul i64 %v9, %v9
+  %v12 = add i64 %v10, %v11
+  store i64 %v12, ptr %v3
+  %v14 = add i64 0, 1
+  %v15 = add i64 %v6, %v14
+  br label %j1
+else0:
+  br label %j0
+j0:
+  %v16 = load i64, ptr %v3
+  ret i64 %v16
 }
 ```
 
-The C loop loads each element into `uintmax_t` for unsigned multiplication.
-Storing the sum in `uint64_t` keeps the low 64 bits, matching Lean's `UInt64`.
-In index positions, `cde` accepts literals below `2^32`. For larger indices,
-`C.index n fits` takes a proof of `n < USize.size`, and `C.index? n` returns
-`none` on overflow. Generated C checks that the target's `size_t` can represent
-each index literal.
+The `mul i64` and `add i64` instructions wrap modulo `2^64`, matching
+`UInt64`. A successful IR execution returns the same decoded value as the
+source evaluator and restores the caller's memory. The theorem requires the
+printer to accept the module for the target and the input buffer to fit its
+address width. [Definition of agreement](../../LeanGen/LLVM/Correctness.lean)
 
 ## Testing the compiled kernel
 
-Plausible generates and shrinks lists of Lean inputs. For each list,
-`CCall.ArrayArgs.ofList 0` supplies the first compiled function with its input
-array and length. `compiled.invokeMany` runs the executable on a batch.
-Here the C result already has the spec's output type, so `Except.ok` passes the
+Plausible generates and shrinks lists of Lean inputs. The adapter converts each
+list to an array. The native runner passes its length and data pointer to the
+same `squares` procedure used in the theorem. `compiled.invokeMany` runs a batch.
+Here the native result already has the spec's output type, so `Except.ok` passes the
 `UInt64` through for comparison with `Spec.sumOfSquares`.
-[C invocation](../../LeanGen/Testing/CCall.lean) · [Differential testing](../../LeanGen/Testing/Differential.lean)
+[Native invocation](../../LeanGen/Testing/NativeCall.lean) · [Differential testing](../../LeanGen/Testing/Differential.lean)
 
 ```lean
-def checkC (dir : System.FilePath) : IO Bool := do
-  let compiled ← CCall.compileArray dir ⟨"O2", #["-O2"]⟩ .u64 .u64
-    #[("sum_squares_u64", cKernel)]
+def checkNative (dir : System.FilePath) : IO Bool := do
+  let compiled ← NativeCall.compileProc dir ⟨"O2", #["-O2"]⟩ "sum_squares_u64" (squares LLVMCde.top)
   let test : Differential (List UInt64) UInt64 _ _ := {
     spec := Spec.sumOfSquares
-    adapter := ⟨CCall.ArrayArgs.ofList 0, Except.ok⟩
+    adapter := ⟨List.toArray, Except.ok⟩
     invokeMany := compiled.invokeMany }
   let report ← test.run {} #[[], [1, 2, 3], [65_536]]
   return report.failure.isNone
 
-#eval checkC "build/example"  -- true
+#eval checkNative "build/example"  -- true
 ```
 
 The suite also exercises input and output adaptation with a `List Nat → Nat`
-spec. It tests generated C at `-O0`, at `-O2`, and with address and undefined
-behavior sanitizers. With the pinned Lean toolchain and a C compiler installed,
+spec. It tests the emitted LLVM assembly at `-O0`, at `-O2`, and with address and undefined
+behavior sanitizers. With the pinned Lean toolchain and Clang installed,
 run these commands from the repository root. [Test suite](../../LeanGenTests/Differential.lean)
 
 ```sh
 lake build
-lake exe lean-gen-demo  # writes build/example/kernel.c
+lake exe lean-gen-demo  # writes build/example/kernel.ll
 lake test
 lake test -- 42 160     # use seed 42 and 160 random samples per property
 ```
 
-A failed C call or spec mismatch reports the executable and request paths. To
+A failed native call or spec mismatch reports the executable and request paths. To
 replay those inputs, run the executable with the request path as its only argument.

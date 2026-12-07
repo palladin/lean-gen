@@ -9,7 +9,7 @@ namespace LeanGen.Examples.Strymonas.Kernel
 open scoped LeanGen.Cde
 
 /-- At most 17 candidates suffice. Advance the source until ten squares pass its filter. -/
-def ex2 (C : Cde) : C.Stm Unit .u32 :=
+def ex2 (C : Cde) : C.Stm .closed .u32 :=
   cde {
     let mut next : .u32 := 1
     let mut kept : .u32 := 0
@@ -25,7 +25,7 @@ def ex2 (C : Cde) : C.Stm Unit .u32 :=
   }
 
 /-- Scan ten values on the right. Advance the left cursor only for a matching pair. -/
-def sameSt (C : Cde) : C.Stm Unit .u32 :=
+def sameSt (C : Cde) : C.Stm .closed .u32 :=
   cde {
     let mut left : .u32 := 1
     let mut right : .u32 := 1

@@ -12,7 +12,7 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     env:
-      CC: /usr/bin/clang
+      CLANG: /usr/bin/clang
     steps:
       - uses: actions/checkout@v7
       - uses: leanprover/lean-action@v1

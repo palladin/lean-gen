@@ -27,8 +27,8 @@ type. [Kernel](../../LeanGen/Examples/MixedScalars/Kernel.lean)
 
 ```lean
 def sumLevels (C : Cde) {n m}
-    (samples : C.Exp Unit (.array n .i16)) (gains : C.Exp Unit (.array m .f32)) :
-    C.Stm Unit .u64 :=
+    (samples : C.Exp .closed (.array n .i16)) (gains : C.Exp .closed (.array m .f32)) :
+    C.Stm .closed .u64 :=
   cde {
     let mut total : .u64 := 0
     for i in [:C.indexMin (C.dim n) (C.dim m)] do
@@ -40,16 +40,16 @@ def sumLevels (C : Cde) {n m}
 ```
 
 `Cde` supports signed and unsigned 8-, 16-, 32-, and 64-bit integers,
-Lean `Float32` (C `float`), and Lean `Float` (C `double`). For multiplication,
+Lean `Float32` (LLVM `float`), and Lean `Float` (LLVM `double`). For multiplication,
 Lean selects the `Cde.Num` operations that the backend supplies for the operands'
 type. Fixed-width integer arithmetic wraps at its declared width.
 
 Float-to-integer conversion truncates toward zero, clamps to the destination
 range, and maps NaN to zero. Floating-point kernels target IEEE binary32 and
-binary64 with round-to-nearest-even and `FLT_EVAL_METHOD == 0`. Each operation
-rounds at its declared precision. [Scalar operations](../../LeanGen/Cde/Scalar.lean)
+binary64. The printer emits each operation at its declared precision with no
+fast-math flags. [Scalar operations](../../LeanGen/Cde/Scalar.lean)
 
-## Proof and compiled-C test
+## Proof and native test
 
 The proof relates evaluation of the kernel on two Lean arrays to the spec on the
 two original lists, including lists of different lengths.
@@ -63,7 +63,7 @@ example (samples : List Int16) (gains : List Float32) :
   sumLevels_correct samples gains
 ```
 
-The differential test generates pairs of Lean lists, lowers them to two C arrays
+The differential test generates pairs of Lean lists, lowers them to two native buffers
 with independent lengths, and compares the compiled function's `UInt64` result
 with `Spec.sumLevels`. Fixed inputs also exercise empty arrays, unequal lengths,
-infinities, and NaN. Run the test with `lake test`. [Compiled-C test](../../LeanGenTests/Scalars.lean)
+infinities, and NaN. Run the test with `lake test`. [Native test](../../LeanGenTests/Scalars.lean)
