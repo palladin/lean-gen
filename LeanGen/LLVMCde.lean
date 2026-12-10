@@ -362,12 +362,14 @@ private def bindFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (name : Strin
     (body : Procedure ps r) : Except String (Symbol ps r) := do
   return ⟨← Build.function name (.scalar r) body.run⟩
 
-private def applyCall {σ : Cde.Region} {r : Cde.Scalar} (f : LLVM.Function) (params : List CdeTop.Param)
-    (args : List (Build VarId)) : CdeTop.Call (Value σ) r params :=
+/-- Accumulate the ABI operands in evaluation order. Each array contributes a length
+and an address, and argument evaluation finishes before the named call. -/
+def applyCall {σ : Cde.Region} {r : Cde.Scalar} (f : LLVM.Function) (params : List CdeTop.Param)
+    (args : Build (Array VarId)) : CdeTop.Call (Value σ) r params :=
   match params with
-  | [] => ⟨do Build.call f.decl.name f.signature (← args.reverse.toArray.mapM id)⟩
-  | .base _ :: ps => fun x => applyCall f ps (x.run :: args)
-  | .array _ :: ps => fun {n} x => applyCall f ps (x.run :: dimension n :: args)
+  | [] => ⟨args >>= Build.call f.decl.name f.signature⟩
+  | .base _ :: ps => fun x => applyCall f ps (do return (← args).push (← x.run))
+  | .array _ :: ps => fun {n} x => applyCall f ps (do return ((← args).push (← dimension n)).push (← x.run))
 
 private abbrev target : CdeTop where
   toCde := emitter
@@ -384,7 +386,7 @@ private abbrev target : CdeTop where
     modify fun s => { s with dimensions := s.dimensions.push length }
     (next (n := .param slot) ⟨pure ptr⟩).run⟩
   bindProc _ name p := bindFunction name p
-  call {ps _ _} f := applyCall f.function ps []
+  call {ps _ _} f := applyCall f.function ps (pure #[])
 
 abbrev top := CdeTop.Link.top target variables fun _ defn p => bindFunction defn.name p
 abbrev Proc := top.Proc
@@ -410,6 +412,30 @@ def kernelBody {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r
 
 /-- The operations applied by the native compiler after linking. -/
 abbrev kernelOperations := target.toOperations
+
+/-- The declaration selected by a native procedure reference. -/
+def symbolFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (sym : kernelOperations.Symbol ps r) := sym.function
+
+/-- Native declaration carried by a checked module binding. -/
+def linkedFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (sym : top.Symbol ps r) := symbolFunction sym.value
+
+theorem checked_binding {ps : List CdeTop.Param} {r : Cde.Scalar} {scope : Array (CdeTop.Entry top.Symbol)}
+    {name : String} {p : top.Proc ps r} {f : top.Symbol ps r} (h : top.bindProc scope name p = .ok f) :
+    CdeTop.Link.validate (CdeTop.Link.contains scope) name ps r p.describe = .ok () ∧
+      f.definition = ⟨name,ps,r,p.describe {}⟩ :=
+  ⟨CdeTop.Link.validate_of_bind (C := target) (interpret := fun _ defn proc => bindFunction defn.name proc) h,
+    CdeTop.Link.definition_of_bind (C := target) (scope := scope)
+      (interpret := fun _ defn proc => bindFunction defn.name proc) h⟩
+
+theorem entries_of_compileModule {α : Type} (m : top.Module α) [CdeTop.CheckExport top α] {ir : LLVM.Program}
+    (compiled : compileModule m = .ok ir) : ∃ value entries,
+    m.linkWith @top.bindProc = .ok (value,entries) ∧ ir = entries.map (fun e => linkedFunction e.symbol) := by
+  obtain ⟨⟨value,entries⟩,linked,out⟩ := CdeTop.exists_of_bind_eq_ok compiled
+  obtain ⟨⟨v,all⟩,built,result⟩ := CdeTop.exists_of_bind_eq_ok linked
+  obtain ⟨_,_,eq⟩ := CdeTop.exists_of_bind_eq_ok result
+  cases eq
+  cases out
+  exact ⟨_,_,built,rfl⟩
 
 def register {σ : Cde.Region} {t : Cde.Ty} (v : VarId) : kernelOperations.Exp σ t := ⟨pure v⟩
 
@@ -452,6 +478,25 @@ theorem lowerProcedure_kernel {ps : List CdeTop.Param} {r : Cde.Scalar} (p : Cde
     lowerProcedure (p top) = kernelBody p :=
   congrArg Procedure.run (CdeTop.Link.lower_kernel p target variables
     (fun _ defn proc => bindFunction defn.name proc) {})
+
+theorem bound_open {scope : List CdeTop.Prototype} {ps : List CdeTop.Param} {r : Cde.Scalar}
+    (p : CdeTop.OpenKernel scope ps r) (previous : CdeTop.Symbols top.Symbol scope)
+    {entries : Array (CdeTop.Entry top.Symbol)} {name : String} {sym : top.Symbol ps r}
+    (bound : top.bindProc entries name (p.build top previous) = .ok sym) :
+    LLVM.Build.function name (.scalar r) (procedureAction (p.build kernelOperations (fun {_} i => (previous i).value))) =
+      .ok (linkedFunction sym) := by
+  have targetValue := CdeTop.Link.bind_value_of_ok (C := target)
+    (interpret := fun _ defn p => bindFunction defn.name p)
+    (scope := entries) (name := name) (proc := p.build top previous) (symbol := sym) bound
+  change (do let f ← LLVM.Build.function name (.scalar r) (lowerProcedure (p.build top previous))
+             pure (⟨f⟩ : Symbol ps r)) = .ok sym.value at targetValue
+  obtain ⟨f,h,same⟩ := CdeTop.exists_of_bind_eq_ok targetValue
+  have project := CdeTop.Link.lower_open (C := target) (vars := variables)
+    (link := fun _ defn proc => bindFunction defn.name proc) p @previous {}
+  have action := congrArg Procedure.run project
+  change lowerProcedure (p.build top previous) = procedureAction (p.build kernelOperations (fun {_} i => (previous i).value)) at action
+  rw [← action]
+  exact h.trans (congrArg (fun x => Except.ok x.function) (Except.ok.inj same))
 
 private theorem symbol_of_compileModule_define {ps : List CdeTop.Param} {r : Cde.Scalar}
     {name : String} {proc : Proc ps r} {program : LLVM.Program}

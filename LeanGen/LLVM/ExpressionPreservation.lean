@@ -202,7 +202,7 @@ theorem Expression.weaken {a : (Src env).Exp σ t} {b : Dst.Exp σ t} (ok : Expr
   refine ⟨ok.state, fun n slots st => ?_⟩
   apply (ok.reads n slots st.2).consequence _ (fun _ _ _ _ _ _ h => h)
   intro M s regs m input
-  exact ⟨input.bindings,input.dims,input.represented.1,input.live.1,
+  exact ⟨input.bindings,input.symbols,input.dims,input.represented.1,input.live.1,
     fun i j lo hi => input.distinct i j (Nat.lt_succ_of_lt lo) (Nat.lt_succ_of_lt hi),
     Nat.le_trans (Nat.le_succ _) input.depth_le, fun i hi => input.active i (Nat.lt_succ_of_lt hi)⟩
 

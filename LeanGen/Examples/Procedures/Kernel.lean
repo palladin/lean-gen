@@ -1,5 +1,5 @@
 import LeanGen.Examples.Memory.Kernel
-import LeanGen.CdeTop.Kernel
+import LeanGen.CdeTop.KernelModule
 
 set_option autoImplicit false
 
@@ -15,18 +15,22 @@ def square : CdeTop.Kernel [.base .u64] .u64 := .of fun C =>
   C.argBase "x" fun x =>
     C.procBody <| cde { return x * x }
 
-def squarePlusOne (C : CdeTop) (square : Unary C) : C.Proc [.base .u64] .u64 :=
+private def plusBody (C : CdeTop.Operations) (square : C.Symbol [.base .u64] .u64) : C.Proc [.base .u64] .u64 :=
   C.argBase "x" fun x =>
-    C.procBody <| cde { return square x + 1 }
+    C.procBody <| cde { return C.call square x + 1 }
 
-def sumOfSquares (C : CdeTop) (square : Unary C) : C.Proc [.array .u64] .u64 :=
+private def sumBody (C : CdeTop.Operations) (square : C.Symbol [.base .u64] .u64) : C.Proc [.array .u64] .u64 :=
   C.argArray "xs" fun xs =>
     C.procBody <| cde {
       let mut sum : .u64 := 0
       for x in xs do
-        sum += square x
+        sum += C.call square x
       return sum
     }
+
+def squarePlusOne (C : CdeTop) (square : Unary C) := plusBody C square.symbol
+
+def sumOfSquares (C : CdeTop) (square : Unary C) := sumBody C square.symbol
 
 end Kernel
 
@@ -46,11 +50,27 @@ def squareProcedures (C : CdeTop) : C.Module (Unary C × Unary C) := do
   let plus ← C.define "square_plus_one" (Kernel.squarePlusOne C square)
   return (square, plus)
 
-/-- Both callers receive the same typed reference to the single definition of square. -/
-def procedures (C : CdeTop) : C.Module (Exports C) := do
-  let (square, squarePlusOne) ← squareProcedures C
-  let sumOfSquares ← C.define "sum_of_squares" (Kernel.sumOfSquares C square)
-  let retarget ← C.define "retarget" (Memory.Kernel.retargetProc C)
-  return { square, squarePlusOne, sumOfSquares, retarget }
+def squareDecl : CdeTop.Prototype := ⟨"square", [.base .u64], .u64⟩
+def plusDecl : CdeTop.Prototype := ⟨"square_plus_one", [.base .u64], .u64⟩
+def sumDecl : CdeTop.Prototype := ⟨"sum_of_squares", [.array .u64], .u64⟩
+def retargetDecl : CdeTop.Prototype := ⟨"retarget", [.base .u32, .base .u32], .u64⟩
+
+abbrev ProcedureScope := [retargetDecl, sumDecl, plusDecl, squareDecl]
+
+/-- Both callers use the one earlier definition of square. -/
+def procedureModule : CdeTop.KernelModule ProcedureScope :=
+  .define squareDecl (Kernel.square.openIn []) <|
+  .define plusDecl (.of fun C earlier => Kernel.plusBody C (earlier .here)) <|
+  .define sumDecl (.of fun C earlier => Kernel.sumBody C (earlier (.there .here))) <|
+  .define retargetDecl (Memory.Kernel.retargetProc.openIn _) .done
+
+def selectExports (C : CdeTop) (refs : CdeTop.References C ProcedureScope) : Exports C where
+  square := refs (.there (.there (.there .here)))
+  squarePlusOne := refs (.there (.there .here))
+  sumOfSquares := refs (.there .here)
+  retarget := refs .here
+
+def procedures (C : CdeTop) : C.Module (Exports C) :=
+  procedureModule.toModule C (selectExports C)
 
 end LeanGen.Examples.Procedures

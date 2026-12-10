@@ -221,6 +221,16 @@ theorem validate_of_bind {C : CdeTop} {interpret : Bind C} {ps : List Param} {r 
   obtain ⟨⟨⟩, checked, _⟩ := exists_of_bind_eq_ok linked
   exact checked
 
+theorem definition_of_bind {C : CdeTop} {interpret : Bind C} {ps : List Param} {r : Cde.Scalar}
+    {scope : Array (Entry (Symbol C.Symbol))} {name : String} {proc : Recorded (C.Proc ps r)}
+    {symbol : Symbol C.Symbol ps r} (linked : bind (C := C) @interpret scope name proc = .ok symbol) :
+    symbol.definition = ⟨name,ps,r,proc.describe {}⟩ := by
+  unfold bind at linked
+  obtain ⟨_,_,rest⟩ := exists_of_bind_eq_ok linked
+  obtain ⟨_,_,same⟩ := exists_of_bind_eq_ok rest
+  cases same
+  rfl
+
 theorem bind_of_validate {C : CdeTop} {interpret : Bind C} {ps : List Param} {r : Cde.Scalar}
     {scope : Array (Entry (Symbol C.Symbol))} {name : String} {proc : Recorded (C.Proc ps r)}
     {v : C.Symbol ps r} (checked : validate (contains scope) name ps r proc.describe = .ok ())

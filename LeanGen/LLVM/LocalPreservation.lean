@@ -206,7 +206,7 @@ theorem Environment.extend {places : Nat → Nat} {st : σ.denoteIn env} {x : t.
     Environment (R.bind (σ := .local t σ) (t := .ptr t (.local t σ)) (fun _ => .ok Cde.Location.fst) (LLVMCde.register p))
       (depth σ+1) (enterSlot places σ id) (σ := .local t σ) (x,st) M s regs m := by
   obtain ⟨j,hj,pos,var,_,_⟩ := cell.entry
-  refine ⟨(old.bindings.enter id).bind cell.bound cell.read ?_,old.dims,stack,⟨old.live,alive⟩,
+  refine ⟨(old.bindings.enter id).bind cell.bound cell.read ?_,old.symbols,old.dims,stack,⟨old.live,alive⟩,
     enterSlot_distinct old.distinct cell.fresh,Nat.le_refl _,?_⟩
   · intro place agree
     refine ⟨.here,rfl,?_⟩

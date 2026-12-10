@@ -1,5 +1,6 @@
 import LeanGen.Cde.Relation
 import LeanGen.CdeTop.Link
+import LeanGen.CdeTop.KernelModule
 
 /-! A uniform procedure records the same operations on every backend. -/
 
@@ -162,5 +163,15 @@ theorem uniform_same_description {ps : List Param} {r : Cde.Scalar}
     (va : Variables A.toCde) (vb : Variables B.toCde) (ia : Bind A) (ib : Bind B) (scope : Scope) :
     (p (top A va @ia)).describe scope = (p (top B vb @ib)).describe scope :=
   uniform _ _ (procedureDescriptions va vb @ia @ib) (procedureDescriptions_laws va vb @ia @ib) scope
+
+theorem open_same_description {scope : List Prototype} {ps : List Param} {r : Cde.Scalar}
+    (p : OpenKernel scope ps r) {A B : CdeTop} {va : Variables A.toCde} {vb : Variables B.toCde}
+    {ia : Bind A} {ib : Bind B} (a : Symbols (Symbol A.Symbol) scope) (b : Symbols (Symbol B.Symbol) scope)
+    (same : ∀ {q} (i : Declared scope q), (a i).definition = (b i).definition) (s : Scope) :
+    (p.build (top A va @ia) a).describe s =
+      (p.build (top B vb @ib) b).describe s := by
+  let R := (procedureDescriptions va vb @ia @ib).operations
+  have d := p.construction _ _ R @a @b (fun i => same i)
+  exact d.preserves (procedureDescriptions_laws va vb @ia @ib).operations s
 
 end LeanGen.CdeTop.Link

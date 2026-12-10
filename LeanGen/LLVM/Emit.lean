@@ -327,12 +327,24 @@ theorem WidthsChecked.of_function {target : Target} {symbol : Lean.Name → Lean
   obtain ⟨⟨_, cfg⟩, got, _⟩ := emit_bind printed
   exact collect_widths target symbol f _ _ _ _ _ cfg got
 
-/-- A target-accepted standalone module checks the width of every literal and native object,
-including instructions inside unselected branches. -/
-theorem WidthsChecked.of_singleton {target : Target} {f : Function} {name : Lean.Name} {ps : Array Param}
+private theorem emitted_member {α β : Type} (emit : α → Except String β) {f : α} {fs : List α}
+    {out : List β} (member : f ∈ fs) (all : fs.mapM emit = .ok out) : ∃ t, emit f = .ok t := by
+  induction fs generalizing out with
+  | nil => cases member
+  | cons g gs ih =>
+    rw [List.mapM_cons] at all
+    obtain ⟨t, head, rest⟩ := emit_bind all
+    obtain ⟨_, tail, _⟩ := emit_bind rest
+    rcases List.mem_cons.mp member with rfl | inTail
+    · exact ⟨t, head⟩
+    · exact ih inTail tail
+
+/-- Every declaration in a target-accepted module has its literal and allocation widths
+checked, including instructions inside unselected branches. -/
+theorem WidthsChecked.of_member {p : Program} {target : Target} {f : Function} {name : Lean.Name} {ps : Array Param}
     {r : IRType} {body : FnBody} {info : Lean.IR.DeclInfo} (decl : f.decl = .fdecl name ps r body info)
-    (accepted : (Program.toLLVM #[f] target).isOk = true) : WidthsChecked target.width f body := by
-  cases done' : Program.toLLVM #[f] target with
+    (member : f ∈ p) (accepted : (p.toLLVM target).isOk = true) : WidthsChecked target.width f body := by
+  cases done' : p.toLLVM target with
   | error msg => rw [done'] at accepted; cases accepted
   | ok text =>
     unfold Program.toLLVM at done'
@@ -342,9 +354,15 @@ theorem WidthsChecked.of_singleton {target : Target} {f : Function} {name : Lean
     obtain ⟨_, _, rest⟩ := emit_bind rest
     obtain ⟨defs, emitted, _⟩ := emit_bind rest
     unfold Program.definitions at emitted
-    obtain ⟨_, all, _⟩ := emit_bind emitted
-    cases h : f.toLLVM target with
-    | error msg => simp [h, bind, Except.bind] at all; cases all
-    | ok text => exact WidthsChecked.of_function decl h
+    obtain ⟨texts, all, _⟩ := emit_bind emitted
+    have list : p.toList.mapM (·.toLLVM target) = .ok texts.toList := by
+      rw [← Array.toList_mapM, all]; rfl
+    obtain ⟨_, printed⟩ := emitted_member _ (Array.mem_toList_iff.mpr member) list
+    exact WidthsChecked.of_function decl printed
+
+theorem WidthsChecked.of_singleton {target : Target} {f : Function} {name : Lean.Name} {ps : Array Param}
+    {r : IRType} {body : FnBody} {info : Lean.IR.DeclInfo} (decl : f.decl = .fdecl name ps r body info)
+    (accepted : (Program.toLLVM #[f] target).isOk = true) : WidthsChecked target.width f body :=
+  WidthsChecked.of_member decl (by simp) accepted
 
 end LeanGen.LLVM

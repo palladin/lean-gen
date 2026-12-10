@@ -31,12 +31,12 @@ private def suspend {r : Cde.Scalar} (ps : List CdeTop.Param) (body : Unit → P
   | [] => body
   | _ :: _ => fun x => body () x
 
-private def enter {r : Cde.Scalar} (ps : List CdeTop.Param) (f : Function ps r) : Proc r ps :=
+def enter {r : Cde.Scalar} (ps : List CdeTop.Param) (f : Function ps r) : Proc r ps :=
   match ps with
   | [] => f ()
   | _ :: _ => f
 
-private def applyProc {env : Cde.Dim.Env} {σ : Type} {r : Cde.Scalar} (ps : List CdeTop.Param)
+def applyProc {env : Cde.Dim.Env} {σ : Type} {r : Cde.Scalar} (ps : List CdeTop.Param)
     (callee : σ → Except Fault (Proc r ps)) : CdeTop.Call (ExpIn env σ) r ps :=
   match ps with
   | [] => fun s => do (← callee s)
@@ -47,8 +47,8 @@ private def failed {r : Cde.Scalar} (fault : Fault) : (ps : List CdeTop.Param) �
   | [] => .error fault
   | _ :: ps => fun _ => failed fault ps
 
-private abbrev Linked := CdeTop.Link.Symbol Function
-private abbrev Definitions := Array (CdeTop.Entry Linked)
+abbrev Linked := CdeTop.Link.Symbol Function
+abbrev Definitions := Array (CdeTop.Entry Linked)
 
 instance {ps : List CdeTop.Param} {r : Cde.Scalar} : CoeFun (Linked ps r) (fun _ => Function ps r) :=
   ⟨CdeTop.Link.Symbol.value⟩
@@ -61,12 +61,16 @@ private def matching {ps : List CdeTop.Param} {r : Cde.Scalar} (key : CdeTop.Lin
 
 /-- Replay of an already checked prefix reuses the linked symbols by position.
 Separately obtained references still go through structural matching. -/
-private def linkedAt {ps : List CdeTop.Param} {r : Cde.Scalar} (defs : Definitions)
+def linkedAt {ps : List CdeTop.Param} {r : Cde.Scalar} (defs : Definitions)
     (slot : Nat) (name : String) : Except String (Linked ps r) := do
   if let some e := defs[slot]? then
     if h : e.name = name ∧ e.params = ps ∧ e.result = r then
       return h.2.1 ▸ h.2.2 ▸ e.symbol
   throw s!"Expected procedure '{name}' with its declared signature at position {slot}"
+
+theorem linkedAt_of_index {ps : List CdeTop.Param} {r : Cde.Scalar} {defs : Definitions}
+    {slot : Nat} {name : String} {f : Linked ps r} (atSlot : defs[slot]? = some ⟨name,f⟩) :
+    linkedAt defs slot name = .ok f := by simp [linkedAt,atSlot,pure,Except.pure]
 
 /-- Array parameters consume dimension slots in declaration order. Scalar parameters
 preserve the current slot for the next array, as in the LLVM procedure lowering. -/
@@ -92,6 +96,8 @@ private def resolve (env : Cde.Dim.Env) (callees : Definitions) : CdeTop.Link.Bi
 
 private abbrev frame (env : Cde.Dim.Env) (callees : Definitions := #[]) : CdeTop :=
   CdeTop.Link.top (target env) (variables env) (@resolve env callees)
+
+abbrev moduleFrame (env : Cde.Dim.Env) (earlier : Definitions := #[]) := frame env earlier
 
 /-- Collect the actual lengths before interpreting the body. Curried scalar parameters
 remain in their original positions and each array gets its own slot. -/
@@ -176,15 +182,20 @@ def describeKernel {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel 
 private theorem enter_suspend {r : Cde.Scalar} (ps : List CdeTop.Param) (body : Unit → Proc r ps) :
     enter ps (suspend ps body) = body () := by cases ps <;> rfl
 
-/-- Direct semantic body of a standalone kernel, specialized once its array lengths are known. -/
-def kernelFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r) : Function ps r :=
-  let body := fun env => p (target env) 0
+/-- Specialize a procedure to the extents of its actual array arguments. -/
+def procedureFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (body : Cde.Dim.Env → Proc r ps) : Function ps r :=
   if ps.any (fun | .array _ => true | .base _ => false) then
     suspend ps fun () => withSizes ps #[] body
   else suspend ps fun () => body (fun _ => 0)
 
+def kernelFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r) : Function ps r :=
+  procedureFunction fun env => p (target env) 0
+
 def applyBody {r : Cde.Scalar} (ps : List CdeTop.Param) (f : Proc r ps) (xs : CdeTop.ProcArgs ps) :=
   applyInputs ps (suspend ps fun () => f) xs
+
+theorem applyBody_enter {r : Cde.Scalar} (ps : List CdeTop.Param) (f : Function ps r) (xs : CdeTop.ProcArgs ps) :
+    applyBody ps (enter ps f) xs = applyInputs ps f xs := by cases ps <;> rfl
 
 theorem applyBody_cons {r : Cde.Scalar} (p : CdeTop.Param) (ps : List CdeTop.Param)
     (f : Proc r (p :: ps)) (xs : CdeTop.ProcArgs (p :: ps)) :
@@ -231,14 +242,20 @@ def evalKernel {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r
   let env := fun i => (CdeTop.ProcArgs.sizes ps xs)[i]?.getD 0
   applyBody ps (p (target env) 0) xs
 
-theorem applyInputs_kernelFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r)
-    (xs : CdeTop.ProcArgs ps) : applyInputs ps (kernelFunction p) xs = evalKernel p xs := by
-  unfold kernelFunction evalKernel
+theorem applyInputs_procedureFunction {ps : List CdeTop.Param} {r : Cde.Scalar}
+    (body : Cde.Dim.Env → Proc r ps) (xs : CdeTop.ProcArgs ps) :
+    applyInputs ps (procedureFunction body) xs =
+      applyBody ps (body fun i => (CdeTop.ProcArgs.sizes ps xs)[i]?.getD 0) xs := by
+  unfold procedureFunction
   split
   · exact apply_withSizes ps xs #[] _
   · rename_i noArrays
     rw [sizes_without_arrays ps xs (Bool.eq_false_iff.mpr noArrays)]
     rfl
+
+theorem applyInputs_kernelFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r)
+    (xs : CdeTop.ProcArgs ps) : applyInputs ps (kernelFunction p) xs = evalKernel p xs :=
+  applyInputs_procedureFunction _ xs
 
 theorem runKernel_of_validate {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String) (p : CdeTop.Kernel ps r)
     (checked : CdeTop.Link.validate (fun _ => false) name ps r (describeKernel p (fun _ => 0)) = .ok ()) :
@@ -254,7 +271,7 @@ theorem runKernel_of_validate {ps : List CdeTop.Param} {r : Cde.Scalar} (name : 
       (proc := p (frame (fun _ => 0)))
     · rw [CdeTop.Link.contains_empty]
       exact checked
-    · dsimp only [kernelFunction]
+    · dsimp only [kernelFunction,procedureFunction]
       split
       · simp only [located, bind, Except.bind, pure, Except.pure, enter_suspend, project]
       · rw [project]
@@ -275,5 +292,91 @@ theorem describeKernel_eq {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.
     describeKernel p env s = (p (CdeTop.Link.top B vars @link)).describe s :=
   CdeTop.Link.uniform_same_description (A := target env) (B := B) p.is_uniform
     (variables env) vars (@resolve env #[]) @link s
+
+open CdeTop (OpenKernel Symbols Prototype Declared)
+
+theorem describeOpen_eq {scope : List Prototype} {ps : List CdeTop.Param} {r : Cde.Scalar}
+    (p : OpenKernel scope ps r) {B : CdeTop} {vars : CdeTop.Link.Variables B.toCde} {link : CdeTop.Link.Bind B}
+    (left : Symbols Linked scope) (right : Symbols (CdeTop.Link.Symbol B.Symbol) scope)
+    (same : ∀ {q} (i : Declared scope q), (left i).definition = (right i).definition)
+    (s : CdeTop.Link.Scope) :
+    (p.build (moduleFrame (fun _ => 0)) left).describe s =
+      (p.build (CdeTop.Link.top B vars @link) right).describe s :=
+  CdeTop.Link.open_same_description p (A := target (fun _ => 0)) (B := B) (va := variables _)
+    (ia := @resolve _ #[]) (vb := vars) (ib := @link) @left @right same s
+
+/-- Direct interpretation of one definition with the semantic functions of its earlier callees. -/
+def openFunction {scope : List Prototype} {ps : List CdeTop.Param} {r : Cde.Scalar}
+    (p : OpenKernel scope ps r) (previous : Symbols Linked scope) : Function ps r :=
+  procedureFunction fun env => p.build (kernelOperations env) (fun {_} i => (previous i).value) 0
+
+/-- The ordinary semantic linker recovers this same direct function. Replay locates the
+body under each actual dimension environment and supplies precisely the preceding symbols. -/
+theorem bindDefinition_open {Exports : CdeTop → Type} (program : (C : CdeTop) → C.Module (Exports C))
+    {scope : List Prototype} {ps : List CdeTop.Param} {r : Cde.Scalar} (p : OpenKernel scope ps r)
+    (previous : Symbols Linked scope) (name : String) (defs : Definitions)
+    (located : ∀ env, (program (moduleFrame env defs)).procedureAfter (ps := ps) (r := r) defs name =
+      .ok (p.build (moduleFrame env defs) previous))
+    (checked : CdeTop.Link.validate (CdeTop.Link.contains defs) name ps r
+      (p.build (moduleFrame (fun _ => 0)) previous).describe = .ok ()) :
+    ∃ sym, bindDefinition program defs name (p.build (moduleFrame (fun _ => 0)) previous) = .ok sym ∧
+      sym.value = openFunction p previous ∧ sym.definition =
+        ⟨name,ps,r,(p.build (moduleFrame (fun _ => 0)) previous).describe {}⟩ := by
+  have project (env : Cde.Dim.Env) (bindings : Definitions) :
+      (p.build (moduleFrame env bindings) previous).lower {} =
+        p.build (kernelOperations env) (fun {_} i => (previous i).value) :=
+    CdeTop.Link.lower_open (C := target env) (vars := variables env) (link := @resolve env bindings) p @previous {}
+  suffices ∃ sym, bindDefinition program defs name (p.build (moduleFrame (fun _ => 0)) previous) = .ok sym ∧
+      sym.value = openFunction p previous ∧ sym.definition.name = name by
+    obtain ⟨sym,bound,value,_⟩ := this
+    exact ⟨sym,bound,value,CdeTop.Link.definition_of_bind (C := target (fun _ => 0)) bound⟩
+  apply CdeTop.Link.bind_of_validate (C := target (fun _ => 0)) (scope := defs) (name := name)
+    (proc := p.build (moduleFrame (fun _ => 0)) previous) checked
+  dsimp only [openFunction,procedureFunction]
+  split
+  · simp only [located, bind, Except.bind, pure, Except.pure, enter_suspend]
+    apply congrArg (fun b : Cde.Dim.Env → Proc r ps => Except.ok (suspend ps fun () => withSizes ps #[] b))
+    exact funext fun env => congrFun (project env defs) 0
+  · split <;> simp only [located, bind, Except.bind, pure, Except.pure]
+    all_goals
+      apply congrArg (fun b : Proc r ps => Except.ok (suspend ps fun () => b))
+      exact congrFun (project (fun _ => 0) defs) 0
+
+/-- Observe a typed export of the ordinary module runner after its definition and replay passes. -/
+theorem runModule_ref_of_visits {ps : List CdeTop.Param} {r : Cde.Scalar}
+    (program : (C : CdeTop) → C.Module (CdeTop.Ref C ps r)) (defs : Definitions)
+    {first : CdeTop.Ref (moduleFrame (fun _ => 0)) ps r}
+    {last : CdeTop.Ref (moduleFrame (fun _ => 0) defs) ps r}
+    (built : (program (moduleFrame (fun _ => 0))).linkWith (@bindDefinition _ program) = .ok (first,defs))
+    (replay : (program (moduleFrame (fun _ => 0) defs)).linkWith
+      (fun scope name _ => linkedAt defs scope.size name) = .ok (last,defs))
+    (registered : (moduleFrame (fun _ => 0) defs).registered defs last.name last.symbol = true) :
+    ((runModule (Exports := fun C => CdeTop.Ref C ps r) program).map (fun f => (f.name,f.symbol.value))) =
+      .ok (last.name,last.symbol.value) := by
+  have linked : linkDefinitions (Exports := fun C => CdeTop.Ref C ps r) program = .ok defs :=
+    congrArg (Except.map Prod.snd) built
+  have recover (actual : Definitions) (eq : actual = defs) :
+      ∃ f : CdeTop.Ref (moduleFrame (fun _ => 0) actual) ps r,
+        (program (moduleFrame (fun _ => 0) actual)).linkWith
+          (fun scope name _ => linkedAt actual scope.size name) = .ok (f,actual) ∧
+        (moduleFrame (fun _ => 0) actual).registered actual f.name f.symbol = true ∧
+        (f.name,f.symbol.value) = (last.name,last.symbol.value) := by
+    subst actual
+    exact ⟨last,replay,registered,rfl⟩
+  let actual := (linkDefinitions (Exports := fun C => CdeTop.Ref C ps r) program).toOption.getD #[]
+  obtain ⟨f,returned,checked,same⟩ := recover actual (by simp [actual,linked,Except.toOption])
+  have discard {α β : Type} {x : Except String α} {v : α} (ok : x = .ok v) (next : Except String β) :
+      (x >>= fun _ => next) = next := by rw [ok]; rfl
+  unfold runModule
+  rw [discard linked]
+  let select (x : CdeTop.Ref (moduleFrame (fun _ => 0) actual) ps r × Definitions) := do
+    CdeTop.CheckExport.check (C := moduleFrame (fun _ => 0) actual) x.2 x.1
+    pure x.1
+  have selected : select (f,actual) = .ok f := by
+    dsimp only [select,CdeTop.CheckExport.check]
+    rw [ite_eq_left checked]
+    rfl
+  have pass := (congrArg (fun result => result >>= select) returned).trans selected
+  exact (congrArg (Except.map fun v => (v.name,v.symbol.value)) pass).trans (congrArg Except.ok same)
 
 end LeanGen.Semantics

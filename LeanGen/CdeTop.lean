@@ -29,6 +29,17 @@ def ProcArgs.uncons (p : Param) : (ps : List Param) → ProcArgs (p :: ps) → p
   | [], x => (x, ())
   | _ :: _, pair => pair
 
+/-- Assemble one actual argument and the remaining arguments in the public calling convention. -/
+def ProcArgs.cons (p : Param) : (ps : List Param) → p.Input → ProcArgs ps → ProcArgs (p :: ps)
+  | [], x, _ => x
+  | _ :: _, x, xs => (x, xs)
+
+theorem ProcArgs.cons_uncons (p : Param) (ps : List Param) (xs : ProcArgs (p :: ps)) :
+    cons p ps (uncons p ps xs).1 (uncons p ps xs).2 = xs := by cases ps <;> rfl
+
+theorem ProcArgs.uncons_cons (p : Param) (ps : List Param) (x : p.Input) (xs : ProcArgs ps) :
+    uncons p ps (cons p ps x xs) = (x, xs) := by cases ps <;> rfl
+
 /-- Visit actual arguments and their declared types in procedure order. -/
 def ProcArgs.foldl {α : Type} (step : α → (p : Param) → p.Input → α) :
     (ps : List Param) → ProcArgs ps → α → α
@@ -215,6 +226,79 @@ instance : CoeFun (Ref C ps r) (fun _ => {σ : Cde.Region} → Call (C.Exp σ) r
 /-- Register one definition. Later kernels in the module can share the returned reference. -/
 def define (C : CdeTop) (name : String) (proc : C.Proc ps r) : C.Module (Ref C ps r) :=
   .declare name proc fun f => pure ⟨name, f⟩
+
+/-- Reuse an existing reference when specializing an interpreter with the same symbol type. -/
+def Ref.reframe {D : CdeTop} (ref : Ref C ps r) (same : C.Symbol ps r = D.Symbol ps r) : Ref D ps r :=
+  ⟨ref.name, same ▸ ref.symbol⟩
+
+private theorem Module.visit_define_bind {α : Type} (C : CdeTop) (name : String) (p : C.Proc ps r)
+    (k : Ref C ps r → C.Module α) (link : BindProc C) (scope : Array (Entry C.Symbol)) :
+    Module.linkWith.visit @link (C.define name p >>= k) scope = (do
+      if scope.any (·.name == name) then throw s!"Duplicate procedure name '{name}'"
+      let f ← link scope name p
+      Module.linkWith.visit @link (k ⟨name,f⟩) (scope.push ⟨name,f⟩)) := rfl
+
+theorem Module.visit_define_next {α : Type} (C : CdeTop) (name : String) (p : C.Proc ps r)
+    (k : Ref C ps r → C.Module α) (link : BindProc C) (scope : Array (Entry C.Symbol))
+    (fresh : scope.any (·.name == name) = false) (f : Ref C ps r) (named : f.name = name)
+    (bound : link scope name p = .ok f.symbol) :
+    Module.linkWith.visit @link (C.define name p >>= k) scope =
+      Module.linkWith.visit @link (k f) (scope.push ⟨name,f.symbol⟩) := by
+  cases f
+  subst name
+  rw [Module.visit_define_bind]
+  simp [fresh, bound, bind, Except.bind]
+
+theorem Module.ref_of_binding (C : CdeTop) (name : String) (p : C.Proc ps r) (link : BindProc C)
+    (scope : Array (Entry C.Symbol)) (fresh : scope.any (·.name == name) = false) {f : C.Symbol ps r}
+    (bound : link scope name p = .ok f) : ∃ ref : Ref C ps r, ref.name = name ∧ ref.symbol = f ∧
+      Module.linkWith.visit @link (C.define name p) scope = .ok (ref,scope.push ⟨name,f⟩) := by
+  exact ⟨⟨name,f⟩,rfl,rfl,by simp [define,Module.linkWith.visit,fresh,bound,bind,Except.bind,pure,Except.pure]⟩
+
+theorem Module.after_define_here {α : Type} (C : CdeTop) (name : String) (p : C.Proc ps r)
+    (k : Ref C ps r → C.Module α) (scope : Array (Entry C.Symbol)) :
+    Module.procedureAfter.visit (ps := ps) (r := r) scope name (C.define name p >>= k) scope.size = .ok p := by
+  simp [define, Module.procedureAfter.visit, bind, Module.andThen, pure, Except.pure]
+
+theorem Module.after_define_next {α : Type} {qs : List Param} {v : Cde.Scalar} (C : CdeTop)
+    (name : String) (p : C.Proc ps r) (k : Ref C ps r → C.Module α) (earlier : Array (Entry C.Symbol))
+    (i : Nat) (f : Ref C ps r) (named : f.name = name) (slot : earlier[i]? = some ⟨name,f.symbol⟩) (wanted : String) :
+    Module.procedureAfter.visit (ps := qs) (r := v) earlier wanted (C.define name p >>= k) i =
+      Module.procedureAfter.visit earlier wanted (k f) (i+1) := by
+  cases f
+  subst name
+  simp [define, Module.procedureAfter.visit, bind, Module.andThen, pure, slot]
+
+theorem Module.of_visit_define {α : Type} (C : CdeTop) (name : String) (p : C.Proc ps r)
+    (k : Ref C ps r → C.Module α) (link : BindProc C) (scope : Array (Entry C.Symbol))
+    {out : α} {all : Array (Entry C.Symbol)}
+    (run : Module.linkWith.visit @link (C.define name p >>= k) scope = .ok (out,all)) :
+    scope.any (·.name == name) = false ∧ ∃ f : Ref C ps r, f.name = name ∧ link scope name p = .ok f.symbol ∧
+      Module.linkWith.visit @link (k f) (scope.push ⟨name,f.symbol⟩) = .ok (out,all) := by
+  rw [Module.visit_define_bind] at run
+  cases fresh : scope.any (·.name == name) with
+  | true => simp [fresh,bind,Except.bind,throw,throwThe,MonadExceptOf.throw] at run
+  | false =>
+    simp only [fresh,Bool.false_eq_true,ite_false] at run
+    cases bound : link scope name p with
+    | error msg => simp [bound,bind,Except.bind] at run
+    | ok f =>
+      exact ⟨rfl,⟨name,f⟩,rfl,rfl,by simpa only [bound,bind,Except.bind] using run⟩
+
+theorem Module.visit_extends {C : CdeTop} {α : Type} (m : C.Module α) (link : BindProc C)
+    {scope final : Array (Entry C.Symbol)} {out : α} (run : Module.linkWith.visit @link m scope = .ok (out,final)) :
+    ∃ tail, final = scope ++ tail := by
+  induction m generalizing scope
+  · cases run; exact ⟨#[],by simp⟩
+  · rename_i name p next ih
+    rw [Module.linkWith.visit] at run
+    split at run <;> try solve | cases run
+    cases h : link scope name p with
+    | error msg => simp [h,bind,Except.bind] at run
+    | ok f =>
+      simp only [h,bind,Except.bind] at run
+      obtain ⟨tail,eq⟩ := ih f run
+      exact ⟨#[⟨name,f⟩] ++ tail,by rw [eq,← Array.append_assoc,Array.append_singleton]⟩
 
 theorem linkWith_define (C : CdeTop) (name : String) (proc : C.Proc ps r) (link : BindProc C) :
     (C.define name proc).linkWith @link = (do

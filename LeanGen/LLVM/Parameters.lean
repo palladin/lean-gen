@@ -43,6 +43,10 @@ private theorem prefix_ofInputs (ps : List Param) (xs : ProcArgs ps) (initial : 
     have rest := ih pair.2 (initial.push p pair.1)
     exact ⟨fun h => rest.args (first.args h), fun h => rest.memory (first.memory h)⟩
 
+theorem Invocation.keeps_allocation (ps : List Param) (xs : ProcArgs ps) (initial : Invocation)
+    {i : Nat} {b : Eval.Allocation} (stored : initial.memory[i]? = some b) :
+    (ofInputs ps xs initial).memory[i]? = some b := (prefix_ofInputs ps xs initial).memory stored
+
 /-- Each paired operand refers to an actual ABI argument. Array witnesses retain the caller's
 original allocation and its length, even when there are scalar parameters between buffers. -/
 inductive Argument (env : Cde.Dim.Env) (input : Invocation) : (σ : Cde.Region) → (t : Cde.Ty) →

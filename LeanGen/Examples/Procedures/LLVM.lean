@@ -1,5 +1,4 @@
-import LeanGen.LLVM.Eval
-import LeanGen.LLVMCde
+import LeanGen.LLVM.ModulePreservation
 import LeanGen.Examples.Procedures.Correctness
 
 /-! All-input proofs about the actual Lean IR output of the procedure compiler. -/
@@ -69,5 +68,30 @@ theorem compiled_square_plus_one_agrees (x y : UInt64) (width : LLVM.SizeWidth) 
       .ok (.ok (Spec.squarePlusOne x)) := by rfl'
   rw [source]
   simp [UInt64.toNat_inj]
+
+open LLVM.Preservation (Agrees Invocation module_export_agrees)
+
+/-- The linked scalar caller implements its ordinary Lean specification for every input. -/
+theorem squarePlusOne_compiled_spec {target : LLVM.Target} {ir : LLVM.Program} (x : UInt64)
+    (compiled : LLVMCde.compileModule (procedures LLVMCde.top) = .ok ir)
+    (accepted : (ir.toLLVM target).isOk = true) :
+    Agrees .u64 (.ok (Spec.squarePlusOne x)) ir `square_plus_one
+      (Invocation.ofInputs [.base .u64] x {}) target.width := by
+  apply module_export_agrees procedureModule (p := plusDecl) (.there (.there .here))
+    (selectExports LLVMCde.top) x compiled accepted
+  · change (#[] : LLVM.Eval.Memory).all _ = true
+    simp
+  · with_unfolding_all exact squarePlusOne_correct x
+
+/-- The loop calls the linked square procedure for every element of any target-sized input. -/
+theorem sumOfSquares_compiled_spec {target : LLVM.Target} {ir : LLVM.Program} (xs : List UInt64)
+    (compiled : LLVMCde.compileModule (procedures LLVMCde.top) = .ok ir)
+    (accepted : (ir.toLLVM target).isOk = true)
+    (fits : (Invocation.ofInputs [.array .u64] xs.toArray {}).Fits target.width) :
+    Agrees .u64 (.ok (Spec.sumOfSquares xs)) ir `sum_of_squares
+      (Invocation.ofInputs [.array .u64] xs.toArray {}) target.width := by
+  apply module_export_agrees procedureModule (p := sumDecl) (.there .here)
+    (selectExports LLVMCde.top) xs.toArray compiled accepted fits
+  with_unfolding_all exact sumOfSquares_correct xs
 
 end LeanGen.Examples.Procedures

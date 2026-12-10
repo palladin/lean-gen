@@ -1,4 +1,5 @@
 import LeanGen.Examples.Procedures.Correctness
+import LeanGen.LLVM.ModulePreservation
 import LeanGenTests.While
 
 set_option autoImplicit false
@@ -120,6 +121,34 @@ private def fromLocal (C : CdeTop) : C.Module (CdeTop.Ref C [] .u64) := do
 
 example : ((Semantics.runModule fromLocal).map (·.symbol ())) = .ok (.ok 13) := by rfl'
 
+private def pairRead : CdeTop.Prototype := ⟨"read_pair", [.array .u64, .base .u64, .array .u64], .u64⟩
+private def localPair : CdeTop.Prototype := ⟨"local_pair", [], .u64⟩
+private def nestedPair : CdeTop.Prototype := ⟨"nested_pair", [], .u64⟩
+
+/-- Two array arguments alias one caller allocation across a nullary call chain. -/
+private def aliasModule : CdeTop.KernelModule [nestedPair,localPair,pairRead] :=
+  .define pairRead (.of fun C _ =>
+    C.argArray "left" fun left => C.argBase "bias" fun bias => C.argArray "right" fun right =>
+      C.procBody <| C.ret <| C.add (C.getAtIndex left (C.index 0)) (C.add bias (C.getAtIndex right (C.index 1)))) <|
+  .define localPair (.of fun C refs => C.procBody <|
+    C.newArray (.array fun i : Fin 2 => .value (C.lit (k := .u64) (i.val.toUInt64 + 2))) fun p =>
+      C.ret (C.call (refs .here) (C.load p) (C.lit 5) (C.load p))) <|
+  .define nestedPair (.of fun C refs => C.procBody (C.ret (C.call (refs .here)))) .done
+
+private def aliasEntry (C : CdeTop) : C.Module (CdeTop.Ref C [] .u64) :=
+  aliasModule.exportProcedure (p := nestedPair) .here C
+
+example : ((Semantics.runModule aliasEntry).map (·.symbol ())) = .ok (.ok 10) := by rfl'
+
+example {ir : LLVM.Program} {target : LLVM.Target} (compiled : LLVMCde.compileModule (aliasEntry LLVMCde.top) = .ok ir)
+    (accepted : (ir.toLLVM target).isOk = true) :
+    LLVM.Preservation.Agrees .u64 (.ok 10) ir `nested_pair {} target.width := by
+  apply LLVM.Preservation.module_export_agrees aliasModule (p := nestedPair) .here (fun refs => refs .here)
+    () compiled accepted
+  · change (#[] : LLVM.Eval.Memory).all _ = true
+    simp
+  · rfl'
+
 /-- A call must evaluate an argument even when the callee discards its value. -/
 private def checkedCall (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u64] .u64) := do
   let ignoreArg ← C.define "ignore_arg" <| C.argBase (k := .u64) "x" fun _ =>
@@ -144,22 +173,54 @@ private def wrongMainResult (C : CdeTop) : C.Proc [] .u64 := C.procBody (C.ret (
 #guard !(LLVMCde.ppProc "main" (plusTwo LLVMCde.top)).isOk
 #guard !(LLVMCde.compileArray .u32 .u32 "main" fun _ => LLVMCde.backend.ret (LLVMCde.backend.u32 7)).isOk
 
-/-- The callee observes its own slots, including when a caller swaps two different lengths. -/
-private def swappedDimensions (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8, .array .u8] .u64) := do
-  let shape ← C.define "shape" <|
-    C.argArray (k := .u8) "xs" fun {n} _ => C.argBase (k := .u32) "padding" fun _ =>
+private def shapeDecl : CdeTop.Prototype := ⟨"shape", [.array .u8, .base .u32, .array .u8], .u64⟩
+private def swapDecl : CdeTop.Prototype := ⟨"swapped_dimensions", [.array .u8, .array .u8], .u64⟩
+
+private def shapeKernel : CdeTop.Kernel shapeDecl.params .u64 :=
+  .of (fun C => C.argArray (k := .u8) "xs" fun {n} _ => C.argBase (k := .u32) "padding" fun _ =>
       C.argArray (k := .u8) "ys" fun {m} _ =>
         C.procBody <| if n == .param 0 && m == .param 1 then
           C.withAccumulator (C.lit (k := .u64) 0) fun acc =>
             C.seq (C.forFin (.param 0) fun _ => C.addAssign acc (C.lit 100))
               (C.forFin (.param 1) fun _ => C.addAssign acc (C.lit 1))
-        else C.ret (C.lit 0xffffffffffffffff)
-  C.define "swapped_dimensions" <|
-    C.argArray "first" fun xs => C.argArray "second" fun ys =>
-      C.procBody (C.ret (shape ys (C.lit 0) xs))
+        else C.ret (C.lit 0xffffffffffffffff)) (by
+    intro A B R
+    apply CdeTop.Operations.Derives.argArray
+    intro n x y
+    apply CdeTop.Operations.Derives.argBase
+    intro _ _
+    apply CdeTop.Operations.Derives.argArray
+    intro m _ _
+    apply CdeTop.Operations.Derives.procBody
+    split <;> cde_derivation)
 
-example : ((Semantics.runModule swappedDimensions).map (fun f => f.symbol #[0, 0, 0] #[0])) =
+/-- The callee observes its own slots, including when a caller swaps two different lengths. -/
+private def swapModule : CdeTop.KernelModule [swapDecl,shapeDecl] :=
+  .define shapeDecl (shapeKernel.openIn []) <|
+  .define swapDecl (.of fun C refs =>
+    C.argArray "first" fun xs => C.argArray "second" fun ys =>
+      C.procBody (C.ret (C.call (refs .here) ys (C.lit 0) xs))) .done
+
+private def swappedDimensions (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8, .array .u8] .u64) :=
+  swapModule.exportProcedure (p := swapDecl) .here C
+
+private def unequalInputs : Array UInt8 × Array UInt8 := (#[0, 0, 0], #[0])
+
+private theorem swapped_source : ((Semantics.runModule swappedDimensions).map
+    (fun f => f.symbol unequalInputs.1 unequalInputs.2)) =
     .ok (.ok 103) := by rfl'
+
+example {ir : LLVM.Program} {target : LLVM.Target}
+    (compiled : LLVMCde.compileModule (swappedDimensions LLVMCde.top) = .ok ir)
+    (accepted : (ir.toLLVM target).isOk = true) :
+    LLVM.Preservation.Agrees .u64 (.ok 103) ir `swapped_dimensions
+      (LLVM.Preservation.Invocation.ofInputs [.array .u8, .array .u8] unequalInputs {}) target.width := by
+  apply LLVM.Preservation.module_export_agrees swapModule (p := swapDecl) .here (fun refs => refs .here)
+    unequalInputs compiled accepted
+  · simp [LLVM.Preservation.Invocation.Fits, LLVM.Preservation.Invocation.ofInputs, CdeTop.ProcArgs.foldl,
+      LLVM.Preservation.Invocation.push, swapDecl, unequalInputs, LLVM.Eval.Allocation.input]
+    cases target.width <;> decide
+  · exact swapped_source
 
 private def independentModule (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8] .u64) := do
   let zero := C.procBody (C.ret (C.u32 0))
@@ -339,6 +400,8 @@ def check (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Con
     Spec.sumOfSquares List.toArray #[[], [1, 2, 3], [0xffffffffffffffff, 1]]
   let localArray ← checkEntry dir mode { config with numTests := 0 } "from_local" (fromLocal LLVMCde.top)
     (fun () => 13) id #[()]
+  let aliases ← checkEntry dir mode { config with numTests := 0 } "nested_pair" (aliasEntry LLVMCde.top)
+    (fun () => 10) id #[()]
   let slots ← checkEntry dir mode config "swapped_dimensions" (swappedDimensions LLVMCde.top)
     (fun (xs, ys) => 100 * ys.length.toUInt64 + xs.length.toUInt64)
     (fun (xs, ys) => (xs.toArray, ys.toArray))
@@ -363,6 +426,6 @@ def check (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Con
       (offset, left.toArray, gain.toUInt32.toFloat32, right_.toArray))
     (#[(0, [], 0, []), (-3, [2, 3], 5, []), (7, [], 2, [0xffffffffffffffff])]
       : Array (Int16 × List UInt64 × UInt8 × List UInt64))
-  return cycles + copies + floating.size + sq + plus + sum + localArray + slots + probe + lengths + shared + mixedCases
+  return cycles + copies + floating.size + sq + plus + sum + localArray + aliases + slots + probe + lengths + shared + mixedCases
 
 end LeanGenTests.Procedures

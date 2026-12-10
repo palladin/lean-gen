@@ -139,6 +139,11 @@ private theorem BodyAction.expression (t : NativeType) (e : Lean.IR.Expr) : Body
 
 theorem BodyAction.literal (t : NativeType) (n : Nat) : BodyAction (literal t n) := .expression _ _
 
+theorem BodyAction.call (name : Lean.Name) (signature : Signature) (args : Array VarId) :
+    BodyAction (call name signature args) :=
+  .bind (.modify _ fun _ => .unchanged rfl rfl rfl rfl (Nat.le_refl _) (Nat.le_refl _) rfl rfl ⟨[], rfl⟩)
+    fun _ => .expression _ _
+
 theorem BodyAction.primitive (op : Prim) (args : Array VarId)
     (arity : ∀ t n, op = .alloc t n → args = #[] := by intros _ _ h; first | rfl | cases h) :
     BodyAction (primitive op args) := by

@@ -1,5 +1,6 @@
 import LeanGen.LLVM.Execution
 import LeanGen.LLVM.ScalarPreservation
+import LeanGen.LLVM.CallContract
 
 /-! Operational interpretation of open Cde expressions and statements in their emitted IR. -/
 
@@ -54,6 +55,7 @@ Each active local was allocated at an earlier SSA register, so the next local is
 structure Environment {env : Dim.Env} (R : BodyRelation env) (level : Nat) (slots : Nat → Nat)
     {σ : Region} (st : σ.denoteIn env) (M : Machine) (s : BuildState) (regs : Eval.Registers) (m : Eval.Memory) : Prop where
   bindings : Bindings R M.width M.caller level slots s.nextVar regs
+  symbols {ps r a b} : R.symbol ps r a b → Callee M.width M.program ps r a (LLVMCde.symbolFunction b)
   dims : Dimensions env M s regs m
   represented : StackRep env M.width slots m σ st
   live : LiveStack σ
@@ -68,7 +70,7 @@ theorem Environment.transfer {env : Dim.Env} {R : BodyRelation env} {n : Nat} {s
     {st next : σ.denoteIn env} {M : Machine} {s t : BuildState} {f g : Eval.Frame} {m m' : Eval.Memory}
     (h : Environment R n slots st M s f.regs m) (state : BodyState s t) (scope : FrameScope s.nextVar s.nextJoin f g)
     (stack : StackRep env M.width slots m' σ next) : Environment R n slots next M t g.regs m' := by
-  refine ⟨h.bindings.frame scope state.vars, Dimensions.stable env _ _ _ _ _ m state scope h.dims, stack,
+  refine ⟨h.bindings.frame scope state.vars, h.symbols, Dimensions.stable env _ _ _ _ _ m state scope h.dims, stack,
     h.live, h.distinct, h.depth_le, ?_⟩
   intro i hi
   obtain ⟨j,hj,placed,bound⟩ := h.active i hi
@@ -77,7 +79,7 @@ theorem Environment.transfer {env : Dim.Env} {R : BodyRelation env} {n : Nat} {s
 theorem Environment.stable {env : Dim.Env} (R : BodyRelation env) (n : Nat) (slots : Nat → Nat) {σ : Region} (st : σ.denoteIn env) :
     Stable (Environment R n slots st) := by
   intro M s t f g m shape scope h
-  refine ⟨h.bindings.frame scope shape.vars, Dimensions.stable env _ _ _ _ _ _ shape scope h.dims,
+  refine ⟨h.bindings.frame scope shape.vars, h.symbols, Dimensions.stable env _ _ _ _ _ _ shape scope h.dims,
     h.represented,h.live,h.distinct,h.depth_le,?_⟩
   intro i hi
   obtain ⟨j,hj,addr,v⟩ := h.active i hi

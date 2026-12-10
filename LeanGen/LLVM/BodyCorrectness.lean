@@ -1,6 +1,7 @@
 import LeanGen.LLVM.ArrayInitialization
 import LeanGen.LLVM.NumericPreservation
 import LeanGen.LLVM.CountedPreservation
+import LeanGen.LLVM.CallPreservation
 
 /-! Fundamental theorem for open kernel bodies, including bodies of higher-order binders. -/
 
@@ -11,13 +12,12 @@ open Cde (Dim Region Ty)
 open CdeTop.Operations (Form Derives)
 
 /-- Every open variable is a live object at its binding site and has an SSA operand.
-Standalone kernels have no free procedure symbols. -/
+Procedure symbols receive their contracts in the invocation's environment. -/
 structure OpenContext {env : Dim.Env} (R : BodyRelation env) : Prop where
   registers : RegisterBindings R
   live {σ t a b} : R.exp σ t a b → Cde.Live σ t
-  closed {ps k a b} : R.symbol ps k a b → False
 
-private theorem OpenContext.bind {env : Dim.Env} {R : BodyRelation env} (ctx : OpenContext R)
+theorem OpenContext.bind {env : Dim.Env} {R : BodyRelation env} (ctx : OpenContext R)
     {σ t} (x : (Semantics.kernelOperations env).Exp σ t) (v : VarId) (life : Cde.Live σ t) :
     OpenContext (R.bind x (LLVMCde.register v)) where
   registers := by
@@ -26,7 +26,6 @@ private theorem OpenContext.bind {env : Dim.Env} {R : BodyRelation env} (ctx : O
     | here => exact ⟨v,rfl⟩
     | outer old => exact ctx.registers old
   live := by intro scope ty a b h; cases h with | here => exact life | outer old => exact ctx.live old
-  closed := ctx.closed
 
 private theorem OpenContext.localCell {env : Dim.Env} {R : BodyRelation env} (ctx : OpenContext R)
     {σ : Region} {t : Ty} [life : Cde.Live σ t] (p : VarId) :
@@ -39,7 +38,7 @@ private def PreservesForm {env : Dim.Env} (R : BodyRelation env) :
   | .stm .., a, b => Statement R a b
   | .init .., a, b => Initializer R a b
   | .proc .., _, _ => True
-  | .call .., _, _ => False
+  | .call σ ps r, a, b => CallPreserved R σ r ps a b
 
 private theorem derive_body {env : Dim.Env} {R : BodyRelation env} {q : Form} {a b} (d : Derives R q a b) :
     OpenContext R → PreservesForm R q a b := by
@@ -108,9 +107,9 @@ private theorem derive_body {env : Dim.Env} {R : BodyRelation env} {q : Form} {a
   | initArray _ ih => intro ctx; exact Initializer.array (fun i => ih i ctx)
   | newArray _ _ a body => intro ctx; exact Statement.newArray (a ctx) (fun v => body (ctx.localCell v))
   | procBody | argBase | argArray => intro _; trivial
-  | invoke h => intro ctx; exact ctx.closed h
-  | baseArg _ _ call _ | arrayArg _ _ call _ => intro ctx; exact call ctx
-  | callResult _ call => intro ctx; exact False.elim (call ctx)
+  | invoke h => intro _; exact call_preserved h
+  | baseArg _ _ call value | arrayArg _ _ call value => intro ctx; exact call ctx (value ctx).2
+  | callResult _ call => intro ctx; exact ⟨.scalar _,call ctx⟩
 
 /-- Every statement constructed by the kernel API simulates its real native builder
 on arbitrary represented inputs. The proof covers every constructor of the open derivation. -/

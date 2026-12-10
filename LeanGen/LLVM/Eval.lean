@@ -291,7 +291,8 @@ structure Frame where
   /-- Caller-owned allocations survive a return. -/
   base : Nat
 
-private def enter (f : Function) (args : Array Value) (base : Nat) : Result Frame := do
+/-- Enter a declaration with its raw ABI arguments and the caller's heap boundary. -/
+def enter (f : Function) (args : Array Value) (base : Nat) : Result Frame := do
   let .fdecl _ ps _ body info := f.decl | throw (.invalid "expected a kernel definition")
   let regs ← bindArgs (Array.replicate info.maxVar none) ps args
   return ⟨f, body, regs, Array.replicate info.maxJp none, base⟩
@@ -526,14 +527,13 @@ theorem execute_ok_unique {p : Program} {name : Lean.Name} {args : Array Value} 
 /-- The actual ABI entry binds any number of consecutive native SSA formals in order.
 This includes both formals of each array argument. All remaining registers and joins have room
 for the declaration's instructions. -/
-theorem execute_parameters {p : Program} {name : Lean.Name} {f : Function} {body : FnBody} {ps : Array Param}
-    {info : Lean.IR.DeclInfo} {result : IRType} {args : Array Value} {w : SizeWidth}
-    (found : p.find? (·.decl.name == name) = some f) (decl : f.decl = .fdecl name ps result body info)
+theorem enter_parameters {name : Lean.Name} {f : Function} {body : FnBody} {ps : Array Param}
+    {info : Lean.IR.DeclInfo} {result : IRType} {args : Array Value}
+    (decl : f.decl = .fdecl name ps result body info)
     (arity : ps.size = args.size) (numbered : ∀ i (hi : i < ps.size), ps[i].x.idx = i)
-    (room : args.size ≤ info.maxVar) (valid : (f.signature.args.zip args).all (fun (t, v) => fits w t v) = true)
-    (mem : Memory) : ∃ regs : Registers, regs.size = info.maxVar ∧
-      (∀ i (hi : i < args.size), regs[i]? = some (some args[i])) ∧ ∀ fuel,
-      execute p name args fuel mem w = run w p fuel ⟨f, body, regs, Array.replicate info.maxJp none, mem.size⟩ [] mem := by
+    (room : args.size ≤ info.maxVar) (base : Nat) : ∃ regs : Registers, regs.size = info.maxVar ∧
+      (∀ i (hi : i < args.size), regs[i]? = some (some args[i])) ∧
+      enter f args base = .ok ⟨f, body, regs, Array.replicate info.maxJp none, base⟩ := by
   let entries := (ps.zip args).toList
   have count : entries.length = args.size := by simp [entries, arity]
   have ids (i : Nat) (hi : i < entries.length) : entries[i].1.x.idx = 0+i := by
@@ -546,8 +546,19 @@ theorem execute_parameters {p : Program} {name : Lean.Name} {f : Function} {body
   refine ⟨regs, by simpa using size, ?_, ?_⟩
   · intro i hi
     simpa [entries] using values i (by omega)
-  · intro fuel
-    simp only [execute, find, found, bind, Except.bind, valid, ite_true, enter, decl, bound, pure, Except.pure]
+  · simp only [enter, decl, bound, bind, Except.bind, pure, Except.pure]
+
+theorem execute_parameters {p : Program} {name : Lean.Name} {f : Function} {body : FnBody} {ps : Array Param}
+    {info : Lean.IR.DeclInfo} {result : IRType} {args : Array Value} {w : SizeWidth}
+    (found : p.find? (·.decl.name == name) = some f) (decl : f.decl = .fdecl name ps result body info)
+    (arity : ps.size = args.size) (numbered : ∀ i (hi : i < ps.size), ps[i].x.idx = i)
+    (room : args.size ≤ info.maxVar) (valid : (f.signature.args.zip args).all (fun (t, v) => fits w t v) = true)
+    (mem : Memory) : ∃ regs : Registers, regs.size = info.maxVar ∧
+      (∀ i (hi : i < args.size), regs[i]? = some (some args[i])) ∧ ∀ fuel,
+      execute p name args fuel mem w = run w p fuel ⟨f, body, regs, Array.replicate info.maxJp none, mem.size⟩ [] mem := by
+  obtain ⟨regs, size, values, entered⟩ := enter_parameters decl arity numbered room mem.size
+  exact ⟨regs, size, values, fun _ => by
+    simp only [execute, find, found, bind, Except.bind, valid, ite_true, entered]⟩
 
 /-- Enter a scalar function with the argument in SSA variable zero. The result type and
 the caller's heap are independent of the argument type. -/
@@ -584,5 +595,36 @@ theorem run_return {w : SizeWidth} {p : Program} {f : Frame} {a : Arg} {v : Valu
     run w p (fuel + 1) {f with body := .ret a} [] m = .ok (v, m.shrink f.base) := by
   rw [run]
   simp [read, bind, Except.bind, pure, Except.pure]
+
+/-- A named application suspends the caller at its continuation and enters the resolved
+declaration with the existing heap. -/
+theorem run_call {w : SizeWidth} {p : Program} {f callee : Frame} {stack : Stack} {m : Memory}
+    {dst : VarId} {ty : IRType} {name : Lean.Name} {args : Array Arg} {k : FnBody}
+    {values : Array Value} {fn : Function} (pc : f.body = .vdecl dst ty (.fap name args) k)
+    (named : primIndex? f.function.decl.name name = none)
+    (read : args.mapM (lookup f.regs) = .ok values)
+    (found : p.find? (·.decl.name == name) = some fn)
+    (entered : enter fn values m.size = .ok callee) (fuel : Nat) :
+    run w p (fuel+1) f stack m =
+      run w p fuel callee ((dst, {f with body := k}) :: stack) m := by
+  rw [run, pc]
+  simp [read, named, find, found, entered, bind, Except.bind]
+
+/-- Returning to another procedure restores the caller's registers, writes the result at
+the call destination, and discards the callee's local allocations. -/
+theorem run_return_to {w : SizeWidth} {p : Program} {f caller : Frame} {stack : Stack}
+    {dst : VarId} {m : Memory} {a : Arg} {v : Value} (pc : f.body = .ret a)
+    (read : lookup f.regs a = .ok v) (room : dst.idx < caller.regs.size) (fuel : Nat) :
+    run w p (fuel+1) f ((dst, caller) :: stack) m =
+      run w p fuel {caller with regs := caller.regs.set dst.idx (some v) room} stack (m.shrink f.base) := by
+  rw [run, pc]
+  simp [read, assign, room, bind, Except.bind, pure, Except.pure]
+
+theorem execute_of_enter {w : SizeWidth} {p : Program} {name : Lean.Name} {f : Function}
+    {args : Array Value} {m : Memory} {frame : Frame} (found : p.find? (·.decl.name == name) = some f)
+    (valid : (f.signature.args.zip args).all (fun (t, v) => fits w t v) = true)
+    (entered : enter f args m.size = .ok frame) (fuel : Nat) :
+    execute p name args fuel m w = run w p fuel frame [] m := by
+  simp only [execute, find, found, bind, Except.bind, valid, ite_true, entered]
 
 end LeanGen.LLVM.Eval

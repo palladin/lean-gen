@@ -1,5 +1,5 @@
 import LeanGen.CdeTop.Link
-import LeanGen.CdeTop.Kernel
+import LeanGen.CdeTop.KernelModule
 
 /-! Projecting a recorded kernel onto its underlying tagless-final interpreter. -/
 
@@ -137,4 +137,14 @@ theorem lower_kernel {ps : List Param} {r : Cde.Scalar} (p : Kernel ps r)
     (C : CdeTop) (vars : Variables C.toCde) (link : Bind C) (scope : Scope) :
     (p (top C vars @link)).lower scope = p C :=
   (p.construction _ _ (procedureProjection C vars @link)).preserves (procedureProjection_laws C vars @link) scope
+
+/-- Projection also commutes with a body that calls any of the earlier definitions. -/
+theorem lower_open {scope : List Prototype} {ps : List Param} {r : Cde.Scalar} (p : OpenKernel scope ps r)
+    {C : CdeTop} {vars : Variables C.toCde} {link : Bind C}
+    (symbols : Symbols (Symbol C.Symbol) scope) (atScope : Scope) :
+    (p.build (top C vars @link) symbols).lower atScope =
+      p.build C (fun {_} i => (symbols i).value) := by
+  let R := procedureProjection C vars @link
+  have d := p.construction _ _ R @symbols (fun {_} i => (symbols i).value) (fun _ => rfl)
+  exact d.preserves (procedureProjection_laws C vars @link) atScope
 end LeanGen.CdeTop.Link
