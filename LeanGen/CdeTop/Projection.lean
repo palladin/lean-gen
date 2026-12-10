@@ -60,6 +60,9 @@ private theorem projection_laws (C : Cde) (vars : Variables C) : (projections C 
     funext x
     exact h (fun _ => rfl) s.next
   arrayGet' := by project_op
+  arraySet := by
+    intro σ r n t hv path a b ha i j hi x y hx s
+    exact project3 (fun p => C.arraySet ⟨r, path, p⟩) ha hi hx s
   borrow := by project_op
   load := by project_op
   store := by project_op

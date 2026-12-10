@@ -222,6 +222,12 @@ def elementLocation {n : Nat} (array : Location σ (Vector α n)) (i : Fin n) :
   set x s := array.set ((array.get s).set i x) s
   get_set x s := by simp [array.get_set]
 
+private abbrev writeThrough {home : Type} (lift : Location home α → Location σ α)
+    (address : σ → Except Fault (Location home α)) (value : σ → Except Fault α) (s : σ) :
+    Except Fault (Unit × σ) := do
+  let loc := lift (← address s)
+  return ((), loc.set (← value s) s)
+
 /-- Both evaluators use the same expression, binding, array, and state semantics. -/
 private abbrev evaluator (env : Cde.Dim.Env) (memory : Type)
     (runWhile : {τ : Type} → Exp τ .bool → Stm τ .unit → Stm τ .unit) : Cde where
@@ -244,11 +250,11 @@ private abbrev evaluator (env : Cde.Dim.Env) (memory : Type)
   forFin n body := fun s => loop (fun i state =>
     if h : i < n.eval env then body (fun _ => .ok ⟨i, h⟩) state else throw .outOfBounds) 0 (n.eval env) s
   arrayGet' xs i := fun s => do return (← xs s)[← i s]
+  arraySet xs i x := writeThrough (xs.path.location (types := .ofEnv env memory))
+    (fun s => do return elementLocation (← xs.pointer s) (← i s)) x
   borrow {_ _ _} path p := fun s => do return path.location (types := .ofEnv env memory) (← p s)
   load {_ _ _} path p := fun s => do return (path.location (types := .ofEnv env memory) (← p s)).get s
-  store {_ _ _} path _ p x := fun s => do
-    let loc := path.location (types := .ofEnv env memory) (← p s)
-    return ((), loc.set (← x s) s)
+  store {_ _ _} path _ := writeThrough (path.location (types := .ofEnv env memory))
   elementAddr p i := fun s => do return elementLocation (← p s) (← i s)
   unit := fun s => pure ((), s)
   seq first second := fun s => do

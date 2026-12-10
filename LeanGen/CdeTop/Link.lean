@@ -158,6 +158,7 @@ abbrev backend (C : Cde) (vars : Variables C) : Cde where
   checkFin n := unary ((.op "checkFin" : Term).app (.dim n)) (C.checkFin n)
   forFin n := binder ((.op "forFin" : Term).app (.dim n)) (fun _ => vars.input) (C.forFin n)
   arrayGet' := binary (.op "arrayGet") C.arrayGet'
+  arraySet xs := ternary (.op "arraySet") (fun p => C.arraySet ⟨xs.home, xs.path, p⟩) xs.pointer
   borrow p := unary (.op "borrow") C.borrow p
   load p := unary (.op "load") C.load p
   store p x := binary (.op "store") C.store p x

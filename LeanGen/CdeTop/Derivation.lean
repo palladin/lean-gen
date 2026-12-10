@@ -144,6 +144,12 @@ inductive Derives : (R : Relation A B) → (q : Form) → q.denote A → q.denot
       Derives R (.exp σ (.array n t)) a x →
       Derives R (.exp σ (.fin n)) b y →
       Derives R (.exp σ t) (A.arrayGet' a b) (B.arrayGet' x y)
+  | arraySet {R : Relation A B} {σ r : Region} {n : Dim} {t : Ty} [ByValue t]
+      {path : Cde.Suffix r σ} {a x i j b y} :
+      Derives R (.exp σ (.ptr (.array n t) r)) a x →
+      Derives R (.exp σ (.fin n)) i j →
+      Derives R (.exp σ t) b y →
+      Derives R (.stm σ .unit) (A.arraySet ⟨r, path, a⟩ i b) (B.arraySet ⟨r, path, x⟩ j y)
   | borrow {R : Relation A B} {σ : Region} {r : Region} {t : Ty} {path : Cde.Suffix r σ} {a x} :
       Derives R (.exp σ (.ptr t r)) a x →
       Derives R (.exp σ (.ptr t σ)) (@A.borrow _ _ _ path a) (@B.borrow _ _ _ path x)
@@ -275,6 +281,7 @@ theorem Derives.interpret {R S : Relation A B} (ops : S.Laws) {q : Form} {a b}
   | check _ _ ha hb => intro ctx; exact ops.check (ha ctx) (hb ctx)
   | checkFin _ ha => intro ctx; exact ops.checkFin _ (ha ctx)
   | arrayGet _ _ ha hb => intro ctx; exact ops.arrayGet' (ha ctx) (hb ctx)
+  | arraySet _ _ _ a i b => intro ctx; exact ops.arraySet _ (a ctx) (i ctx) (b ctx)
   | borrow _ ha => intro ctx; exact ops.borrow _ (ha ctx)
   | load _ ha => intro ctx; exact ops.load _ (ha ctx)
   | store _ _ ha hb => intro ctx; exact ops.store _ (ha ctx) (hb ctx)

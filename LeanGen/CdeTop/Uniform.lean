@@ -84,6 +84,7 @@ private theorem descriptions_laws {A B : Cde} (va : Variables A) (vb : Variables
     intro σ n a b h s
     exact app_eq rfl (h (fun _ => rfl) s.next)
   arrayGet' := by recorded_op
+  arraySet := by recorded_op
   borrow := by recorded_op
   load := by recorded_op
   store := by recorded_op

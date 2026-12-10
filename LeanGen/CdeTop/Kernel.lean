@@ -39,6 +39,7 @@ macro "cde_derivation" : tactic =>
       | apply Operations.Derives.letL
       | apply Operations.Derives.newRef
       | apply Operations.Derives.newArray
+      | apply Operations.Derives.arraySet
       | apply Operations.Derives.store
       | apply Operations.Derives.load
       | apply Operations.Derives.borrow
@@ -88,6 +89,28 @@ is synthesized at elaboration or can be supplied for a separately proved Lean he
 def Kernel.of {ps : List Param} {r : Cde.Scalar} (build : (C : Operations) → C.Proc ps r)
     (construction : Operations.BuiltFromOperations build := by cde_derivation) : Kernel ps r :=
   ⟨build, construction⟩
+
+/-- A standalone kernel can borrow the caller's scalar buffer for its whole invocation. -/
+abbrev MutArrayBody (k r : Cde.Scalar) :=
+  (C : Cde) → {n : Cde.Dim} → {σ : Cde.Region} →
+    C.MutArray σ n (.scalar k) → C.Stm σ (.scalar r)
+
+/-- Opening the argument supplies the same bounded, writable place in either interpretation. -/
+def MutArrayBody.BuiltFromOperations {k r : Cde.Scalar} (body : MutArrayBody k r) : Prop :=
+  ∀ (A B : Operations) (R : Operations.Relation A B) (n : Cde.Dim) (σ : Cde.Region)
+    (x : A.Exp σ (.ptr (.array n (.scalar k)) σ)) (y : B.Exp σ (.ptr (.array n (.scalar k)) σ)),
+    Operations.Derives (R.bind x y) (.stm σ (.scalar r)) (body A (.here x)) (body B (.here y))
+
+/-- The result and the contents of the borrowed buffer are both observable on return. -/
+structure MutArrayKernel (k r : Cde.Scalar) where
+  body : MutArrayBody k r
+  construction : body.BuiltFromOperations
+
+/-- Bind a writable array and its extent for the duration of a standalone call. -/
+def MutArrayKernel.argMutArray {k r : Cde.Scalar} (body : MutArrayBody k r)
+    (construction : body.BuiltFromOperations := by
+      intros
+      cde_derivation) : MutArrayKernel k r := ⟨body, construction⟩
 
 /-- Give a checked kernel a name in an ordinary final module. -/
 def Kernel.define {ps : List Param} {r : Cde.Scalar} (p : Kernel ps r) (name : String) (C : CdeTop) :

@@ -6,6 +6,16 @@ set_option autoImplicit false
 namespace LeanGen.Examples.Memory.Kernel
 open scoped LeanGen.Cde
 
+/-- Square each caller-owned word in place and return the number of elements visited. -/
+def squareInPlace : CdeTop.MutArrayKernel .u32 .u64 := .argMutArray fun C {n} {_} xs =>
+  cde {
+    C.forFin n fun i => cde {
+      let x := xs[i]
+      xs[i] := x * x
+    }
+    return C.sizeOps.toUInt64 (C.dim n)
+  }
+
 /-- Each lookup consumes the index belonging to that dimension. -/
 def matrixAt (C : Cde) {σ : Cde.Region} {m n}
     (a : C.Exp σ (.array m (.array n .u64)))

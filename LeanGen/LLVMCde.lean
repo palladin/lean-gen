@@ -138,6 +138,11 @@ def initializeCells (ty : NativeType) (p : VarId) (values : Array VarId) : Build
     let _ ← Build.primitive (.store ty) #[addr,v]
     return .yield ()
 
+private def writeValue (t : Cde.Ty) (address value : Build VarId) : Build Arg := do
+  let dest ← address
+  let _ ← Build.primitive (.store (LLVM.nativeType t)) #[dest, ← value]
+  return .erased
+
 private abbrev emitter : Cde where
   Exp := Value
   Stm := Statement
@@ -158,12 +163,10 @@ private abbrev emitter : Cde where
     return v⟩
   forFin n body := ⟨do counted (← Build.literal .size 0) (← dimension n) body⟩
   arrayGet' {_ _ t} a i := ⟨do read t (← element t (← a.run) (← i.run))⟩
+  arraySet {_ _ t} _ xs i x := ⟨writeValue t (do element t (← xs.pointer.run) (← i.run)) x.run⟩
   borrow p := ⟨p.run⟩
   load {_ t _} _ p := ⟨do read t (← p.run)⟩
-  store {_ t _} _ _ p x := ⟨do
-    let dest ← p.run
-    let _ ← Build.primitive (.store (LLVM.nativeType t)) #[dest, ← x.run]
-    return .erased⟩
+  store {_ t _} _ _ p x := ⟨writeValue t p.run x.run⟩
   elementAddr {_ t _ _} p i := ⟨do element t (← p.run) (← i.run)⟩
   unit := ⟨pure .erased⟩
   seq p q := ⟨do let _ ← p.run; q.run⟩
@@ -460,9 +463,9 @@ theorem dim_param_run {σ : Cde.Region} (slot : Nat) (s : LLVM.BuildState) :
 def procedureAction {ps : List CdeTop.Param} {r : Cde.Scalar} (p : kernelOperations.Proc ps r) :=
   p.run
 
-def resultAction {r : Cde.Scalar} (b : kernelOperations.Stm .closed (.scalar r)) := result b.run
+def resultAction {σ : Cde.Region} {r : Cde.Scalar} (b : kernelOperations.Stm σ (.scalar r)) := result b.run
 
-theorem statement_of_result {r : Cde.Scalar} {b : kernelOperations.Stm .closed (.scalar r)}
+theorem statement_of_result {σ : Cde.Region} {r : Cde.Scalar} {b : kernelOperations.Stm σ (.scalar r)}
     {s t : LLVM.BuildState} {ret : VarId} (compiled : (resultAction b).run s = .ok (ret,t)) :
     (statementAction b).run s = .ok (.var ret,t) := by
   change ((statementAction b).run s >>= _) = _ at compiled
@@ -473,6 +476,17 @@ theorem statement_of_result {r : Cde.Scalar} {b : kernelOperations.Stm .closed (
     rw [h] at compiled
     cases arg <;> cases compiled
     rfl
+
+/-- Bind the caller's length and writable address directly as the two native parameters. -/
+def compileMutArray {k r : Cde.Scalar} (name : String) (p : CdeTop.MutArrayKernel k r) :
+    Except String LLVM.Function := do
+  NativeABI.validateProcedure name false
+  Build.function name (.scalar r) do
+    let len ← Build.parameter .size
+    let ptr ← Build.parameter .ptr
+    modify fun s => { s with dimensions := s.dimensions.push len }
+    let t := Cde.Ty.array (.param 0) (.scalar k)
+    resultAction (p.body kernelOperations.toCde (n := .param 0) (σ := .local t .closed) (.here (register ptr)))
 
 theorem lowerProcedure_kernel {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r) :
     lowerProcedure (p top) = kernelBody p :=
@@ -674,6 +688,7 @@ private theorem body_laws (A : CdeTop.Operations) (unused : ∀ σ t, A.Exp σ t
   fin := by frame_op
   checkFin := by frame_op
   arrayGet' := by frame_op
+  arraySet := by frame_op
   borrow := by frame_op
   load := by frame_op
   store := by frame_op

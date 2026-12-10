@@ -49,6 +49,9 @@ private class Value (C : Cde) (σ : Region) (source : Type u) (t : outParam Ty) 
 private instance (C : Cde) {σ τ : Region} {t : Ty} [s : Scope σ τ] [ByValue t] : Value C τ (C.Local σ t) t :=
   ⟨fun x => C.dref (s.loc C x)⟩
 
+private instance (C : Cde) {σ τ : Region} {n : Dim} {t : Ty} [s : Scope σ τ] :
+    Value C τ (C.MutArray σ n t) (.array n t) := ⟨fun xs => C.arrayView (s.loc C xs)⟩
+
 private instance (C : Cde) {σ τ : Region} {t : Ty} [s : Scope σ τ] : Value C τ (C.Exp σ t) t :=
   ⟨s.exp C⟩
 
@@ -157,6 +160,11 @@ private partial def sequence (statements : List DoElem) (mayReturn : Bool) : Mac
       `(Cde.withLocal _ $(← initializer ty v) fun $x => $(← sequence rest mayReturn))
     | `(doElem| let $x:ident $[: $ty]? := $v) =>
       `(Cde.letL _ $(← initializer ty v) fun $x => $(← sequence rest mayReturn))
+    | `(doElem| $xs:ident[$i] := $v) =>
+      let idx ← match i with
+        | `($n:num) => `(Cde.fin _ ⟨$n, by decide⟩)
+        | _ => value i
+      next (← `(Cde.arraySet _ (target _ $xs) $idx $(← value v)))
     | `(doElem| $x:ident := $v) => next (← `(Cde.assign _ (target _ $x) $(← value v)))
     | `(doElem| $x:ident += $v) => next (← `(Cde.addAssign _ (target _ $x) $(← value v)))
     | `(doElem| for $x in $input do $loopBody) =>

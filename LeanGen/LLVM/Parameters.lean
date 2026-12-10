@@ -187,7 +187,7 @@ theorem ParameterLayout.valid {w : SizeWidth} {s : BuildState} {args : Array Eva
   obtain ⟨t, kind, _, good⟩ := h.register i args[i] (Array.getElem?_eq_getElem lim)
   simpa [Array.getElem_zip, (Array.getElem?_eq_some_iff.mp kind).2] using good
 
-private theorem fits_length {w : SizeWidth} {t : NativeType} {n : Nat} (fits : t.allocationFits w n = true) : n < 2 ^ w.bits := by
+theorem fits_length {w : SizeWidth} {t : NativeType} {n : Nat} (fits : t.allocationFits w n = true) : n < 2 ^ w.bits := by
   simp [NativeType.allocationFits] at fits
   have bytes : 0 < t.width w / 8 := by omega
   have extent := Nat.le_mul_of_pos_right n bytes

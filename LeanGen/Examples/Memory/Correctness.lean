@@ -1,11 +1,54 @@
 import LeanGen.Examples.Memory.Kernel
 import LeanGen.Examples.Memory.Spec
-import LeanGen.Semantics
+import LeanGen.Semantics.Proc
 import Std.Tactic.BVDecide
 
 set_option autoImplicit false
 
 namespace LeanGen.Examples.Memory
+
+private theorem square_loop {n : Nat} (xs : Vector UInt32 n)
+    (step : Nat → Vector UInt32 n × Unit → Except Semantics.Fault (Unit × (Vector UInt32 n × Unit)))
+    (update : ∀ i (hi : i < n) (ys : Vector UInt32 n),
+      step i (ys, ()) = .ok ((), ys.set i (ys[i] * ys[i]), ()))
+    (i remaining : Nat) (count : i + remaining = n) (ys : Vector UInt32 n)
+    (visited : ∀ j : Fin n, ys[j] = if j.val < i then xs[j] * xs[j] else xs[j]) :
+    Semantics.loop step i remaining (ys, ()) = .ok ((), xs.map (fun x => x * x), ()) := by
+  induction remaining generalizing i ys with
+  | zero =>
+    have all : ys = xs.map (fun x => x * x) := by
+      ext j hj
+      simpa [show j < i by omega] using visited ⟨j, hj⟩
+    simp [Semantics.loop, all]
+  | succ left ih =>
+    have hi : i < n := by omega
+    simp only [Semantics.loop, update i hi, Semantics.bind_ok]
+    apply ih (i + 1) (by omega)
+    intro j
+    by_cases same : i = j.val
+    · subst i
+      have cell : ys[j.val] = xs[j.val] := by simpa using visited j
+      simp [cell]
+    · have before : (j.val < i + 1) ↔ j.val < i := by omega
+      simpa [same, before] using visited j
+
+/-- Every word is updated once using UInt32 multiplication, and the count is returned as UInt64. -/
+theorem squareInPlace_correct (xs : Array UInt32) :
+    Semantics.runMutArray Kernel.squareInPlace xs =
+      .ok ((Spec.squareInPlace xs).1.toUInt64, (Spec.squareInPlace xs).2) := by
+  let step (i : Nat) (s : Vector UInt32 xs.size × Unit) : Except Semantics.Fault (Unit × _) :=
+    if h : i < xs.size then .ok ((), s.1.set i (s.1[i] * s.1[i]), ()) else .error .outOfBounds
+  have loop := square_loop xs.toVector step (fun i hi ys => by simp [step, hi]) 0 xs.size
+    (Nat.zero_add _) xs.toVector (by simp)
+  change ((Semantics.loop step 0 xs.size (xs.toVector, ()) >>= _) >>= _) = _
+  rw [loop]
+  rfl
+
+theorem squareInPlace_spec (xs : Array UInt32) (fits : xs.size < 2 ^ 64) :
+    (Semantics.runMutArray Kernel.squareInPlace xs).map (fun (n, ys) => (n.toNat, ys)) =
+      .ok (Spec.squareInPlace xs) := by
+  rw [squareInPlace_correct]
+  simp [Except.map, Spec.squareInPlace, Nat.mod_eq_of_lt fits]
 
 /-- Recover both observable values from the scalar ABI used by the kernel. -/
 def unpack (result : UInt64) : UInt32 × UInt32 :=

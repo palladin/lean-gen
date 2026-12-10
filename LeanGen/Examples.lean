@@ -1,4 +1,4 @@
-import LeanGen.Examples.Memory.Correctness
+import LeanGen.Examples.Memory.LLVM
 import LeanGen.Examples.MixedScalars.Correctness
 import LeanGen.Examples.Procedures.LLVM
 import LeanGen.Examples.Strymonas
@@ -8,6 +8,7 @@ namespace LeanGen.Examples
 
 private def bufferKernels : Array (Except String LLVM.Function) :=
   #[
+    LLVMCde.compileMutArray "square_in_place" Memory.Kernel.squareInPlace,
     LLVMCde.compileArrays .i16 .f32 .u64 "sum_levels" (MixedScalars.Kernel.sumLevels LLVMCde.backend),
     LLVMCde.compileMatrix .u64 .u64 .dynamic "matrix_at" (Memory.Kernel.matrixAt LLVMCde.backend),
     LLVMCde.compileMatrix .u64 .u64 (.fixed 2 3) "matrix_at_2x3" (Memory.Kernel.matrixAt LLVMCde.backend),

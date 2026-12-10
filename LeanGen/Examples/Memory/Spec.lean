@@ -2,6 +2,9 @@ set_option autoImplicit false
 
 namespace LeanGen.Examples.Memory.Spec
 
+def squareInPlace (xs : Array UInt32) : Nat × Array UInt32 :=
+  (xs.size, xs.map fun x => x * x)
+
 def matrixAt {rows cols : Nat} (matrix : Vector (Vector UInt64 cols) rows)
     (i : Fin rows) (j : Fin cols) : UInt64 :=
   matrix[i][j]

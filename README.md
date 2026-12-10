@@ -21,9 +21,12 @@ The compiler correctness theorem covers standalone kernels and every named
 export of a `CdeTop.KernelModule`, including calls to earlier definitions.
 When compilation and target validation succeed and the input buffers fit, the
 target-specialized Lean IR agrees with Lean evaluation on returns, bounds failures, and divergence.
-A successful return also preserves the caller’s memory.
+A read-only call preserves the caller’s memory. For a standalone kernel with a
+writable array, Lean also proves that the compiled IR produces the same final
+array and preserves the caller’s other allocations.
 [Module theorem](LeanGen/LLVM/ModulePreservation.lean) ·
 [Standalone theorem](LeanGen/LLVM/KernelPreservation.lean) ·
+[Writable-array theorem](LeanGen/LLVM/MutArrayPreservation.lean) ·
 [Target-width preservation](LeanGen/LLVM/Eval.lean) ·
 [Definition of agreement](LeanGen/LLVM/Correctness.lean)
 
@@ -39,7 +42,7 @@ with the same Lean specifications on Plausible-generated inputs.
 | [Sum of squares](docs/examples/sum-of-squares.md) | Follow the kernel through desugaring, both proofs, the emitted LLVM loop, and a differential test. |
 | [Named procedures](LeanGen/Examples/Procedures/Kernel.lean) | Define `square` once and call it from `square_plus_one` and the loop in `sum_of_squares`. [Source proofs](LeanGen/Examples/Procedures/Correctness.lean) · [Compiled IR proofs](LeanGen/Examples/Procedures/LLVM.lean) · [Native tests](LeanGenTests/Procedures.lean) |
 | [Strymonas v2 examples](docs/examples/strymonas.md) | Explore 11 microbenchmarks, from dot products to decoding, plus introductory kernels and signal-processing specs. |
-| [Arrays and pointers](LeanGen/Examples/Memory/Kernel.lean) | Read a matrix with `a[i][j]`, where each index has its dimension’s bound. The examples also cover ragged rows, inline arrays, and pointer-to-pointer writes. [Lean proofs](LeanGen/Examples/Memory/Correctness.lean) · [Native tests](LeanGenTests/Memory.lean) |
+| [Arrays and pointers](LeanGen/Examples/Memory/Kernel.lean) | Read a matrix with `a[i][j]` and update a caller-owned array with `xs[i] := x * x`. Each index carries its dimension’s bound. The examples also cover ragged rows, inline arrays, and pointer-to-pointer writes. [Lean proofs](LeanGen/Examples/Memory/Correctness.lean) · [Compiled in-place proof](LeanGen/Examples/Memory/LLVM.lean) · [Native tests](LeanGenTests/Memory.lean) |
 
 ## Building and running
 

@@ -56,6 +56,26 @@ example (C : Cde) {σ : Cde.Region} (a : C.Exp σ (.array 2 (.array 3 .u64)))
 
 private abbrev semIndex (n : Nat) : Semantics.Exp Unit .index := fun _ => .ok n
 
+example (C : Cde) {σ : Cde.Region} (xs : C.MutArray σ 2 .u32)
+    (_ro : C.Exp σ (.array 2 .u32)) (_i : C.Exp σ (.fin 3)) : C.Stm σ .unit := by
+  fail_if_success exact cde { _ro[0] := 5 }
+  fail_if_success exact cde { xs[_i] := 5 }
+  fail_if_success exact cde { xs[2] := 5 }
+  exact cde { xs[0] := xs[1] }
+
+-- Indexed assignment dispatches to the backend's array operation.
+example (C : Cde) {σ : Cde.Region} {n : Cde.Dim} (xs : C.MutArray σ n .u32)
+    (i : C.Exp σ (.fin n)) (v : C.Exp σ .u32) :
+    (cde { xs[i] := v } : C.Stm σ .unit) = C.arraySet xs i v := rfl
+
+example (C : Cde) {σ : Cde.Region} {n : Cde.Dim} (xs : C.MutArray σ n .u32)
+    (i : C.Exp σ (.fin n)) (v : C.Exp σ .u32) :
+    (cde {
+      let mut x := v
+      xs[i] := x
+    } : C.Stm σ .unit) =
+      C.withLocal v (fun x => C.arraySet (C.weakenLocal xs) (C.weaken i) (C.dref x)) := rfl
+
 example : Semantics.backend.checkFin (σ := .closed) 3 (semIndex 3) () = .error .outOfBounds := rfl
 example : Semantics.backend.checkFin (σ := .closed) 0 (semIndex 0) () = .error .outOfBounds := rfl
 example : Semantics.backend.indexMulAdd (σ := .closed) (semIndex (2^64 - 1)) (semIndex 2) (semIndex 1)
@@ -248,14 +268,15 @@ private def RaggedCase.lower (x : RaggedCase) : NativeCall.IndexedPairArgs UInt6
   let offsets := rowOffsets rows |>.map Nat.toUSize
   ⟨⟨0, rows.flatten, offsets⟩, #v[x.beforeRows.length.toUSize, x.beforeCell.length.toUSize]⟩
 
-/-- Observe a write through one element pointer by loading through a second one. -/
+/-- Read through an element pointer after writing a possibly coincident index through the handle. -/
 private def writeElement (C : Cde) {n} (input : C.Exp .closed (.array n .u64)) (args : Vector (C.Exp .closed .index) 2) :
     C.Stm .closed .u64 :=
   let init := Cde.Initializer.array (n := 1) fun _ => .value (C.lit (k := .u64) 0)
-  C.newArray init fun cells =>
-    let element (i : C.Exp .closed .index) := C.elementAddr cells (C.checkFin 2 (C.weaken i))
+  C.withArray init fun cells =>
+    let index (i : C.Exp .closed .index) := C.checkFin 2 (C.weaken i)
     let value := C.getAtIndex (C.weaken input) (C.index 0)
-    C.seq (C.store (element args[0]) value) (C.ret (C.load (element args[1])))
+    C.seq (C.arraySet cells (index args[0]) value)
+      (C.ret (C.load (C.elementAddr (C.addr cells) (index args[1]))))
 
 private def writeSpec (value : UInt64) (dst src : Bool) : UInt64 :=
   if dst == src then value else 0
@@ -266,7 +287,7 @@ example (value : UInt64) (dst src : Bool) :
   have initOk : Vector.ofFnM (fun _ : Fin 2 => Except.ok (ε := Semantics.Fault) (0 : UInt64)) =
       .ok (Vector.ofFn fun _ : Fin 2 => (0 : UInt64)) := Vector.ofFnM_pure
   cases dst <;> cases src <;>
-    simp [writeElement, Semantics.execute, Semantics.evalInitializer, Semantics.elementLocation,
+    simp [writeElement, Cde.withArray, Semantics.execute, Semantics.evalInitializer, Semantics.elementLocation,
       Semantics.readElement, Cde.lit, initOk, writeSpec] <;> rfl
 
 private def checkMatrix (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) :
@@ -344,6 +365,16 @@ private def checkRetarget (dir : System.FilePath) (mode : NativeCall.CompilerMod
   let report ← prop.run config #[(41, 0), (0, 0xffffffff), (0xffffffff, 7)]
   checkReport "retarget" compiled mode config prop report
 
+private def checkSquareInPlace (dir : System.FilePath) (mode : NativeCall.CompilerMode)
+    (config : Configuration) : IO Nat := do
+  let compiled ← NativeCall.compileMutArray dir mode "square_in_place" Kernel.squareInPlace
+  let prop : Differential (List UInt32) (Nat × Array UInt32) (Array UInt32) (UInt64 × Array UInt32) := {
+    spec := fun xs => Spec.squareInPlace xs.toArray
+    adapter := { lower := List.toArray, liftResult := fun (count, ys) => .ok (count.toNat, ys) }
+    invokeMany := compiled.invokeMany }
+  let report ← prop.run config #[[], [2], [0, 1, 2, 3], [0xffffffff, 65536, 65535], [3, 5, 3, 7]]
+  checkReport "square_in_place" compiled mode config prop report
+
 /-- The right row count is also the width of both rectangular inputs. -/
 private def corners : Cde.PairKernel (.array (.param 1) .u32) := fun C {_ _} left right =>
   let zero := C.index 0
@@ -410,6 +441,7 @@ def check (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Con
   let matrix ← checkMatrix dir mode config
   let fixed ← checkInline dir mode config
   let ragged ← checkRagged dir mode config
-  return root + rows + matrix + fixed + ragged + (← checkRetarget dir mode config)
+  let inPlace ← checkSquareInPlace dir mode config
+  return root + rows + matrix + fixed + ragged + inPlace + (← checkRetarget dir mode config)
 
 end LeanGenTests.Memory

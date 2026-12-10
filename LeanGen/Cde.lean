@@ -64,6 +64,16 @@ structure Cde.SizeOps (Exp : Cde.Ty → Type) where
   /-- Observe the low 64 bits of a runtime length or cursor as a scalar. -/
   toUInt64 : Exp .index → Exp .u64
 
+/-- Writable storage together with the evidence that it is live in the current scope. -/
+structure Cde.Place (E : Cde.Region → Cde.Ty → Type) (σ : Cde.Region) (t : Cde.Ty) where
+  home : Cde.Region
+  path : Cde.Suffix home σ
+  pointer : E σ (.ptr t home)
+
+/-- A binder gives access to its storage in the scope where it was introduced. -/
+def Cde.Place.here {E : Cde.Region → Cde.Ty → Type} {σ : Cde.Region} {t : Cde.Ty}
+    (p : E σ (.ptr t σ)) : Cde.Place E σ t := ⟨σ, .here, p⟩
+
 /-- The operations that interpret a low-level kernel. A failed index check reports
 `.outOfBounds` in the Lean semantics and aborts the native kernel. -/
 structure Cde where
@@ -104,6 +114,9 @@ structure Cde where
   /-- Read an array element using an index of the same dimension. Each use evaluates the read. -/
   arrayGet' : {σ : Cde.Region} → {n : Cde.Dim} → {t : Cde.Ty} →
     Exp σ (.array n t) → Exp σ (.fin n) → Exp σ t
+  /-- Update one element of a writable array using an index bounded by its dimension. -/
+  arraySet : {σ : Cde.Region} → {n : Cde.Dim} → {t : Cde.Ty} → [Cde.ByValue t] →
+    Cde.Place Exp σ (.array n t) → Exp σ (.fin n) → Exp σ t → Stm σ .unit
   /-- Shorten a pointer's lifetime to the current scope. -/
   borrow : {σ : Cde.Region} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix r σ] →
     Exp σ (.ptr t r) → Exp σ (.ptr t σ)
@@ -193,11 +206,15 @@ def indexMulAdd (a b c limit : C.Exp σ .index) : C.Exp σ .index :=
 
 end
 
-/-- A named mutable binder in kernel notation carries its pointer and scope evidence. -/
-structure Local (C : Cde) (σ : Cde.Region) (t : Ty) where
-  home : Region
-  path : Suffix home σ
-  pointer : C.Exp σ (.ptr t home)
+/-- A named mutable binder in kernel notation. -/
+abbrev Local (C : Cde) := Place C.Exp
+
+/-- A writable array handle with a statically tracked dimension and lifetime. -/
+abbrev MutArray (C : Cde) (σ : Region) (n : Dim) (t : Ty) := C.Local σ (.array n t)
+
+/-- Read the array in its current state for use with the ordinary array operations. -/
+abbrev arrayView (C : Cde) {n : Dim} (xs : C.MutArray σ n t) : C.Exp σ (.array n t) :=
+  @C.load _ _ _ xs.path xs.pointer
 
 abbrev dref (C : Cde) [ByValue t] (x : Local C σ t) : C.Exp σ t :=
   @C.load σ t x.home x.path x.pointer
@@ -214,6 +231,13 @@ abbrev weakenLocal (C : Cde) {τ : Ty} (x : Local C σ t) : Local C (.local τ �
 abbrev withLocal (C : Cde) [ByValue t] [Live σ t] [Live σ u] (initial : C.Exp σ t)
     (body : Local C (.local t σ) t → C.Stm (.local t σ) u) : C.Stm σ u :=
   C.newRef initial fun p => body ⟨.local t σ, .here, p⟩
+
+/-- Introduce an initialized local array and bind its writable handle. -/
+def withArray (C : Cde) {n : Nat} [NeZero n] [Live σ t] [Live σ u] [IsBase t]
+    (initial : Initializer (C.Exp σ) (.array (.fixed n) t))
+    (body : C.MutArray (.local (.array (.fixed n) t) σ) (.fixed n) t →
+      C.Stm (.local (.array (.fixed n) t) σ) u) : C.Stm σ u :=
+  C.newArray initial fun p => body (.here p)
 
 def arrayLen (C : Cde) {n} (_ : C.Exp σ (.array n t)) : C.Exp σ .index := C.dim n
 

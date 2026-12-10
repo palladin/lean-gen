@@ -76,6 +76,9 @@ private theorem derive_body {env : Dim.Env} {R : BodyRelation env} {q : Form} {a
     intro ctx
     obtain ⟨life,object⟩ := arr ctx
     cases life with | array elem => exact ⟨elem,object.arrayGet (ix ctx).2⟩
+  | arraySet _ _ _ arr ix x =>
+    intro ctx
+    exact Statement.store _ (Expression.elementAddr (by assumption) (arr ctx).2 (ix ctx).2) (x ctx).2
   | borrow _ p =>
     intro ctx
     obtain ⟨life,ptr⟩ := p ctx

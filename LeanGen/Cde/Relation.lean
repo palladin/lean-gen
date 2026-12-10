@@ -79,6 +79,9 @@ structure Laws (R : Relation A B) : Prop where
     ((R.exp σ (.fin n) ⇒ᵣ R.stm σ .unit) ⇒ᵣ R.stm σ .unit) (A.forFin n) (B.forFin n)
   arrayGet' {σ : Region} {n : Dim} {t : Ty} :
     (R.exp σ (.array n t) ⇒ᵣ R.exp σ (.fin n) ⇒ᵣ R.exp σ t) A.arrayGet' B.arrayGet'
+  arraySet {σ r : Region} {n : Dim} {t : Ty} [ByValue t] (path : Suffix r σ) :
+    (R.exp σ (.ptr (.array n t) r) ⇒ᵣ R.exp σ (.fin n) ⇒ᵣ R.exp σ t ⇒ᵣ R.stm σ .unit)
+      (fun p => A.arraySet ⟨r, path, p⟩) (fun p => B.arraySet ⟨r, path, p⟩)
   borrow {σ r : Region} {t : Ty} (path : Suffix r σ) :
     (R.exp σ (.ptr t r) ⇒ᵣ R.exp σ (.ptr t σ)) (@A.borrow _ _ _ path) (@B.borrow _ _ _ path)
   load {σ r : Region} {t : Ty} (path : Suffix r σ) :

@@ -98,7 +98,8 @@ private def checkWidths (w : SizeWidth) (f : Function) (b : FnBody) :
   | _ => none
 termination_by sizeOf b
 
-private def Function.widthsFit (f : Function) (w : SizeWidth) : Bool :=
+/-- Check literal widths and stack allocation extents throughout this declaration. -/
+def Function.widthsFit (f : Function) (w : SizeWidth) : Bool :=
   match f.decl with
   | .fdecl _ _ _ b _ => (checkWidths w f b).isSome
   | _ => false
@@ -192,18 +193,26 @@ def Program.check (p : Program) (target := Target.host) (symbol : Lean.Name → 
     let body : Check Unit := do checkBody f info (← addParams info {} ps) {} b
     body.run' {}
 
-theorem WidthsChecked.of_member {p : Program} {target : Target} {f : Function} {name : Lean.Name}
-    {ps : Array Param} {r : IRType} {body : FnBody} {info : Lean.IR.DeclInfo}
-    (decl : f.decl = .fdecl name ps r body info) (member : f ∈ p)
-    (accepted : (p.check target).isOk = true) : WidthsChecked target.width f body := by
+theorem Function.widthsFit_of_member {p : Program} {target : Target} {f : Function} (member : f ∈ p)
+    (accepted : (p.check target).isOk = true) : f.widthsFit target.width = true := by
   have all : p.all (·.widthsFit target.width) := by
     cases h : p.all (·.widthsFit target.width) with
     | true => rfl
     | false => simp [Program.check, h, bind, Except.bind, throw, throwThe, MonadExceptOf.throw, Except.isOk, Except.toBool] at accepted
   obtain ⟨i, hi, rfl⟩ := Array.getElem_of_mem member
-  have h := Array.all_eq_true.mp all i hi
-  simp only [Function.widthsFit, decl] at h
-  exact ((checkWidths target.width _ body).get h).down
+  exact Array.all_eq_true.mp all i hi
+
+theorem WidthsChecked.of_widthsFit {w : SizeWidth} {f : Function} {name : Lean.Name}
+    {ps : Array Param} {r : IRType} {body : FnBody} {info : Lean.IR.DeclInfo}
+    (decl : f.decl = .fdecl name ps r body info) (fits : f.widthsFit w = true) : WidthsChecked w f body := by
+  simp only [Function.widthsFit, decl] at fits
+  exact ((checkWidths w _ body).get fits).down
+
+theorem WidthsChecked.of_member {p : Program} {target : Target} {f : Function} {name : Lean.Name}
+    {ps : Array Param} {r : IRType} {body : FnBody} {info : Lean.IR.DeclInfo}
+    (decl : f.decl = .fdecl name ps r body info) (member : f ∈ p)
+    (accepted : (p.check target).isOk = true) : WidthsChecked target.width f body :=
+  .of_widthsFit decl (Function.widthsFit_of_member member accepted)
 
 theorem WidthsChecked.of_singleton {target : Target} {f : Function} {name : Lean.Name}
     {ps : Array Param} {r : IRType} {body : FnBody} {info : Lean.IR.DeclInfo}
