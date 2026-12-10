@@ -154,7 +154,7 @@ private def checkMemoryIR (mode : NativeCall.CompilerMode) : IO Unit := do
     LLVMCde.compileIndexedArrays (count := 1) "indexed_row_bound" (fun xs ys _ =>
       rowPointerLocals (.param 2) LLVMCde.backend xs ys),
     LLVMCde.compileMatrix .u8 .u8 (.fixed 50_000 50_000) "large_fixed_cell" (largeFixedCell LLVMCde.backend)].mapM id)
-  let code ← IO.ofExcept (LLVM.Program.toLLVM functions)
+  let code ← LLVM.Program.toLLVM functions mode.target
   let compiler ← NativeCall.clang
   let output ← IO.Process.output {
     cmd := compiler
@@ -278,7 +278,7 @@ private def checkMatrix (dir : System.FilePath) (mode : NativeCall.CompilerMode)
   reject "row" ⟨⟨0, #[10, 11, 12, 13]⟩, #v[2, 2, 2, 0]⟩
   reject "capacity" ⟨⟨0, #[10, 11, 12]⟩, #v[2, 2, 0, 0]⟩
   reject "empty" ⟨⟨0, #[]⟩, #v[0, 3, 0, 0]⟩
-  reject "overflow" ⟨⟨0, #[10]⟩, #v[USize.ofNat (USize.size - 1), 2, 0, 0]⟩
+  reject "overflow" ⟨⟨0, #[10]⟩, #v[USize.ofNat mode.maxIndex.val, 2, 0, 0]⟩
   let prop : Differential MatrixCase UInt64 (NativeCall.IndexedArgs UInt64 4) UInt64 := {
     spec := fun x => Spec.matrixAt x.lookup.matrix x.lookup.i x.lookup.j
     adapter := { lower := fun x => ⟨⟨0, x.lookup.matrix.flatten.toArray⟩,
@@ -400,7 +400,7 @@ private def checkRows (dir : System.FilePath) (mode : NativeCall.CompilerMode) (
   checkRejected compiled "cell-in-empty-row" (empty 4 3 5)
   checkRejected compiled "short-left-buffer" ⟨⟨0, #[1], #[1, 2, 3, 4]⟩, #v[1, 2]⟩
   checkRejected compiled "short-right-buffer" ⟨⟨0, #[], #[1]⟩, #v[0, 2]⟩
-  checkRejected compiled "shape-product-overflow" (empty 0 (USize.ofNat (USize.size - 1)) 2)
+  checkRejected compiled "shape-product-overflow" (empty 0 (USize.ofNat mode.maxIndex.val) 2)
   return valid + widths.size
 
 def check (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) : IO Nat := do

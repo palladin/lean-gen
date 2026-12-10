@@ -63,7 +63,7 @@ private theorem open_callee {scope : List Prototype} {p : Prototype} {target : T
     {f : LLVMCde.top.Symbol p.params p.result}
     (bound : LLVMCde.top.bindProc (Symbols.entries scope native) p.name (body.build LLVMCde.top native) = .ok f)
     (found : ir.find? (·.decl.name == .mkSimple p.name) = some (LLVMCde.linkedFunction f))
-    (accepted : (ir.toLLVM target).isOk = true) :
+    (accepted : (ir.check target).isOk = true) :
     Callee target.width ir p.params p.result (Semantics.openFunction body source) (LLVMCde.linkedFunction f) := by
   have compiled := LLVMCde.bound_open body @native bound
   have named := function_name compiled
@@ -87,7 +87,7 @@ private theorem open_callee {scope : List Prototype} {p : Prototype} {target : T
 private theorem linked_export {scope exports : List Prototype} {p : Prototype} {α : Type}
     (m : Declarations scope exports) (entry : Declared exports p) (select : References LLVMCde.top exports → α)
     (program : Semantics.ExportBuilder p) {target : Target} {ir : Program}
-    (accepted : (ir.toLLVM target).isOk = true)
+    (accepted : (ir.check target).isOk = true)
     (srcRefs : Semantics.SourceRefs scope) (irRefs : References LLVMCde.top scope)
     (cur : Semantics.LinkCursor program m entry srcRefs)
     (refNames : ∀ {q} (i : Declared scope q), (srcRefs i).name = q.name)
@@ -148,10 +148,10 @@ theorem module_export_correct {exports : List Prototype} (m : KernelModule expor
     (entry : Declared exports p) {α : Type} (select : References LLVMCde.top exports → α)
     [CdeTop.CheckExport LLVMCde.top α] (target : Target) (ir : Program) (xs : CdeTop.ProcArgs p.params)
     (compiled : LLVMCde.compileModule (m.toModule LLVMCde.top select) = .ok ir)
-    (accepted : (ir.toLLVM target).isOk = true) (fits : (Invocation.ofInputs p.params xs {}).Fits target.width) :
+    (accepted : (ir.check target).isOk = true) (fits : (Invocation.ofInputs p.params xs {}).Fits target.width) :
     ∃ f, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C p.params p.result) (m.exportProcedure entry)).map
       (fun ref => (ref.name,ref.symbol.value))) = .ok (p.name,f) ∧
-      Agrees p.result (Semantics.applyInputs p.params f xs) ir (.mkSimple p.name)
+      Agrees p.result (Semantics.applyInputs p.params f xs) (ir.lower target.width) (.mkSimple p.name)
         (Invocation.ofInputs p.params xs {}) target.width := by
   obtain ⟨_,_,run,layout⟩ := LLVMCde.entries_of_compileModule _ compiled
   obtain ⟨src,fn,linked,named,callee⟩ := linked_export m entry select (m.exportProcedure entry) accepted
@@ -161,20 +161,21 @@ theorem module_export_correct {exports : List Prototype} (m : KernelModule expor
   have exec := callee.invoke _ args
   change args.raw #[] = _ at raw
   rw [raw,args.apply_eq,Semantics.applyBody_enter,values] at exec
-  exact ⟨src,linked,exec.agrees (named ▸ callee.found)⟩
+  exact ⟨src,linked,(agrees_lower_iff ..).2 (exec.agrees (named ▸ callee.found))⟩
 
 /-- Compiler correctness for every typed export of a module constructed from supported operations. -/
 def ModuleCorrect {exports : List Prototype} (m : KernelModule exports) : Prop :=
   ∀ {p : Prototype} (entry : Declared exports p) (target : Target) (ir : Program) (xs : CdeTop.ProcArgs p.params),
     let input := Invocation.ofInputs p.params xs {}
     LLVMCde.compileModule (m.exportProcedure entry LLVMCde.top) = .ok ir →
-    (ir.toLLVM target).isOk = true → input.Fits target.width →
+    (ir.check target).isOk = true → input.Fits target.width →
     ∃ f, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C p.params p.result) (m.exportProcedure entry)).map
       (fun ref => (ref.name,ref.symbol.value))) = .ok (p.name,f) ∧
-      Agrees p.result (Semantics.applyInputs p.params f xs) ir (.mkSimple p.name) input target.width
+      Agrees p.result (Semantics.applyInputs p.params f xs) (ir.lower target.width) (.mkSimple p.name) input target.width
 
-theorem module_correct {exports : List Prototype} (m : KernelModule exports) : ModuleCorrect m :=
-  fun entry => module_export_correct m entry (fun refs => refs entry)
+theorem module_correct {exports : List Prototype} (m : KernelModule exports) : ModuleCorrect m := by
+  intro p entry target ir xs input compiled accepted fits
+  exact module_export_correct m entry (fun refs => refs entry) target ir xs compiled accepted fits
 
 /-- A source specification for a selected export transfers to the IR of the whole module. -/
 theorem module_export_agrees {exports : List Prototype} (m : KernelModule exports) {p : Prototype}
@@ -182,10 +183,10 @@ theorem module_export_agrees {exports : List Prototype} (m : KernelModule export
     [CdeTop.CheckExport LLVMCde.top α] {target : Target} {ir : Program} (xs : CdeTop.ProcArgs p.params)
     {result : Except Semantics.Fault p.result.denote}
     (compiled : LLVMCde.compileModule (m.toModule LLVMCde.top select) = .ok ir)
-    (accepted : (ir.toLLVM target).isOk = true) (fits : (Invocation.ofInputs p.params xs {}).Fits target.width)
+    (accepted : (ir.check target).isOk = true) (fits : (Invocation.ofInputs p.params xs {}).Fits target.width)
     (source : ((Semantics.runModule (Exports := fun C => CdeTop.Ref C p.params p.result) (m.exportProcedure entry)).map
       (fun ref => Semantics.applyInputs p.params ref.symbol.value xs)) = .ok result) :
-    Agrees p.result result ir (.mkSimple p.name) (Invocation.ofInputs p.params xs {}) target.width := by
+    Agrees p.result result (ir.lower target.width) (.mkSimple p.name) (Invocation.ofInputs p.params xs {}) target.width := by
   obtain ⟨f,linked,agrees⟩ := module_export_correct m entry select target ir xs compiled accepted fits
   generalize run : Semantics.runModule (Exports := fun C => CdeTop.Ref C p.params p.result)
     (m.exportProcedure entry) = out at source linked

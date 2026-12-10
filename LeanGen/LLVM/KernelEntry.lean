@@ -99,7 +99,7 @@ structure Prepared (w : SizeWidth) (input : Invocation) (start final : BuildStat
 of any target-accepted kernel. The body can contain locals nested in branches and loops. -/
 theorem kernel_body_entry {ps : List CdeTop.Param} {r : Cde.Scalar} {p : CdeTop.Kernel ps r} {ir : Program} {name : String}
     (xs : CdeTop.ProcArgs ps) (target : Target) (compiled : LLVMCde.compileKernel name p = .ok ir)
-    (accepted : (ir.toLLVM target).isOk = true) (fits : (Invocation.ofInputs ps xs {}).Fits target.width) :
+    (accepted : (ir.check target).isOk = true) (fits : (Invocation.ofInputs ps xs {}).Fits target.width) :
     let input := Invocation.ofInputs ps xs {}
     let env : Cde.Dim.Env := fun i => (CdeTop.ProcArgs.sizes ps xs)[i]?.getD 0
     let owner := Lean.Name.mkSimple name

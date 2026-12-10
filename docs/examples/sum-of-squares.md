@@ -135,51 +135,46 @@ def compiledSquares := LLVMCde.compileKernel "sum_squares_u64" squares
 example : LLVM.Preservation.KernelCorrect squares :=
   LLVM.Preservation.kernel_correct squares
 
-def assembly : Except String String := do
-  (← compiledSquares).toLLVM
+def assembly : IO String := do
+  (← IO.ofExcept compiledSquares).toLLVM
 ```
 
-With a 64-bit target the printer emits this function. `%v0` is the length,
-`%v1` is the data pointer, and `%v3` holds the sum. At `j1`, the `phi` takes
-the starting index from `entry` or the incremented index from `then0`.
-A valid index enters `then0`, which loads, squares, accumulates, and jumps back.
-The empty array takes the exit on the first check and returns zero.
+On a 64-bit target, `%0` is the length and `%1` is the data pointer.
+The following function comes from the example bitcode after LLVM's `mem2reg`,
+`instcombine` and `simplifycfg` passes. The two `phi` instructions at `jp_1`
+carry the sum and the index. Both start at zero. Each iteration loads one
+element, adds its square, increments the index, and jumps back to `jp_1`.
+An empty array takes the exit on the first check.
 
 ```llvm
-define i64 @sum_squares_u64(i64 %v0, ptr %v1) sanitize_address {
+define i64 @sum_squares_u64(i64 %0, ptr %1) #0 {
 entry:
-  %v3 = alloca i64, i64 1
-  %v2 = add i64 0, 0
-  store i64 %v2, ptr %v3
-  %v5 = add i64 0, 0
-  br label %j1
-j1:
-  %v6 = phi i64 [ %v5, %entry ], [ %v15, %then0 ]
-  %v7.test = icmp ult i64 %v6, %v0
-  %v7 = zext i1 %v7.test to i8
-  switch i8 %v7, label %then0 [ i8 0, label %else0 ]
-then0:
-  %v8 = getelementptr i64, ptr %v1, i64 %v6
-  %v9 = load i64, ptr %v8
-  %v10 = load i64, ptr %v3
-  %v11 = mul i64 %v9, %v9
-  %v12 = add i64 %v10, %v11
-  store i64 %v12, ptr %v3
-  %v14 = add i64 0, 1
-  %v15 = add i64 %v6, %v14
-  br label %j1
-else0:
-  br label %j0
-j0:
-  %v16 = load i64, ptr %v3
-  ret i64 %v16
+  br label %jp_1
+
+jp_1:
+  %.0 = phi i64 [ 0, %entry ], [ %6, %case_u8_default ]
+  %varx4.0 = phi i64 [ 0, %entry ], [ %7, %case_u8_default ]
+  %2 = icmp ult i64 %varx4.0, %0
+  %cond = icmp eq i1 %2, false
+  br i1 %cond, label %case_u8_Bool.false_0, label %case_u8_default
+
+case_u8_default:
+  %3 = getelementptr i64, ptr %1, i64 %varx4.0
+  %4 = load i64, ptr %3, align 8
+  %5 = mul i64 %4, %4
+  %6 = add i64 %.0, %5
+  %7 = add i64 %varx4.0, 1
+  br label %jp_1
+
+case_u8_Bool.false_0:
+  ret i64 %.0
 }
 ```
 
 The `mul i64` and `add i64` instructions wrap modulo `2^64`, matching
 `UInt64`. A successful IR execution returns the same decoded value as the
 source evaluator and restores the caller's memory. The theorem requires the
-printer to accept the module for the target and the input buffer to fit its
+target validator to accept the module and the input buffer to fit its
 address width. [Definition of agreement](../../LeanGen/LLVM/Correctness.lean)
 
 ## Testing the compiled kernel
@@ -193,7 +188,7 @@ Here the native result already has the spec's output type, so `Except.ok` passes
 
 ```lean
 def checkNative (dir : System.FilePath) : IO Bool := do
-  let compiled ← NativeCall.compileProc dir ⟨"O2", #["-O2"]⟩ "sum_squares_u64" (squares LLVMCde.top)
+  let compiled ← NativeCall.compileProc dir {name := "O2", flags := #["-O2"]} "sum_squares_u64" (squares LLVMCde.top)
   let test : Differential (List UInt64) UInt64 _ _ := {
     spec := Spec.sumOfSquares
     adapter := ⟨List.toArray, Except.ok⟩
@@ -205,13 +200,13 @@ def checkNative (dir : System.FilePath) : IO Bool := do
 ```
 
 The suite also exercises input and output adaptation with a `List Nat → Nat`
-spec. It tests the emitted LLVM assembly at `-O0`, at `-O2`, and with address and undefined
-behavior sanitizers. With the pinned Lean toolchain and Clang installed,
+spec. It tests the bitcode compiled by Clang at `-O0`, at `-O2`, and with address and undefined
+behavior sanitizers. After setting up the LLVM toolchain described in the README,
 run these commands from the repository root. [Test suite](../../LeanGenTests/Differential.lean)
 
 ```sh
 lake build
-lake exe lean-gen-demo  # writes build/example/kernel.ll
+lake exe lean-gen-demo  # writes build/example/kernel.bc
 lake test
 lake test -- 42 160     # use seed 42 and 160 random samples per property
 ```

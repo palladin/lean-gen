@@ -46,7 +46,7 @@ type. Fixed-width integer arithmetic wraps at its declared width.
 
 Float-to-integer conversion truncates toward zero, clamps to the destination
 range, and maps NaN to zero. Floating-point kernels target IEEE binary32 and
-binary64. The printer emits each operation at its declared precision with no
+binary64. The LLVM backend emits each operation at its declared precision with no
 fast-math flags. [Scalar operations](../../LeanGen/Cde/Scalar.lean)
 
 ## Proof and native test

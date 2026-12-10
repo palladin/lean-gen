@@ -106,7 +106,7 @@ private def checkWindowsOrder : IO Unit := do
   let clang ← NativeCall.clang
   for comparison in [false, true] do
     let p ← IO.ofExcept (LLVMCde.compileModule (ordered LLVMCde.top comparison))
-    let src ← IO.ofExcept (p.toLLVM ⟨.w64, "x86_64-pc-windows-msvc"⟩)
+    let src ← p.toLLVM ⟨.w64, "x86_64-pc-windows-msvc"⟩
     let out ← IO.Process.output {cmd := clang, args := #["-target", "x86_64-pc-windows-msvc",
       "-O0", "-S", "-emit-llvm", "-x", "ir", "-", "-o", "-"]} (some src)
     unless out.exitCode == 0 do throw (IO.userError out.stderr)

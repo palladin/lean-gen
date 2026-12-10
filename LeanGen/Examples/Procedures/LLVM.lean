@@ -74,8 +74,8 @@ open LLVM.Preservation (Agrees Invocation module_export_agrees)
 /-- The linked scalar caller implements its ordinary Lean specification for every input. -/
 theorem squarePlusOne_compiled_spec {target : LLVM.Target} {ir : LLVM.Program} (x : UInt64)
     (compiled : LLVMCde.compileModule (procedures LLVMCde.top) = .ok ir)
-    (accepted : (ir.toLLVM target).isOk = true) :
-    Agrees .u64 (.ok (Spec.squarePlusOne x)) ir `square_plus_one
+    (accepted : (ir.check target).isOk = true) :
+    Agrees .u64 (.ok (Spec.squarePlusOne x)) (ir.lower target.width) `square_plus_one
       (Invocation.ofInputs [.base .u64] x {}) target.width := by
   apply module_export_agrees procedureModule (p := plusDecl) (.there (.there .here))
     (selectExports LLVMCde.top) x compiled accepted
@@ -86,9 +86,9 @@ theorem squarePlusOne_compiled_spec {target : LLVM.Target} {ir : LLVM.Program} (
 /-- The loop calls the linked square procedure for every element of any target-sized input. -/
 theorem sumOfSquares_compiled_spec {target : LLVM.Target} {ir : LLVM.Program} (xs : List UInt64)
     (compiled : LLVMCde.compileModule (procedures LLVMCde.top) = .ok ir)
-    (accepted : (ir.toLLVM target).isOk = true)
+    (accepted : (ir.check target).isOk = true)
     (fits : (Invocation.ofInputs [.array .u64] xs.toArray {}).Fits target.width) :
-    Agrees .u64 (.ok (Spec.sumOfSquares xs)) ir `sum_of_squares
+    Agrees .u64 (.ok (Spec.sumOfSquares xs)) (ir.lower target.width) `sum_of_squares
       (Invocation.ofInputs [.array .u64] xs.toArray {}) target.width := by
   apply module_export_agrees procedureModule (p := sumDecl) (.there .here)
     (selectExports LLVMCde.top) xs.toArray compiled accepted fits

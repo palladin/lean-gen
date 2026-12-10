@@ -14,11 +14,12 @@ private def edges (k : Cde.Scalar) : List k.denote :=
   let extra := match k.intType?, k.width with
     | some _, _ => [127, 128, 255, 256, 32768, 65535, 65536, 2^32, 2^53 + 1]
     | none, 32 => [0x34000000, 0x3f000000, 0xbf800000, 0x5f000000, 0x5f800000,
-        0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00042]
+        0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00042, 0x7f800123, 0xff800123]
     | none, _ => [0x3cb0000000000000, 0x3fe0000000000000, 0x3ff0000010000000,
         0x3ff0000010000001, 0xbff0000000000000, 0x43dfffffffffffff, 0x43e0000000000000,
         0x43efffffffffffff, 0x43f0000000000000, 0x7fefffffffffffff,
-        0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000042]
+        0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000042,
+        0x7ff0000000000123, 0xfff0000000000123]
   (bits ++ extra) |>.map k.ofBits
 
 private def scalarGen (k : Cde.Scalar) : Plausible.Gen k.denote := do
@@ -38,6 +39,17 @@ private def observe (k : Cde.Scalar) : k.denote → Nat :=
   | .int i => (Cde.Scalar.int i).toBits
   | .f32 => fun x => if x.isNaN then 0x7fc00000 else x.toBits.toNat
   | .f64 => fun x => if x.isNaN then 0x7ff8000000000000 else x.toBits.toNat
+
+/-- Linux i386 returns floats via x87 ST(0). Loading a signaling NaN into that register
+sets the quiet bit. Predict that bit on the spec side so all returned bits are still checked. -/
+private def abiReturn (target : LLVM.Target) (k : Cde.Scalar) : k.denote → k.denote :=
+  let arch := (target.triple.splitOn "-").head!
+  if target.triple.contains "linux" && ["i386", "i486", "i586", "i686"].contains arch then
+    match k with
+    | .f32 => fun x => if x.isNaN then Float32.ofBits (x.toBits ||| 0x00400000) else x
+    | .f64 => fun x => if x.isNaN then Float.ofBits (x.toBits ||| 0x0008000000000000) else x
+    | .int _ => id
+  else id
 
 private def lastValue {k : Cde.Scalar} (C : Cde) {n}
     (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
@@ -151,7 +163,8 @@ private def checkFamily (directory : System.FilePath) (mode : NativeCall.Compile
   let compiled ← NativeCall.compileArray directory mode k k (kernels ++ constants)
   let args := constants.zipIdx |>.map fun (_, i) => NativeCall.ArrayArgs.ofList (cases.size + i) []
   let results ← compiled.invokeMany args
-  unless results.map k.toBits == (sample |>.map k.toBits |>.toArray) do
+  let returned := abiReturn mode.target k
+  unless results.map k.toBits == (sample |>.map (k.toBits ∘ returned) |>.toArray) do
     let request := compiled.executable.withFileName "literal-failure.txt"
     IO.FS.writeFile request (compiled.encodeRequest args)
     throw (IO.userError s!"Scalar literal bit mismatch ({mode.name})\nExecutable: {compiled.executable}\nRequest: {request}")
@@ -162,7 +175,7 @@ private def checkFamily (directory : System.FilePath) (mode : NativeCall.Compile
   let mut count := constants.size
   for (c, i) in cases.zipIdx do
     let test : Differential (List k.denote) Nat (NativeCall.ArrayArgs k.denote) k.denote :=
-      ⟨c.bits ∘ c.spec, ⟨NativeCall.ArrayArgs.ofList i, .ok ∘ c.bits⟩, compiled.invokeMany⟩
+      ⟨c.bits ∘ returned ∘ c.spec, ⟨NativeCall.ArrayArgs.ofList i, .ok ∘ c.bits⟩, compiled.invokeMany⟩
     let report ← test.run config fixed
     count := count + (← checkReport c.name compiled mode config test report)
   for dst in targets do
@@ -206,7 +219,7 @@ private def checkWideProduct (directory : System.FilePath) (mode : NativeCall.Co
     let clang ← NativeCall.clang
     let program ← IO.ofExcept (LLVMCde.compileModule (LLVMCde.top.define "wide_product" proc))
     for (target, width) in [("i386-unknown-none", LLVM.SizeWidth.w32), ("x86_64-pc-windows-msvc", .w64)] do
-      let source ← IO.ofExcept (LLVM.Program.toLLVM program ⟨width, target⟩)
+      let source ← LLVM.Program.toLLVM program ⟨width, target⟩
       let output ← IO.Process.output {cmd := clang, args := #["-target", target,
         "-S", "-x", "ir", "-", "-o", "-"]} (some source)
       unless output.exitCode == 0 do throw (IO.userError s!"{target}: {output.stderr}")

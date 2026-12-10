@@ -39,27 +39,25 @@ example (f : LLVMCde.top.Symbol [.base .u64] .u64) : LLVMCde.top.Symbol [.base .
   fail_if_success have _ : LLVMCde.top.Symbol [.array .u32] .u64 := f
   exact f
 
-private def linkedSource := (LLVMCde.ppModule (procedures LLVMCde.top)).toOption.getD ""
-
-#guard (linkedSource.splitOn "define i64 @square(").length == 2
-#guard (linkedSource.splitOn "call i64 @square(").length == 3
-
-#guard !(LLVMCde.ppModule (do
+#guard !(LLVMCde.compileModule (do
   let _ ← LLVMCde.top.define "square" (Kernel.square LLVMCde.top)
   LLVMCde.top.define "square" (Kernel.square LLVMCde.top))).isOk
 
 -- A reference from another module must resolve to the definition its caller used.
-private def foreignCaller : Except String String := do
+private def foreignCaller : Except String LLVM.Program := do
   let square ← (LLVMCde.top.define "square" (Kernel.square LLVMCde.top)).run
-  LLVMCde.ppModule (do
+  LLVMCde.compileModule (do
     let _ ← LLVMCde.top.define "square" <| LLVMCde.top.argBase (k := .u64) "x" fun x =>
       LLVMCde.top.procBody (LLVMCde.top.ret x)
     LLVMCde.top.define "caller" (Kernel.squarePlusOne LLVMCde.top square))
 
 #guard !foreignCaller.isOk
-#guard !(LLVMCde.ppProc "" (Kernel.square LLVMCde.top)).isOk
-#guard (LLVMCde.ppProc "return" (Kernel.square LLVMCde.top)).isOk
-#guard (LLVMCde.ppProc "PTRDIFF_MAX" (Kernel.square LLVMCde.top)).isOk
+private def checkProc {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
+    (proc : LLVMCde.top.Proc ps r) := LLVMCde.compileModule (LLVMCde.top.define name proc)
+
+#guard !(checkProc "" (Kernel.square LLVMCde.top)).isOk
+#guard (checkProc "return" (Kernel.square LLVMCde.top)).isOk
+#guard (checkProc "PTRDIFF_MAX" (Kernel.square LLVMCde.top)).isOk
 
 private def floatEcho (C : CdeTop) : C.Proc [.base .f64] .f64 :=
   C.argBase "DECIMAL_DIG" fun x => C.procBody (C.ret x)
@@ -70,9 +68,9 @@ private def namedEcho (C : CdeTop) : C.Module (CdeTop.Ref C [.base .f64] .f64) :
   let forward ← C.define "strided_echo" (C.argBase "x" fun x => C.procBody (C.ret (echo x)))
   C.define "return" (C.argBase "x" fun x => C.procBody (C.ret (forward x)))
 
-#guard (LLVMCde.ppProc "DECIMAL_DIG" (floatEcho LLVMCde.top)).isOk
+#guard (checkProc "DECIMAL_DIG" (floatEcho LLVMCde.top)).isOk
 #guard (Semantics.runProc "DECIMAL_DIG" floatEcho).isOk
-#guard !(LLVMCde.ppProc "bad_capture" <| LLVMCde.top.argArray (k := .u32) "xs" fun xs =>
+#guard !(checkProc "bad_capture" <| LLVMCde.top.argArray (k := .u32) "xs" fun xs =>
   let free := CdeTop.Link.external "unbound" (xs.lower {})
   LLVMCde.top.procBody (LLVMCde.top.ret (LLVMCde.top.getAtIndex free (LLVMCde.top.index 0)))).isOk
 
@@ -80,13 +78,13 @@ private def namedEcho (C : CdeTop) : C.Module (CdeTop.Ref C [.base .f64] .f64) :
 private def plusTwo (C : CdeTop) : C.Proc [.base .i32] .i32 :=
   C.argBase "x" fun x => C.procBody (C.ret (C.add x (C.lit 2)))
 
-#guard !(LLVMCde.ppProc "abs" (plusTwo LLVMCde.top)).isOk
-#guard !(LLVMCde.ppProc "div" (plusTwo LLVMCde.top)).isOk
-#guard !(LLVMCde.ppProc "sqrtf" (plusTwo LLVMCde.top)).isOk
-#guard !(LLVMCde.ppProc "memcpy" (plusTwo LLVMCde.top)).isOk
+#guard !(checkProc "abs" (plusTwo LLVMCde.top)).isOk
+#guard !(checkProc "div" (plusTwo LLVMCde.top)).isOk
+#guard !(checkProc "sqrtf" (plusTwo LLVMCde.top)).isOk
+#guard !(checkProc "memcpy" (plusTwo LLVMCde.top)).isOk
 #guard !(Semantics.runProc "abs" plusTwo).isOk
 #guard (Semantics.runProc "total" plusTwo).isOk
-#guard (LLVMCde.ppProc "abs_offset" (plusTwo LLVMCde.top)).isOk
+#guard (checkProc "abs_offset" (plusTwo LLVMCde.top)).isOk
 #guard !(LLVMCde.compileArray .u32 .u32 "abs" fun _ => LLVMCde.backend.ret (LLVMCde.backend.u32 7)).isOk
 
 private abbrev Mixed : List CdeTop.Param := [.base .i16, .array .u64, .base .f32, .array .u64]
@@ -141,8 +139,8 @@ private def aliasEntry (C : CdeTop) : C.Module (CdeTop.Ref C [] .u64) :=
 example : ((Semantics.runModule aliasEntry).map (·.symbol ())) = .ok (.ok 10) := by rfl'
 
 example {ir : LLVM.Program} {target : LLVM.Target} (compiled : LLVMCde.compileModule (aliasEntry LLVMCde.top) = .ok ir)
-    (accepted : (ir.toLLVM target).isOk = true) :
-    LLVM.Preservation.Agrees .u64 (.ok 10) ir `nested_pair {} target.width := by
+    (accepted : (ir.check target).isOk = true) :
+    LLVM.Preservation.Agrees .u64 (.ok 10) (ir.lower target.width) `nested_pair {} target.width := by
   apply LLVM.Preservation.module_export_agrees aliasModule (p := nestedPair) .here (fun refs => refs .here)
     () compiled accepted
   · change (#[] : LLVM.Eval.Memory).all _ = true
@@ -168,9 +166,9 @@ private def hostedMain (C : CdeTop) : C.Module (CdeTop.Ref C [] .i32) := do
 private def wrongMainResult (C : CdeTop) : C.Proc [] .u64 := C.procBody (C.ret (C.lit 7))
 
 #guard !(Semantics.runProc "main" wrongMainResult).isOk
-#guard !(LLVMCde.ppProc "main" (wrongMainResult LLVMCde.top)).isOk
+#guard !(checkProc "main" (wrongMainResult LLVMCde.top)).isOk
 #guard !(Semantics.runProc "main" plusTwo).isOk
-#guard !(LLVMCde.ppProc "main" (plusTwo LLVMCde.top)).isOk
+#guard !(checkProc "main" (plusTwo LLVMCde.top)).isOk
 #guard !(LLVMCde.compileArray .u32 .u32 "main" fun _ => LLVMCde.backend.ret (LLVMCde.backend.u32 7)).isOk
 
 private def shapeDecl : CdeTop.Prototype := ⟨"shape", [.array .u8, .base .u32, .array .u8], .u64⟩
@@ -212,8 +210,8 @@ private theorem swapped_source : ((Semantics.runModule swappedDimensions).map
 
 example {ir : LLVM.Program} {target : LLVM.Target}
     (compiled : LLVMCde.compileModule (swappedDimensions LLVMCde.top) = .ok ir)
-    (accepted : (ir.toLLVM target).isOk = true) :
-    LLVM.Preservation.Agrees .u64 (.ok 103) ir `swapped_dimensions
+    (accepted : (ir.check target).isOk = true) :
+    LLVM.Preservation.Agrees .u64 (.ok 103) (ir.lower target.width) `swapped_dimensions
       (LLVM.Preservation.Invocation.ofInputs [.array .u8, .array .u8] unequalInputs {}) target.width := by
   apply LLVM.Preservation.module_export_agrees swapModule (p := swapDecl) .here (fun refs => refs .here)
     unequalInputs compiled accepted
@@ -306,17 +304,17 @@ private def entryExport (C : CdeTop) (name : String) (outside : Bool) : C.Module
   return ⟨name, ← rawExport C outside⟩
 
 #guard !(Semantics.runModule (fun C => entryExport C "chosen" true)).isOk
-#guard !(LLVMCde.ppModule (some <$> entryExport LLVMCde.top "chosen" true)).isOk
-#guard !(LLVMCde.ppModule (entryExport LLVMCde.top "other" false)).isOk
-#guard (LLVMCde.ppModule (entryExport LLVMCde.top "chosen" false)).isOk
+#guard !(LLVMCde.compileModule (some <$> entryExport LLVMCde.top "chosen" true)).isOk
+#guard !(LLVMCde.compileModule (entryExport LLVMCde.top "other" false)).isOk
+#guard (LLVMCde.compileModule (entryExport LLVMCde.top "chosen" false)).isOk
 #guard (Semantics.runModule (fun C => entryExport C "chosen" false)).isOk
 
 #guard !(Semantics.runModule renamedExport).isOk
 #guard !(LLVMCde.moduleEntry (renamedExport LLVMCde.top)).isOk
 #guard !(Semantics.runModule (fun C => rawExport C true)).isOk
-#guard !(LLVMCde.ppModule (rawExport LLVMCde.top true)).isOk
-#guard !(LLVMCde.ppModule (some <$> rawExport LLVMCde.top true)).isOk
-#guard (LLVMCde.ppModule (rawExport LLVMCde.top false)).isOk
+#guard !(LLVMCde.compileModule (rawExport LLVMCde.top true)).isOk
+#guard !(LLVMCde.compileModule (some <$> rawExport LLVMCde.top true)).isOk
+#guard (LLVMCde.compileModule (rawExport LLVMCde.top false)).isOk
 example : ((Semantics.runModule (fun C => rawExport C false)).map (·.value ())) = .ok (.ok 1) := by rfl'
 
 private def wrongPair (C : CdeTop) : C.Module (Bool × CdeTop.Ref C [] .u32) := do
@@ -331,7 +329,7 @@ private def groupedExports (C : CdeTop) : C.Module (List (Array (Option (CdeTop.
 
 private def linksWrapped {α : Type} [CdeTop.CheckExport LLVMCde.top α]
     (wrap : CdeTop.Ref LLVMCde.top [] .u32 → α) : Bool :=
-  (LLVMCde.ppModule (wrap <$> wrongExport LLVMCde.top)).isOk
+  (LLVMCde.compileModule (wrap <$> wrongExport LLVMCde.top)).isOk
 
 /-- Both independently bound formals start at level zero. A nested definition
 can return its own formal, while capturing the outer one would leave it unbound in the compiled function. -/
@@ -353,13 +351,13 @@ example : ((Semantics.runModule (fun C => copied C false false)).map (·.symbol 
 #guard !(Semantics.runModule (fun C => copied C false true)).isOk
 #guard !(Semantics.runModule wrongExport).isOk
 #guard !(Semantics.runModule wrongPair).isOk
-#guard !(LLVMCde.ppModule (wrongPair LLVMCde.top)).isOk
-#guard !(LLVMCde.ppModule (wrongExport LLVMCde.top)).isOk
+#guard !(LLVMCde.compileModule (wrongPair LLVMCde.top)).isOk
+#guard !(LLVMCde.compileModule (wrongExport LLVMCde.top)).isOk
 #guard !(LLVMCde.moduleEntry (wrongExport LLVMCde.top)).isOk
 #guard !(Semantics.runModule (fun C => optionalExport C true)).isOk
-#guard !(LLVMCde.ppModule (optionalExport LLVMCde.top true)).isOk
+#guard !(LLVMCde.compileModule (optionalExport LLVMCde.top true)).isOk
 #guard !(Semantics.runModule groupedExports).isOk
-#guard !(LLVMCde.ppModule (groupedExports LLVMCde.top)).isOk
+#guard !(LLVMCde.compileModule (groupedExports LLVMCde.top)).isOk
 #guard !linksWrapped (fun f => (Except.ok #v[f] : Except String _))
 #guard !linksWrapped (fun f => (Except.error (Sum.inr f) : Except (Sum Unit _) Unit))
 #guard linksWrapped (fun _ => (none : Option (CdeTop.Ref LLVMCde.top [] .u32)))

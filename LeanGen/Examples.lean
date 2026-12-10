@@ -20,6 +20,6 @@ def compileModule : Except String LLVM.Program := do
   let buffers ← bufferKernels.mapM id
   return examples ++ buffers ++ (← LLVMCde.compileModule (Procedures.procedures LLVMCde.top))
 
-def renderModule : Except String String := do (← compileModule).toLLVM
+def renderModule : IO String := do (← IO.ofExcept compileModule).toLLVM
 
 end LeanGen.Examples

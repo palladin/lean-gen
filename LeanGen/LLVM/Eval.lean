@@ -1,4 +1,4 @@
-import LeanGen.LLVM.IR
+import LeanGen.LLVM.Lower
 
 /-! Executable semantics of the kernel fragment of Lean IR. Calls and jumps consume a
 shared step budget. Raw memory uses allocation identity and byte offsets. -/
@@ -313,7 +313,7 @@ private def literal (w : SizeWidth) (ty : IRType) (n : Nat) : Result Value :=
 abbrev Stack := List (VarId × Frame)
 
 private def boolBranches : Array Lean.IR.Alt → Result (FnBody × FnBody)
-  | #[.ctor info no, .default yes] =>
+  | ⟨[.ctor info no, .default yes]⟩ =>
     if info.cidx == 0 then .ok (no, yes) else .error (.invalid "expected Boolean alternatives")
   | _ => .error (.invalid "unsupported Lean IR statement")
 
@@ -628,3 +628,179 @@ theorem execute_of_enter {w : SizeWidth} {p : Program} {name : Lean.Name} {f : F
   simp only [execute, find, found, bind, Except.bind, valid, ite_true, entered]
 
 end LeanGen.LLVM.Eval
+
+namespace LeanGen.LLVM
+open Lean.IR (Param IRType FnBody Arg)
+
+private theorem lower_name (w : SizeWidth) (f : Function) : (f.lower w).decl.name = f.decl.name := by
+  cases f with | mk d sig prims calls => cases d <;> rfl
+
+private theorem lower_signature (w : SizeWidth) (f : Function) : (f.lower w).signature = f.signature := by
+  cases f with | mk d sig prims calls => cases d <;> rfl
+
+private theorem lower_primitives (w : SizeWidth) (f : Function) : (f.lower w).primitives = f.primitives := by
+  cases f with | mk d sig prims calls => cases d <;> rfl
+
+private theorem lower_literal (w : SizeWidth) (t : IRType) (n : Nat) :
+    Eval.literal w (w.lowerType t) n = Eval.literal w t n := by
+  cases t <;> cases w <;> rfl
+
+namespace Eval
+
+private def lowerJoin (w : SizeWidth) (j : Array Param × FnBody) : Array Param × FnBody :=
+  (j.1.map w.lowerParam, w.lowerBody j.2)
+
+private def lowerFrame (w : SizeWidth) (f : Frame) : Frame :=
+  { f with function := f.function.lower w, body := w.lowerBody f.body,
+           joins := f.joins.map (Option.map (lowerJoin w)) }
+
+private def lowerStack (w : SizeWidth) (s : Stack) : Stack := s.map (Prod.map id (lowerFrame w))
+
+private theorem bind_lower (w : SizeWidth) (regs : Registers) (ps : Array Param) (args : Array Value) :
+    bindArgs regs (ps.map w.lowerParam) args = bindArgs regs ps args := by
+  simp only [bindArgs, Array.size_map, Array.zip_map_left, Array.foldlM_map, Array.size_zip]
+  rfl
+
+private theorem enter_lower (w : SizeWidth) (f : Function) (args : Array Value) (base : Nat) :
+    enter (f.lower w) args base = (enter f args base).map (lowerFrame w) := by
+  cases f with | mk d sig ps cs =>
+    cases d with
+    | extern => rfl
+    | fdecl n xs rt b info =>
+      simp only [enter, Function.lower, bind_lower]
+      cases bindArgs (Array.replicate info.maxVar none) xs args <;>
+        simp [lowerFrame, Function.lower, bind, Except.bind, pure, Except.pure, Except.map]
+
+private theorem find_lower (w : SizeWidth) (p : Program) (n : Lean.Name) :
+    find (p.lower w) n = (find p n).map (·.lower w) := by
+  simp only [find, Program.lower, Array.find?_map, Function.comp_def, lower_name]
+  cases p.find? (·.decl.name == n) <;> rfl
+
+private theorem assign_lower (w : SizeWidth) (f : Frame) (x : Lean.IR.VarId) (v : Value) :
+    assign (lowerFrame w f) x v = (assign f x v).map (lowerFrame w) := by
+  by_cases h : x.idx < f.regs.size <;> simp [assign, lowerFrame, h, Except.map, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+
+private theorem map_bind_lower {α β γ : Type} (m : Result α) (f : α → β) (g : β → Result γ) :
+    (m.map f >>= g) = (m >>= fun a => g (f a)) := by cases m <;> rfl
+
+private theorem lower_run (w : SizeWidth) (p : Program) (fuel : Nat) (f : Frame)
+    (stack : Stack) (mem : Memory) :
+    run w (p.lower w) fuel (lowerFrame w f) (lowerStack w stack) mem = run w p fuel f stack mem := by
+  induction fuel generalizing f stack mem with
+  | zero => rfl
+  | succ fuel ih =>
+    obtain ⟨fn, b, regs, js, base⟩ := f
+    rw [run, run]
+    cases b with
+    | vdecl x ty e k =>
+      simp only [lowerFrame, SizeWidth.lowerBody, lower_name, lower_primitives]
+      let next : Frame := ⟨fn, k, regs, js, base⟩
+      have cont (v : Value) (m : Memory) :
+          (assign (lowerFrame w next) x v >>= fun f => run w (p.lower w) fuel f (lowerStack w stack) m) =
+          (assign next x v >>= fun f => run w p fuel f stack m) := by
+        rw [assign_lower, map_bind_lower]
+        cases assign next x v <;> first | rfl | exact ih _ _ _
+      cases e <;> try rfl
+      case lit l =>
+        cases l <;> try rfl
+        simp only [lower_literal]
+        cases literal w ty _ <;> first | rfl | exact cont _ _
+      case fap name args =>
+        simp only [bind, Except.bind]
+        cases args.mapM (lookup regs) with
+        | error => rfl
+        | ok vals =>
+          dsimp only
+          cases primIndex? fn.decl.name name with
+          | some i =>
+            dsimp only
+            cases fn.primitives[i]? with
+            | none => rfl
+            | some op =>
+              dsimp only
+              cases (primitive w op vals.toList).run mem with
+              | error => rfl
+              | ok pair => rcases pair with ⟨v,m⟩; exact cont v m
+          | none =>
+            rw [find_lower]
+            cases find p name with
+            | error => rfl
+            | ok callee =>
+              simp only [Except.map]
+              rw [enter_lower]
+              cases enter callee vals mem.size with
+              | error => rfl
+              | ok frame => exact ih frame ((x,next) :: stack) mem
+    | jdecl j ps target k =>
+      simp only [lowerFrame, SizeWidth.lowerBody, Array.size_map]
+      split
+      · have step := ih ⟨fn, k, regs, js.set j.idx (some (ps,target)) (by assumption), base⟩ stack mem
+        simp only [lowerFrame] at step
+        rw [Array.map_set] at step
+        exact step
+      · rfl
+    | jmp j args =>
+      simp only [lowerFrame, SizeWidth.lowerBody, Array.getElem?_map]
+      cases js[j.idx]? with
+      | none => rfl
+      | some o =>
+        cases o with
+        | none => rfl
+        | some val =>
+          rcases val with ⟨ps, b⟩
+          simp only [Option.map_some, Option.join_some, lowerJoin, bind_lower, bind, Except.bind]
+          cases args.mapM (lookup regs) with
+          | error => rfl
+          | ok vals =>
+            dsimp only
+            cases bindArgs regs ps vals with
+            | error => rfl
+            | ok regs' => exact ih ⟨fn,b,regs',js,base⟩ stack mem
+    | ret a =>
+      simp only [lowerFrame, SizeWidth.lowerBody]
+      cases lookup regs a with
+      | error => rfl
+      | ok v =>
+        cases stack with
+        | nil => rfl
+        | cons s rest =>
+          rcases s with ⟨x, caller⟩
+          simp only [lowerStack, List.map_cons, Prod.map, id_eq, assign_lower, bind, Except.bind]
+          cases assign caller x v <;> first | rfl | exact ih _ rest _
+    | «case» tid x t alts =>
+      cases t <;> try solve | simp only [lowerFrame, SizeWidth.lowerBody]
+      case uint8 =>
+        rcases alts with ⟨alts⟩
+        match alts with
+        | [.ctor info no, .default yes] =>
+          simp only [lowerFrame, SizeWidth.lowerBody, boolBranches]
+          by_cases tag : info.cidx == 0 <;> simp only [tag, ↓reduceIte, Bool.false_eq_true, bind, Except.bind]
+          cases lookup regs (.var x) with
+          | error => rfl
+          | ok value =>
+            cases value with
+            | word n =>
+              by_cases z : n == 0 <;> simp only [z, ↓reduceIte, Bool.false_eq_true] <;> exact ih ⟨_,_,_,_,_⟩ _ _
+            | _ => rfl
+        | [] | [_] | _ :: _ :: _ :: _ | [.default _, _] | [.ctor .., .ctor ..] =>
+          simp only [lowerFrame, SizeWidth.lowerBody, boolBranches, bind, Except.bind]
+    | _ => simp only [lowerFrame, SizeWidth.lowerBody]
+
+/-- The declarations passed to Lean's LLVM function-body emitter have the same execution
+as the compiled kernel for every input, initial heap, target width and step budget. -/
+theorem execute_lower (p : Program) (w : SizeWidth) (name : Lean.Name) (args : Array Value)
+    (fuel : Nat) (mem : Memory) :
+    execute (p.lower w) name args fuel mem w = execute p name args fuel mem w := by
+  unfold execute
+  rw [find_lower, map_bind_lower]
+  cases find p name with
+  | error => rfl
+  | ok f =>
+    simp only [lower_signature, bind, Except.bind]
+    split
+    · rw [enter_lower]
+      cases enter f args mem.size <;> first | rfl | exact lower_run w p fuel _ [] mem
+    · rfl
+
+end Eval
+end LeanGen.LLVM

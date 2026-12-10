@@ -13,22 +13,24 @@ specification written as an ordinary Lean function. The other compiles the same
 kernel for LLVM. Differential tests check that the compiled code and the
 specification give the same result on generated inputs.
 
-![The sum-of-squares kernel with its Lean interpretation, the emitted LLVM loop body, and the Lean specification.](docs/lean-gen-overview.png)
+![The sum-of-squares kernel with its Lean interpretation, an equivalent LLVM loop body, and the Lean specification.](docs/lean-gen-overview.png)
 
 The kernel in the diagram sums the squares of `[1, 2, 3]` to get `14`.
 Lean proves its source evaluation equals the specification for every input.
 The compiler correctness theorem covers standalone kernels and every named
 export of a `CdeTop.KernelModule`, including calls to earlier definitions.
-When compilation and target emission succeed and the input buffers fit, IR
-execution agrees with Lean evaluation on returns, bounds failures, and divergence.
+When compilation and target validation succeed and the input buffers fit, the
+target-specialized Lean IR agrees with Lean evaluation on returns, bounds failures, and divergence.
 A successful return also preserves the caller’s memory.
 [Module theorem](LeanGen/LLVM/ModulePreservation.lean) ·
 [Standalone theorem](LeanGen/LLVM/KernelPreservation.lean) ·
+[Target-width preservation](LeanGen/LLVM/Eval.lean) ·
 [Definition of agreement](LeanGen/LLVM/Correctness.lean)
 
-Differential tests exercise the printer and native calling convention. They
-compile the emitted `.ll` with Clang and compare results with the same Lean
-specifications on Plausible-generated inputs.
+Lean’s LLVM emitter translates the function bodies. A small LLVM adapter supplies
+raw memory operations, scalar instructions, and the native calling convention.
+Clang compiles the resulting bitcode. Differential tests compare its execution
+with the same Lean specifications on Plausible-generated inputs.
 
 ## Examples
 
@@ -39,7 +41,22 @@ specifications on Plausible-generated inputs.
 | [Strymonas v2 examples](docs/examples/strymonas.md) | Explore 11 microbenchmarks, from dot products to decoding, plus introductory kernels and signal-processing specs. |
 | [Arrays and pointers](LeanGen/Examples/Memory/Kernel.lean) | Read a matrix with `a[i][j]`, where each index has its dimension’s bound. The examples also cover ragged rows, inline arrays, and pointer-to-pointer writes. [Lean proofs](LeanGen/Examples/Memory/Correctness.lean) · [Native tests](LeanGenTests/Memory.lean) |
 
-Run `lake exe lean-gen-demo` to write the example functions to `build/example/kernel.ll`.
-Run `lake test` to check the compiled kernels against their specs.
+## Building and running
+
+Lake builds the host project with the pinned release. Kernel emission uses the
+same Lean release built with LLVM 19. With the LLVM 19 development package,
+Clang, and CMake installed, set `LLVM_CONFIG` to the path of its `llvm-config`
+and run this once to link the emission toolchain in Elan.
+
+```sh
+sh native/install-toolchain.sh "$HOME/.cache/lean-gen/llvm"
+```
+
+`lake build` builds the project and the native adapter. `lake exe lean-gen-demo`
+writes `build/example/kernel.bc`. To inspect it, run
+`llvm-dis build/example/kernel.bc -o -`. `lake test` checks the compiled kernels
+against their specs. On x86-64 Linux with multilib, `LEAN_GEN_TEST_I386=1 lake test`
+runs the suite as 32-bit executables. The i386 floating-point return convention
+quiets signaling NaNs. The transport tests check the sign, payload, and quiet bit.
 
 [MIT license](LICENSE) · [Upstream attribution](NOTICE)

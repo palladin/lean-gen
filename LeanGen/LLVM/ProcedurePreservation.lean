@@ -19,7 +19,7 @@ theorem procedure_execution {ps : List CdeTop.Param} {r : Scalar} {target : Targ
     (symbols : ∀ {qs k f g}, R.symbol qs k f g → Callee target.width ir qs k f (LLVMCde.symbolFunction g))
     {name : String} {fn : Function}
     (compiled : Build.function name (.scalar r) (LLVMCde.procedureAction b) = .ok fn)
-    (member : fn ∈ ir) (accepted : (ir.toLLVM target).isOk = true) :
+    (member : fn ∈ ir) (accepted : (ir.check target).isOk = true) :
     ProcedureExecution target.width ir fn (xs.raw #[]) mem r (xs.apply (a 0)) := by
   let owner := Lean.Name.mkSimple name
   let start : BuildState := ps.foldl parameterState {owner}

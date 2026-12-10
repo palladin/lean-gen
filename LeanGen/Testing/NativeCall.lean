@@ -180,11 +180,6 @@ private def Argument.read : Argument → String
 private def kernelSymbol (name : Lean.Name) : Lean.Name :=
   if name == `main then `lean_gen_object_main else name
 
-/-- The runner selects a function by index. Only the LLVM module needs to spell its symbol. -/
-private def dispatchTable (names : Array String) : String :=
-  let pointers := names.toList.map fun name => s!"ptr @{kernelSymbol (.mkSimple name)}"
-  s!"\n@lean_gen_kernels = constant [{names.size} x ptr] [{String.intercalate ", " pointers}]\n"
-
 private def runnerSource (result : Cde.Scalar) (args : List Argument) (entryCount : Nat) : String :=
   let signature := if args.isEmpty then "void" else args |>.map Argument.signature |> String.intercalate ", "
   let arguments := args |>.map Argument.actual |> String.intercalate ", "
@@ -229,6 +224,12 @@ def clang : IO String := do
 structure CompilerMode where
   name : String
   flags : Array String
+  target : LLVM.Target := .host
+
+/-- Largest index representable on both the Lean host and the kernel target. -/
+def CompilerMode.maxIndex (mode : CompilerMode) : Fin USize.size :=
+  ⟨min (2 ^ mode.target.width.bits - 1) (USize.size - 1),
+    Nat.lt_of_le_of_lt (Nat.min_le_right ..) (Nat.sub_lt USize.size_pos (by decide))⟩
 
 def compilerModes : Array CompilerMode := #[
   { name := "O0", flags := #["-O0"] },
@@ -281,7 +282,6 @@ private def compileProgram {Args : Type} (result : Cde.Scalar) (directory : Syst
     (mode : CompilerMode) (program : LLVM.Program) (entries : Array String) (args : List Argument)
     (encodeRequest : Array Args → String) : IO (Compiled Args result.denote) := do
   if entries.isEmpty then throw (IO.userError "Cannot compile an empty kernel set")
-  let assembly ← IO.ofExcept (program.toLLVM (symbol := kernelSymbol))
   let signature : LLVM.Signature := ⟨(args.flatMap Argument.nativeTypes).toArray, .scalar result⟩
   for name in entries do
     IO.ofExcept (NativeABI.validateProcedureName name)
@@ -293,15 +293,16 @@ private def compileProgram {Args : Type} (result : Cde.Scalar) (directory : Syst
     let path := root / s!"run-{id}"
     IO.FS.createDir path
     return path
-  let source := runDir / "kernels.ll"
+  let source := runDir / "kernels.bc"
   let object := runDir / "kernels.o"
   let runner := runDir / "runner.c"
   let executable := runDir / "kernels"
-  IO.FS.writeFile source (assembly ++ dispatchTable entries)
+  program.writeBitcode source mode.target (symbol := kernelSymbol) (dispatch := entries.map Lean.Name.mkSimple)
   IO.FS.writeFile runner (runnerSource result args entries.size)
   let compiler ← clang
+  let targetFlags := if mode.target.triple.isEmpty then #[] else #["-target", mode.target.triple]
   let compile (args : Array String) := do
-    let output ← IO.Process.output { cmd := compiler, args }
+    let output ← IO.Process.output { cmd := compiler, args := targetFlags ++ args }
     unless output.exitCode == 0 do
       throw (IO.userError s!"Clang failed ({mode.name}) for {source}\n{output.stderr}")
   compile (mode.flags ++ #["-fverify-intermediate-code", "-Wno-override-module", "-c",

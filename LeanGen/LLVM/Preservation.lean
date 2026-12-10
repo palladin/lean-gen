@@ -169,8 +169,8 @@ theorem kernel_correct : KernelCorrect kernel :=
 
 /-- Zero returns, one exhausts every finite IR budget, and other bytes abort. -/
 theorem agrees (name : String) (target : Target) (ir : Program) (x : UInt8)
-    (compiled : LLVMCde.compileKernel name kernel = .ok ir) (accepted : (ir.toLLVM target).isOk) :
-    Agrees .u8 (outcome x) ir (.mkSimple name) (Invocation.ofInputs [.base .u8] x {}) target.width := by
+    (compiled : LLVMCde.compileKernel name kernel = .ok ir) (accepted : (ir.check target).isOk) :
+    Agrees .u8 (outcome x) (ir.lower target.width) (.mkSimple name) (Invocation.ofInputs [.base .u8] x {}) target.width := by
   have fits : (Invocation.ofInputs [.base .u8] x {}).Fits target.width := by
     simp [Invocation.Fits, Invocation.ofInputs, CdeTop.ProcArgs.foldl, Invocation.push]
   obtain ⟨f, run, agree⟩ := kernel_correct name target ir x compiled accepted fits

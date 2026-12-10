@@ -164,10 +164,18 @@ private def firstAvailable : PairExample .u32 where
       (C.cond (C.indexEq (C.dim m) zero) (C.u32 0) (C.getAtIndex ys zero)))
 
 def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
-  let directory : System.FilePath := "build/differential"
+  let directory : System.FilePath := (← IO.getEnv "LEAN_GEN_TEST_DIR").getD "build/differential"
   LLVM.checkExecutable
   let _ : Plausible.Arbitrary (List UInt32) := ⟨inputGenerator⟩
-  for mode in NativeCall.compilerModes do
+  let mut modes := NativeCall.compilerModes
+  if (← IO.getEnv "LEAN_GEN_TEST_I386") == some "1" then
+    modes := #[]
+    for level in ["O0", "O2"] do
+      modes := modes.push {
+        name := s!"i386-{level}"
+        flags := #["-" ++ level, "-m32", "-msse2", "-mfpmath=sse"]
+        target := ⟨.w32, "i386-unknown-linux-gnu"⟩ }
+  for mode in modes do
     let compiled ← arrayExamples |>.map (fun e => (e.name, e.program))
       |> NativeCall.compileArray directory mode .u32 .u32
     checkNativeCall directory mode compiled

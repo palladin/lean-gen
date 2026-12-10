@@ -558,11 +558,11 @@ theorem state_of_compileKernel {ps : List CdeTop.Param} {r : Cde.Scalar} {name :
   cases same
   exact ⟨v, s, ran, rfl⟩
 
-def ppModule {α : Type} (program : top.Module α) [CdeTop.CheckExport top α] : Except String String := do
-  (← compileModule program).toLLVM
+def ppModule {α : Type} (program : top.Module α) [CdeTop.CheckExport top α] : IO String := do
+  (← IO.ofExcept (compileModule program)).toLLVM
 
 def ppProc {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String) (p : top.Proc ps r) :
-    Except String String := ppModule (top.define name p)
+    IO String := ppModule (top.define name p)
 
 /-- The selected export and all linked definitions needed to execute it. -/
 def moduleEntry {ps : List CdeTop.Param} {r : Cde.Scalar} (program : top.Module (CdeTop.Ref top ps r)) :

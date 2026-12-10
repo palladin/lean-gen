@@ -10,13 +10,30 @@ permissions:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
-      CLANG: /usr/bin/clang
+      CLANG: /usr/bin/clang-19
+      LLVM_CONFIG: /usr/bin/llvm-config-19
     steps:
       - uses: actions/checkout@v7
       - uses: leanprover/lean-action@v1
         with:
           auto-config: false
-          build: true
-          test: true
+          build: false
+          test: false
+      - name: Install LLVM and 32-bit runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 llvm-19-dev libclang-rt-19-dev \
+            gcc-multilib libuv1-dev libssl-dev libgmp-dev
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/lean-gen/llvm
+          key: lean-llvm19-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean-toolchain', 'native/install-toolchain.sh') }}
+      - name: Set up the LLVM-enabled Lean
+        run: sh native/install-toolchain.sh "$HOME/.cache/lean-gen/llvm"
+      - run: lake build
+      - run: lake test
+      - name: Run native i386 differential tests
+        run: LEAN_GEN_TEST_I386=1 lake test
+      - run: git diff --check

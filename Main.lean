@@ -1,13 +1,11 @@
 import LeanGen.Examples
 
-/-! Emit the runnable kernels in one LLVM module. -/
-
 set_option autoImplicit false
 
 def main (args : List String) : IO Unit := do
   let directory : System.FilePath := args.headD "build/example"
   IO.FS.createDirAll directory
-  let source ← IO.ofExcept LeanGen.Examples.renderModule
-  let path := directory / "kernel.ll"
-  IO.FS.writeFile path source
+  let program ← IO.ofExcept LeanGen.Examples.compileModule
+  let path := directory / "kernel.bc"
+  program.writeBitcode path
   IO.println s!"Generated {path}"

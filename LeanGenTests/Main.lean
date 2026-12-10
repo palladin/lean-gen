@@ -1,9 +1,10 @@
+import LeanGen.LLVM.Toolchain
 import LeanGenTests.Differential
 import LeanGenTests.Strymonas
 
 set_option autoImplicit false
 
-def main (args : List String) : IO Unit := do
+def main (args : List String) : IO Unit := LeanGen.LLVM.withLLVM `LeanGenTests.Main args do
   match args with
   | [] => LeanGenTests.run
   | [seed] =>

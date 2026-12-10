@@ -109,6 +109,7 @@ private theorem unary_correct {src dst : Cde.Scalar} (kernel : CdeTop.Kernel [.b
   dsimp only
   intro compiled _ _
   refine ⟨_, runKernel_of_compileKernel compiled, ?_⟩
+  apply (agrees_lower_iff ..).2
   change Agrees dst (Semantics.kernelFunction kernel x) ir _ _ _
   rw [source]
   obtain ⟨f, built, rfl⟩ := LLVMCde.function_of_compileModule_define compiled

@@ -95,9 +95,9 @@ private def boundSnapshot (C : Cde) {size} (input : C.Exp .closed (.array size .
   }
 
 /-- Exercise index arithmetic at the target's largest index with a small input. -/
-private def indexBoundaries (C : Cde) {size} (input : C.Exp .closed (.array size .u32)) : C.Stm .closed .u32 :=
+private def indexBoundaries (C : Cde) (limit : Fin USize.size) {size} (input : C.Exp .closed (.array size .u32)) : C.Stm .closed .u32 :=
   C.withAccumulator (C.u32 0) fun passed =>
-    let largest := C.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
+    let largest := C.index limit.val limit.isLt
     let n := C.arrayLen (C.weaken input)
     let zero := C.index 0
     let check := fun x y => C.if_ (C.indexEq x y) (C.addAssign passed (C.u32 1)) C.unit
@@ -111,10 +111,10 @@ private def indexBoundaries (C : Cde) {size} (input : C.Exp .closed (.array size
     C.seq (check (C.indexDiv n zero) zero) (check (C.indexMod n zero) n)
 
 /-- Force each checked expression, including operands of zero quotients and products. -/
-private def rejectedSizes (C : Cde) : Array (String × C.Stm .closed .u32) :=
+private def rejectedSizes (C : Cde) (limit : Fin USize.size) : Array (String × C.Stm .closed .u32) :=
   let zero := C.index (σ := .closed) 0
   let one := C.index 1
-  let largest := C.index (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
+  let largest := C.index limit.val limit.isLt
   let invalid := C.indexBound zero zero
   let invalidWord := C.sizeOps.toUInt64 invalid
   let force (e : C.Exp .closed .index) := C.letL e fun _ => C.ret (C.u32 7)
@@ -162,17 +162,21 @@ def checkNativeCall (directory : System.FilePath) (mode : NativeCall.CompilerMod
     (squares : Compiled (ArrayArgs UInt32) UInt32) : IO Unit := do
   let C := LLVMCde.backend
   let xs : List UInt32 := [2, 3]
-  let high := lastIteration C (USize.size / 2) (Nat.div_lt_self USize.size_pos (by decide))
-  let last := lastIteration C (USize.size - 1) (Nat.sub_lt USize.size_pos (by decide))
+  let limit := mode.maxIndex
+  let high := lastIteration C (limit.val / 2 + 1) (by
+    have := limit.isLt
+    have := USize.le_size
+    omega)
+  let last := lastIteration C limit.val limit.isLt
   let cases : Array (String × (LLVMCde.ArrayArg 0 .u32 → C.Stm .closed .u32) × UInt32) := #[
     ("sum", Examples.Strymonas.Benchmarks.Kernel.sum C, xs.sum),
     ("count", count C, UInt32.ofNat xs.length),
     ("constant", fun _ => C.ret (C.u32 42), 42), ("write_only", fun _ => writeOnly C, 42),
     ("unused_local", fun _ => Tests.weakened C, 3), ("snapshot", fun _ => Tests.snapshot C, 3),
     ("nested", fun _ => Tests.nested C, 10), ("high_bit", fun _ => high, 1), ("max_index", fun _ => last, 1),
-    ("index_boundaries", indexBoundaries C, 9), ("word_arithmetic", fun _ => wordArithmetic C, 63),
+    ("index_boundaries", indexBoundaries C limit, 9), ("word_arithmetic", fun _ => wordArithmetic C, 63),
     ("bound_snapshot", boundSnapshot C, UInt32.ofNat xs.length)]
-  let rejected := (rejectedSizes C).map fun (name, body) => (name, fun _ : LLVMCde.ArrayArg 0 .u32 => body)
+  let rejected := (rejectedSizes C limit).map fun (name, body) => (name, fun _ : LLVMCde.ArrayArg 0 .u32 => body)
   let kernels := cases |>.map fun (name, body, _) => (name, body)
   let fixtures ← NativeCall.compileArray directory mode .u32 .u32 (kernels ++ rejected)
   let args := ArrayArgs.ofList 0 xs
@@ -185,7 +189,7 @@ def checkNativeCall (directory : System.FilePath) (mode : NativeCall.CompilerMod
       throw (IO.userError s!"{name} ({mode.name}) returned {value}, expected {expected}")
   for ((name, _), i) in rejected.zipIdx do
     checkRejected fixtures name (.ofList (cases.size + i) [])
-  for (name, body) in rejectedSizes Semantics.backend do
+  for (name, body) in rejectedSizes Semantics.backend limit do
     let .error .outOfBounds := Semantics.execute (t := .u32) body
       | throw (IO.userError s!"{name}: expected a bounds fault in Lean")
   let original ← (← IO.wait first) |> IO.ofExcept

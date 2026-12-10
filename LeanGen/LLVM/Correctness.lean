@@ -79,13 +79,21 @@ def Agrees (r : Cde.Scalar) (source : Except Semantics.Fault r.denote) (ir : Pro
   | .error .diverged => ∀ fuel, Eval.execute ir name input.args fuel input.memory w = .error .outOfFuel
   | .error .timeout | .error (.invalidProcedure _) => False
 
-/-- Preservation for an exported kernel at every declared target and concrete input. -/
+/-- The semantics of the target-specialized emitter input preserves the whole observation. -/
+theorem agrees_lower_iff (r : Cde.Scalar) (source : Except Semantics.Fault r.denote)
+    (ir : Program) (name : Lean.Name) (input : Invocation) (w : SizeWidth) :
+    Agrees r source (ir.lower w) name input w ↔ Agrees r source ir name input w := by
+  cases source with
+  | ok => simp only [Agrees, Eval.execute_lower]
+  | error fault => cases fault <;> simp only [Agrees, Eval.execute_lower]
+
+/-- A standalone kernel agrees with the declarations handed to Lean's LLVM emitter. -/
 def KernelCorrect {ps : List CdeTop.Param} {r : Cde.Scalar} (p : CdeTop.Kernel ps r) : Prop :=
   ∀ (name : String) (target : Target) (ir : Program) (xs : CdeTop.ProcArgs ps),
     let input := Invocation.ofInputs ps xs {}
-    LLVMCde.compileKernel name p = .ok ir → (ir.toLLVM target).isOk = true → input.Fits target.width →
+    LLVMCde.compileKernel name p = .ok ir → (ir.check target).isOk = true → input.Fits target.width →
     ∃ f, Semantics.runKernel name p = .ok f ∧ Agrees r (Semantics.applyInputs ps f xs)
-      ir (.mkSimple name) input target.width
+      (ir.lower target.width) (.mkSimple name) input target.width
 
 /-- Every successfully compiled standalone kernel also links to its direct semantic function.
 This transfers the actual checks on names, dimension slots, references, and binders across backends. -/
