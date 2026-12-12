@@ -26,12 +26,8 @@ def generated : Except String Program :=
 theorem compiled : generated = .ok program := by rfl'
 
 /-- Four-byte instructions give a valid layout for any base address. -/
-abbrev layout (base : Int64) : WellFormedLayout program where
-  start := base
-  instrSize _ := 4
-  instrSize_pos _ := by decide
-  no_overflow := of_decide_eq_true rfl
-  unique_labels := by decide
+abbrev layout (base : Int64) : WellFormedLayout program :=
+  (CodeLayout.checked_map compiled KrakenCde.compileModule_layout).code.layout base
 
 /-- Both the final interpreter and the generated AArch64 exports implement the same
 two ordinary Lean functions, including UInt64 wraparound. -/

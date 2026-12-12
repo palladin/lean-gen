@@ -90,14 +90,7 @@ private def packaged (name : String) (code : Program) : Program :=
 private theorem selected_shape {name : String} {t : Term} {f : AArch64.Function}
     (h : leaf? ⟨name, [.base .u64], .u64, t⟩ = some f) :
     ∃ e code, t = argument e ∧ unary e = some code ∧ f.code = packaged name code := by
-  unfold leaf? at h
-  split at h
-  · rename_i defn name' e eq
-    obtain ⟨rfl, _, _, rfl⟩ := Definition.mk.inj eq
-    obtain ⟨code, compiled, built⟩ := Option.bind_eq_some_iff.mp h
-    obtain rfl := Option.some.inj built
-    exact ⟨_, code, rfl, compiled, rfl⟩
-  · contradiction
+  exact (selected_code h).2.2.2
 
 /-- Recognition by the compiler's own selector is a purely syntactic condition. -/
 def Selected (name : String) (p : Kernel [.base .u64] .u64) : Prop :=

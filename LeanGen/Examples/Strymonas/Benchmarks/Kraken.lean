@@ -25,16 +25,8 @@ def program : Program := by_elab
 theorem compiled : (KrakenCde.compileKernel "sum_squares_u64" (Kernel.sumOfSquaresProc 0)).map
     AArch64.Module.program = .ok program := by rfl'
 
-abbrev layout (base : Int64) : WellFormedLayout program where
-  start := base
-  instrSize _ := 4
-  instrSize_pos _ := by decide
-  no_overflow := by
-    simp only [Kraken.Program.size, program, List.mapIdx_cons, List.mapIdx_nil,
-      List.sum_cons, List.sum_nil, Kraken.Layout.size, List.getElem?_cons_succ,
-      List.getElem?_cons_zero]
-    decide
-  unique_labels := by decide
+abbrev layout (base : Int64) : WellFormedLayout program :=
+  (CodeLayout.checked_map compiled KrakenCde.compileKernel_layout).code.layout base
 
 private def step (a x : UInt64) := a + x * x
 

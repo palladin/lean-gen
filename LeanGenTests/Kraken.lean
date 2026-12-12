@@ -2,6 +2,7 @@ import LeanGen.Examples
 import LeanGen.Kraken.Execute
 import LeanGen.Kraken.KernelPreservation
 import LeanGen.Kraken.MutArrayPreservation
+import LeanGen.Kraken.LayoutPreservation
 import LeanGen.Testing.NativeCall
 
 set_option autoImplicit false
@@ -43,6 +44,42 @@ example : ∃ f, KrakenCde.compileMutArray "square_in_place" Examples.Memory.Ker
     exact ⟨f,rfl, compileMutArray_spec Examples.Memory.Kernel.squareInPlace
       (fun xs => ((Examples.Memory.Spec.squareInPlace xs).1.toUInt64, (Examples.Memory.Spec.squareInPlace xs).2))
       h Examples.Memory.squareInPlace_correct⟩
+
+-- Internal labels must remain unique across functions and disjoint from
+-- the four external entries, even if the public procedure names are valid.
+private def labelled (name localName : String) : AArch64.Function :=
+  ⟨name, ⟨#[], .scalar .u64⟩, [.label name, .label localName, instr (.RET .X30)], #[]⟩
+
+#guard (Module.check #[labelled "first" ".L_first_0", labelled "second" ".L_second_0"]).isOk
+#guard !(Module.check #[labelled "first" ".L_same", labelled "second" ".L_same"]).isOk
+#guard !(Module.check #[labelled "first" "abort"]).isOk
+#guard !(Module.check #[labelled "first" "lean_gen_f32"]).isOk
+
+-- The four RETs occupy sixteen bytes. A word directive lets us test the
+-- exact bound without allocating an enormous byte array.
+#guard CodeLayout.byteSize runtimeStubs == 16
+#guard CodeLayout.byteSize [.label "x", .byteArray ⟨#[1, 2, 3]⟩, instr (.RET .X30)] == 7
+#guard (CodeLayout.check [.word (2^64 - 17) (.int64 0)]).isOk
+#guard !(CodeLayout.check [.word (2^64 - 16) (.int64 0)]).isOk
+
+private def readFirst : CdeTop.Kernel [.array .u64] .u64 := .of fun C =>
+  C.argArray "xs" fun xs => C.procBody (C.ret (C.getAtIndex xs (C.index 0)))
+
+-- The entry can branch to abort. The compiler supplies the layout and the
+-- runner supplies the abort label, so no additional runtime proof is needed.
+example : ∃ (fs : AArch64.Module) (h : KrakenCde.compileKernel "read_first" readFirst = .ok fs),
+    instr (.BL (.label "abort")) ∈ fs.program ∧
+    ∃ bytes, Preservation.RunsKernel (ps := [.array .u64]) (k := .u64)
+      (KrakenCde.compileKernel_layout h).runnerImage bytes 0 (Semantics.evalKernel readFirst) := by
+  letI : BEq Directive := instBEqOfDecidableEq
+  have checked : (KrakenCde.compileKernel "read_first" readFirst >>= fun fs =>
+      pure (decide (NoNumericCalls fs.program ∧ instr (.BL (.label "abort")) ∈ fs.program))) =
+      .ok true := by rfl'
+  obtain ⟨fs, h, hit⟩ := CdeTop.exists_of_bind_eq_ok checked
+  have facts : NoNumericCalls fs.program ∧ instr (.BL (.label "abort")) ∈ fs.program :=
+    of_decide_eq_true (Except.ok.inj hit)
+  obtain ⟨bytes, _, _, _, run⟩ := compileKernel_image_correct readFirst h facts.1
+  exact ⟨fs, h, facts.2, bytes, run⟩
 
 -- The illustrated loop is a concrete well-formed image with no external calls.
 example (base : Int64) :

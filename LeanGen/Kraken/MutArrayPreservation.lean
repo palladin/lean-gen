@@ -10,6 +10,19 @@ open Preservation (Image RuntimeLinked Observes representsArray outside)
 
 variable {k r : Cde.Scalar} {name : String} {f : Function}
 
+/-- Agreement for a borrowed buffer at instruction index `i` of one image. -/
+def RunsMutArray (k r : Cde.Scalar) (m : Image) (i bytes extra : Nat)
+    (source : Array k.denote → Except Semantics.Fault (r.denote × Array k.denote)) : Prop :=
+  ∀ (xs : Array k.denote) (initial : MachineData) (ra : Int64) (rest : DataMem),
+    let addr := initial.regs.X1.toBitVec
+    let saved := outside initial bytes extra rest []
+    initial.regs.X0.toNat = xs.size → xs.size * (k.width/8) ≤ 2^64 →
+    Call bytes (Eq ((Preservation.packed k xs).At addr) ⋆ saved) ra initial →
+    Observes m (source xs) (fun y q =>
+      ∃ bs : List UInt8, bs.length = xs.size * (k.width/8) ∧ representsArray k y.2 bs ∧
+        q.pc = ra ∧ Ret bytes (Eq (bs.At addr) ⋆ saved) ra initial q.data ∧
+        Runtime.decode r q.data.regs.X0 = y.1) (m.atPC i initial)
+
 /-- The length and pointer are passed in X0 and X1. On a successful call,
 the returned scalar and every element in the same buffer must decode to
 their source values. All other caller memory is preserved. -/
@@ -19,15 +32,7 @@ def MutArrayAgrees (k r : Cde.Scalar) (name : String) (f : Function)
     ∀ (m : Image) (i : Nat) (tail : Program), m.program.drop i = f.code ++ tail →
     m.program[i]? = some (.label name) ∧
     ∀ (extra : Nat), RuntimeLinked m extra →
-    ∀ (xs : Array k.denote) (initial : MachineData) (ra : Int64) (rest : DataMem),
-      let addr := initial.regs.X1.toBitVec
-      let saved := outside initial bytes extra rest []
-      initial.regs.X0.toNat = xs.size → xs.size * (k.width/8) ≤ 2^64 →
-      Call bytes (Eq ((Preservation.packed k xs).At addr) ⋆ saved) ra initial →
-      Observes m (source xs) (fun y q =>
-        ∃ bs : List UInt8, bs.length = xs.size * (k.width/8) ∧ representsArray k y.2 bs ∧
-          q.pc = ra ∧ Ret bytes (Eq (bs.At addr) ⋆ saved) ra initial q.data ∧
-          Runtime.decode r q.data.regs.X0 = y.1) (m.atPC i initial)
+      RunsMutArray k r m i bytes extra source
 
 /-- Compilation preserves the result, writes, checked faults and divergence
 of every kernel built with the writable-array interface. -/

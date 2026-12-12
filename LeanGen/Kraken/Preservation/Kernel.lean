@@ -33,6 +33,18 @@ def outside (d : MachineData) (frame extra : Nat) (rest : DataMem) (args : List 
   Kraken.Stack.Reserve extra (d.regs.SP.toBitVec - BitVec.ofNat 64 frame) ⋆
     caller d.regs rest 0 args
 
+/-- Agreement at the entry point of one concrete image, for every
+well-formed machine call with the given stack reservations. -/
+def RunsKernel {ps : List Param} {k : Cde.Scalar} (m : Image) (bytes extra : Nat)
+    (source : ProcArgs ps → Except Semantics.Fault k.denote) : Prop :=
+  ∀ (xs : ProcArgs ps) (initial : MachineData) (ra : Int64) (rest : DataMem),
+    let inputs := actuals ps xs
+    let preserved := outside initial bytes extra rest inputs
+    Passed initial.regs 0 inputs → Call bytes preserved ra initial →
+    Observes m (source xs) (fun x q =>
+      q.pc = ra ∧ Ret bytes preserved ra initial q.data ∧ Runtime.decode k q.data.regs.X0 = x)
+      (m.atPC 0 initial)
+
 /-- A single stack requirement works for every input and placement of the
 compiled procedure. The fault and divergence observations use the same
 entry machine state as a successful return. -/
@@ -42,13 +54,7 @@ def Agrees {ps : List Param} {k : Cde.Scalar} (name : String) (fs : Module)
     ∀ (m : Image) (tail : Program), m.program = fs.program ++ tail →
     m.program[0]? = some (.label name) ∧
     ∀ (extra : Nat), RuntimeLinked m extra →
-    ∀ (xs : ProcArgs ps) (initial : MachineData) (ra : Int64) (rest : DataMem),
-      let inputs := actuals ps xs
-      let preserved := outside initial bytes extra rest inputs
-      Passed initial.regs 0 inputs → Call bytes preserved ra initial →
-      Observes m (source xs) (fun x q =>
-        q.pc = ra ∧ Ret bytes preserved ra initial q.data ∧ Runtime.decode k q.data.regs.X0 = x)
-        (m.atPC 0 initial)
+      RunsKernel (ps := ps) (k := k) m bytes extra source
 
 def KernelCorrect {ps : List Param} {k : Cde.Scalar} (p : Kernel ps k) : Prop :=
   ∀ {name : String} {fs : Module}, KrakenCde.compileKernel name p = .ok fs →
@@ -75,12 +81,8 @@ theorem return_exec {s t : BuildState} {m : Image} {o : Nat} {ret : Slot}
 theorem selector_signature {name : String} {ps : List Param} {k : Cde.Scalar}
     {body : CdeTop.Link.Term} {f : AArch64.Function}
     (h : leaf? ⟨name, ps, k, body⟩ = some f) : ps = [.base .u64] ∧ k = .u64 := by
-  unfold leaf? at h
-  split at h
-  · rename_i eq
-    obtain ⟨_, rfl, rfl, _⟩ := CdeTop.Link.Definition.mk.inj eq
-    exact ⟨rfl, rfl⟩
-  · contradiction
+  have sig := Leaf.selected_code h
+  exact ⟨sig.1, sig.2.1⟩
 
 private theorem leaf_agrees {name : String} {p : Kernel [.base .u64] .u64} {f : AArch64.Function}
     (selected : leaf? ⟨name, [.base .u64], .u64, (p KrakenCde.top).describe {}⟩ = some f) :
@@ -89,15 +91,9 @@ private theorem leaf_agrees {name : String} {p : Kernel [.base .u64] .u64} {f : 
   intro m tail linked
   rw [show Module.program #[f] = f.code by simp [Module.program]] at linked
   constructor
-  · rw [linked]
-    unfold leaf? at selected
-    split at selected
-    · rename_i defEq
-      obtain ⟨rfl, _, _, _⟩ := CdeTop.Link.Definition.mk.inj defEq
-      obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp selected
-      obtain rfl := Option.some.inj h
-      rfl
-    · contradiction
+  · obtain ⟨_, _, _, _, _, _, _, shape⟩ := Leaf.selected_code selected
+    rw [linked, shape]
+    rfl
   intro extra _ xs d ra rest inputs preserved passed entry
   have input : d.regs.X0 = xs := by
     have raw : d.regs.X0 = (Cde.Scalar.u64.toBits xs).toUInt64 := passed.1

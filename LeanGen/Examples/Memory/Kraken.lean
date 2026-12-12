@@ -25,16 +25,8 @@ def program : Program := by_elab
 theorem compiled : (KrakenCde.compileMutArray "square_in_place" Kernel.squareInPlace).map
     AArch64.Function.code = .ok program := by rfl'
 
-abbrev layout (base : Int64) : WellFormedLayout program where
-  start := base
-  instrSize _ := 4
-  instrSize_pos _ := by decide
-  no_overflow := by
-    simp only [Kraken.Program.size, program, List.mapIdx_cons, List.mapIdx_nil,
-      List.sum_cons, List.sum_nil, Kraken.Layout.size, List.getElem?_cons_succ,
-      List.getElem?_cons_zero]
-    decide
-  unique_labels := by decide
+abbrev layout (base : Int64) : WellFormedLayout program :=
+  (CodeLayout.checked_map compiled KrakenCde.compileMutArray_layout).code.layout base
 
 private def square (x : UInt32) := x * x
 

@@ -1,4 +1,4 @@
-import LeanGen.Kraken.Arm
+import LeanGen.Kraken.Layout
 import LeanGen.CdeTop.Link
 
 /-! Kraken is the code representation. Functions carry just the additional information
@@ -51,7 +51,7 @@ abbrev Module := Array Function
 
 def Module.program (fs : Module) : Program := fs.toList.flatMap (·.code)
 
-def Module.check (fs : Module) : Except String Unit := do
+private def Module.checkSignatures (fs : Module) : Except String Unit := do
   let mut seen : Std.HashMap String Signature := {}
   for f in fs do
     NativeABI.validateProcedure f.name (f.signature.args.isEmpty && f.signature.result == .scalar .i32)
@@ -59,6 +59,17 @@ def Module.check (fs : Module) : Except String Unit := do
     for (name, sig) in f.callees do
       unless seen[name]? == some sig do throw s!"Missing or incompatible callee '{name}' in '{f.name}'"
     seen := seen.insert f.name f.signature
+
+/-- Check the signature table and the layout of the complete module.
+This also covers modules assembled by hand for execution or rendering. -/
+def Module.check (fs : Module) : Except String Unit := do
+  fs.checkSignatures
+  CodeLayout.check fs.program
+
+theorem Module.checked_layout {fs : Module} (h : fs.check = .ok ()) :
+    CodeLayout.Checked fs.program := by
+  obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok h
+  exact CodeLayout.check_ok.mp out
 
 def instr (op : Operation .W64) : Directive := .instr ⟨.W64, op⟩
 
@@ -257,7 +268,13 @@ def finish (name : String) (result : NativeType) (s : BuildState) : Function :=
 
 def function (name : String) (result : NativeType) (action : Build Slot) : Except String Function := do
   let (_, s) ← (do load .X0 (← action) : Build Unit).run { name }
-  return finish name result s
+  CodeLayout.verify Function.code (finish name result s)
+
+theorem function_layout {name : String} {ty : NativeType} {action : Build Slot} {f : Function}
+    (h : function name ty action = .ok f) : CodeLayout.Checked f.code := by
+  unfold function at h
+  obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok h
+  exact (CodeLayout.verify_ok.mp out).2
 
 end Build
 end LeanGen.AArch64

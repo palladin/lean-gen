@@ -355,16 +355,33 @@ private def interpret : CdeTop.Link.Bind target := fun _ defn p =>
 abbrev top := CdeTop.Link.top target variables @interpret
 abbrev Proc := top.Proc
 
-/-- Link the generated procedure bodies in definition order. -/
+private def compileEntries (entries : Array (CdeTop.Entry top.Symbol)) : Except String AArch64.Module :=
+  AArch64.CodeLayout.verify AArch64.Module.program (entries.map (·.symbol.value.function))
+
+/-- Link the generated procedure bodies in definition order and validate the
+whole image, including collisions between labels in different procedures. -/
 def compileModule {α : Type} (program : top.Module α) [CdeTop.CheckExport top α] :
     Except String AArch64.Module := do
   let (_, entries) ← program.link
-  return entries.map (·.symbol.value.function)
+  compileEntries entries
 
 /-- Compile a uniform standalone kernel through the ordinary named-module linker. -/
 def compileKernel {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
     (kernel : CdeTop.Kernel ps r) : Except String AArch64.Module :=
   compileModule (kernel.define name top)
+
+/-- Every successfully compiled module admits a Kraken layout, both alone
+and with the runtime entries used for concrete execution. -/
+theorem compileModule_layout {α : Type} {m : top.Module α} [CdeTop.CheckExport top α]
+    {fs : AArch64.Module} (compiled : compileModule m = .ok fs) :
+    AArch64.CodeLayout.Checked fs.program := by
+  obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok compiled
+  exact (AArch64.CodeLayout.verify_ok.mp out).2
+
+theorem compileKernel_layout {ps : List CdeTop.Param} {r : Cde.Scalar} {name : String}
+    {p : CdeTop.Kernel ps r} {fs : AArch64.Module} (compiled : compileKernel name p = .ok fs) :
+    AArch64.CodeLayout.Checked fs.program :=
+  compileModule_layout compiled
 
 private theorem symbol_of_compileModule_define {ps : List CdeTop.Param} {r : Cde.Scalar}
     {name : String} {proc : Proc ps r} {program : AArch64.Module}
@@ -379,8 +396,8 @@ private theorem symbol_of_compileModule_define {ps : List CdeTop.Param} {r : Cde
   cases exports
   obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok checked
   cases out
-  cases result
-  exact ⟨sym, bound, by simp⟩
+  have eq := (AArch64.CodeLayout.verify_ok.mp result).1
+  exact ⟨sym, bound, by rw [← eq]; simp⟩
 
 /-- Successful code generation checks the standalone name and lexical body. -/
 theorem validate_of_compileKernel {ps : List CdeTop.Param} {r : Cde.Scalar} {name : String}
@@ -418,7 +435,9 @@ theorem compileKernel_of_leaf {ps : List CdeTop.Param} {r : Cde.Scalar} {name : 
   simp only [bind, Except.bind, pure, Except.pure]
   dsimp only [CdeTop.CheckExport.check]
   rw [ite_eq_left registered]
-  simp [pure, Except.pure, value]
+  simp [pure, Except.pure, value, compileEntries]
+  exact AArch64.CodeLayout.verify_ok.mpr ⟨rfl, by simpa [AArch64.Module.program] using
+    (AArch64.Leaf.of_selected selected).2⟩
 
 /-- The operations beneath the named linker. A kernel's derivation can be
 instantiated here without replaying the source or inspecting native output. -/
@@ -449,8 +468,7 @@ theorem entries_of_compileModule {α : Type} (m : top.Module α) [CdeTop.CheckEx
   obtain ⟨⟨v,all⟩,built,result⟩ := CdeTop.exists_of_bind_eq_ok linked
   obtain ⟨_,_,eq⟩ := CdeTop.exists_of_bind_eq_ok result
   cases eq
-  cases out
-  exact ⟨_,_,built,rfl⟩
+  exact ⟨_, _, built, (AArch64.CodeLayout.verify_ok.mp out).1.symm⟩
 
 /-- The selected function comes from the same validated open body, either
 by the unary selector or by running the general instruction builder. -/
@@ -480,14 +498,7 @@ theorem bound_open {scope : List CdeTop.Prototype} {ps : List CdeTop.Param} {r :
     have eq : f = callee sym.value := congrArg Symbol.function (Except.ok.inj impl)
     refine ⟨?_, .inl (congrArg some eq)⟩
     rw [← eq]
-    unfold AArch64.leaf? at h
-    split at h
-    · rename_i defn name' e key
-      obtain ⟨rfl,_,_,_⟩ := CdeTop.Link.Definition.mk.inj key
-      obtain ⟨_,_,made⟩ := Option.bind_eq_some_iff.mp h
-      cases made
-      rfl
-    · contradiction
+    exact (AArch64.Leaf.selected_code h).2.2.1
   | none =>
     rw [h] at impl
     have project := CdeTop.Link.lower_open (C := target) (vars := variables)
@@ -500,7 +511,7 @@ theorem bound_open {scope : List CdeTop.Prototype} {ps : List CdeTop.Param} {r :
     refine ⟨?_,.inr (built.trans (congrArg Except.ok eq))⟩
     unfold Build.function at built
     obtain ⟨⟨_,_⟩,_,result⟩ := CdeTop.exists_of_bind_eq_ok built
-    rw [← eq,← Except.ok.inj result]
+    rw [← eq, ← (AArch64.CodeLayout.verify_ok.mp result).1]
     rfl
 
 /-- When the single-register selector declines a body, the linker returns
@@ -533,6 +544,12 @@ def compileMutArray {k r : Cde.Scalar} (name : String) (p : CdeTop.MutArrayKerne
     let t := Cde.Ty.array (.param 0) (.scalar k)
     result (p.body emitter (n := .param 0) (σ := .local t .closed) (.here ⟨pure ptr⟩)).run
 
+theorem compileMutArray_layout {k r : Cde.Scalar} {name : String}
+    {p : CdeTop.MutArrayKernel k r} {f : AArch64.Function}
+    (compiled : compileMutArray name p = .ok f) : AArch64.CodeLayout.Checked f.code := by
+  obtain ⟨_, _, built⟩ := CdeTop.exists_of_bind_eq_ok compiled
+  exact Build.function_layout built
+
 def ppModule {α : Type} (program : top.Module α) [CdeTop.CheckExport top α] : IO String := do
   IO.ofExcept (← IO.ofExcept (compileModule program)).render
 
@@ -543,6 +560,6 @@ def ppProc {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String) (p : top.Pr
 def moduleEntry {ps : List CdeTop.Param} {r : Cde.Scalar} (program : top.Module (CdeTop.Ref top ps r)) :
     Except String (String × AArch64.Module) := do
   let (f, entries) ← program.link
-  return (f.name, entries.map (·.symbol.value.function))
+  return (f.name, ← compileEntries entries)
 
 end LeanGen.KrakenCde

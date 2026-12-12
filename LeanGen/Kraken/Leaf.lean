@@ -22,10 +22,40 @@ def Leaf.unary : Term → Option Program
     return (← Leaf.unary arg) ++ (← Leaf.unary body)
   | _ => failure
 
-def leaf? (d : Definition) : Option Function := do
+def Leaf.candidate? (d : Definition) : Option Function := do
   let ⟨name, [.base .u64], .u64, .app (.op "argBase") (.app (.op "body") (.app (.op "ret") e))⟩ := d
     | failure
   let code := .label name :: (← Leaf.unary e) ++ [instr (.RET .X30)]
   return ⟨name, ⟨#[.scalar .u64], .scalar .u64⟩, code, #[]⟩
+
+/-- A selected leaf can be emitted as a standalone function. Check the
+final size after inlining, which can duplicate a callee's instructions. -/
+def leaf? (d : Definition) : Option Function :=
+  (Leaf.candidate? d).filter fun f => (CodeLayout.check f.code).isOk
+
+theorem Leaf.of_selected {d : Definition} {f : Function} (h : leaf? d = some f) :
+    candidate? d = some f ∧ CodeLayout.Checked f.code := by
+  obtain ⟨chosen, checked⟩ := Option.filter_eq_some_iff.mp h
+  refine ⟨chosen, CodeLayout.check_ok.mp ?_⟩
+  cases h : CodeLayout.check f.code with
+  | error msg => rw [h] at checked; contradiction
+  | ok u => cases u; rfl
+
+/-- Recover the entry label, signature and instructions from a successful
+selection without exposing the layout check to the execution proof. -/
+theorem Leaf.selected_code {name : String} {ps : List CdeTop.Param} {k : Cde.Scalar}
+    {t : Term} {f : Function} (h : leaf? ⟨name, ps, k, t⟩ = some f) :
+    ps = [.base .u64] ∧ k = .u64 ∧ f.name = name ∧ ∃ e code,
+      t = .app (.op "argBase") (.app (.op "body") (.app (.op "ret") e)) ∧
+      unary e = some code ∧ f.code = .label name :: (code ++ [instr (.RET .X30)]) := by
+  have chosen := (of_selected h).1
+  unfold candidate? at chosen
+  split at chosen
+  · rename_i defn name' e eq
+    obtain ⟨rfl, rfl, rfl, rfl⟩ := Definition.mk.inj eq
+    obtain ⟨code, compiled, built⟩ := Option.bind_eq_some_iff.mp chosen
+    obtain rfl := Option.some.inj built
+    exact ⟨rfl, rfl, rfl, _, code, rfl, compiled, rfl⟩
+  · contradiction
 
 end LeanGen.AArch64

@@ -12,17 +12,13 @@ def machine (regs : Reg64s := {}) (memory : DataMem := ∅) (stackBytes : Nat :=
   { regs := { regs with SP := 0x100000 }
     dmem := Mem.storeBytes memory (.ofNat 64 (0x100000 - stackBytes)) (List.replicate stackBytes 0) }
 
-private def externals : Program :=
-  ["abort", "lean_gen_cast", "lean_gen_f32", "lean_gen_f64"].flatMap fun name =>
-    [.label name, instr (.RET .X30)]
-
 /-- Step the linked module with one shared fuel budget. The stop address is
 outside the program so recursive branches never masquerade as returns. -/
 def Module.execute (fs : Module) (entry : String) (data : MachineData) (fuel : Nat) :
     Except String MachineData := do
   fs.check
   unless fs.any (·.name == entry) do throw s!"Unknown procedure '{entry}'"
-  let p := fs.program ++ externals
+  let p := fs.program ++ runtimeStubs
   let exe := Program.fakeLayout p
   let labels := exe.labels
   let some pc := labels.label? entry | throw "Missing entry point"

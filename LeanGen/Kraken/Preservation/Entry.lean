@@ -24,7 +24,7 @@ theorem function_ok {name : String} {ty : NativeType} {a : Build Slot} {f : Func
   unfold function at h
   obtain ⟨⟨_, final⟩, run, eq⟩ := CdeTop.exists_of_bind_eq_ok h
   obtain ⟨v, mid, hv, hl⟩ := bind_ok (a := a) (b := load .X0) run
-  exact ⟨v, mid, final, hv, hl, (Except.ok.inj eq).symm⟩
+  exact ⟨v, mid, final, hv, hl, (CodeLayout.verify_ok.mp eq).1.symm⟩
 end Build
 
 namespace Preservation

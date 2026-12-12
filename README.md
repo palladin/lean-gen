@@ -56,9 +56,13 @@ Two more theorems extend this agreement to writable arrays and named procedures.
   Calls to earlier definitions may be inlined or use a branch and return.
   Read-only arguments may share storage.
 
-Both proofs use the same assumptions about valid calls, stack space, program
-layout and runtime helpers. The native tests also exercise assembly printing,
-linking and execution on hardware.
+All three compilers [check the layout](LeanGen/Kraken/Layout.lean).
+Successful compilation proves that labels are unique and the program fits
+in the 64-bit address space, including the external entries added by
+`Module.execute`. For code without calls to the numeric helpers, the
+[image theorems](LeanGen/Kraken/LayoutPreservation.lean) give agreement
+at the runner’s actual addresses for every valid call with enough stack.
+They use Kraken’s unbounded execution semantics.
 
 ## Examples
 

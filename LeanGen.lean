@@ -7,4 +7,5 @@ import LeanGen.Kraken.LeafCorrectness
 import LeanGen.Kraken.KernelPreservation
 import LeanGen.Kraken.MutArrayPreservation
 import LeanGen.Kraken.ModulePreservation
+import LeanGen.Kraken.LayoutPreservation
 import LeanGen.Examples
