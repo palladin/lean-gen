@@ -13,18 +13,18 @@ open LeanGen LeanGen.AArch64
 -- The proof applies to arbitrary signatures and kernels without a per-kernel
 -- simulation premise or a selection hypothesis.
 example {ps : List CdeTop.Param} {r : Cde.Scalar} {name : String} {fs : AArch64.Module}
-    (p : CdeTop.Kernel ps r) (compiled : KrakenCde.compileKernel name p = .ok fs) :
+    (p : CdeTop.Kernel ps r) (compiled : AArch64Cde.compileKernel name p = .ok fs) :
     Preservation.Agrees (ps := ps) (k := r) name fs (Semantics.evalKernel p) :=
   compileKernel_correct p compiled
 
 -- The two writes go through a retargeted pointer to a pointer. Check that the
 -- general theorem composes with the ordinary Lean result for all input pairs.
-example : ∃ fs, KrakenCde.compileKernel "retarget" Examples.Memory.Kernel.retargetProc = .ok fs ∧
+example : ∃ fs, AArch64Cde.compileKernel "retarget" Examples.Memory.Kernel.retargetProc = .ok fs ∧
     Preservation.Agrees (ps := [.base .u32, .base .u32]) (k := .u64) "retarget" fs
       (fun ab => .ok (ab.1.toUInt64 * 4294967296 + ab.2.toUInt64)) := by
-  have success : (KrakenCde.compileKernel "retarget" Examples.Memory.Kernel.retargetProc).isOk := by
+  have success : (AArch64Cde.compileKernel "retarget" Examples.Memory.Kernel.retargetProc).isOk := by
     rfl'
-  cases h : KrakenCde.compileKernel "retarget" Examples.Memory.Kernel.retargetProc with
+  cases h : AArch64Cde.compileKernel "retarget" Examples.Memory.Kernel.retargetProc with
   | error msg => rw [h] at success; contradiction
   | ok fs =>
     refine ⟨fs,rfl, compileKernel_spec Examples.Memory.Kernel.retargetProc
@@ -33,12 +33,12 @@ example : ∃ fs, KrakenCde.compileKernel "retarget" Examples.Memory.Kernel.reta
     rfl
 
 -- The in-place compiler returns a count and updates exactly the input array.
-private theorem squareInPlace_agrees : ∃ f, KrakenCde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace = .ok f ∧
+private theorem squareInPlace_agrees : ∃ f, AArch64Cde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace = .ok f ∧
     MutArrayAgrees .u32 .u64 "square_in_place" f (fun xs =>
       .ok ((Examples.Memory.Spec.squareInPlace xs).1.toUInt64, (Examples.Memory.Spec.squareInPlace xs).2)) := by
-  have success : (KrakenCde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace).isOk := by
+  have success : (AArch64Cde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace).isOk := by
     rfl'
-  cases h : KrakenCde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace with
+  cases h : AArch64Cde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace with
   | error msg => rw [h] at success; contradiction
   | ok f =>
     exact ⟨f,rfl, compileMutArray_spec Examples.Memory.Kernel.squareInPlace
@@ -48,7 +48,7 @@ private theorem squareInPlace_agrees : ∃ f, KrakenCde.compileMutArray "square_
 -- The returned machine state contains both the result and the caller's
 -- updated buffer, for every input and every sufficient fuel budget.
 open Std.ExtHashMap Examples.Memory in
-example : ∃ f, KrakenCde.compileMutArray "square_in_place" Kernel.squareInPlace = .ok f ∧
+example : ∃ f, AArch64Cde.compileMutArray "square_in_place" Kernel.squareInPlace = .ok f ∧
     ∃ bytes, ∀ (xs : Array UInt32) (d : MachineData) (rest : DataMem),
       let addr := d.regs.X1.toBitVec
       d.regs.X0.toNat = xs.size → xs.size * 4 ≤ 2^64 →
@@ -105,12 +105,12 @@ private def readFirst : CdeTop.Kernel [.array .u64] .u64 := .of fun C =>
 
 -- The entry can branch to abort. The compiler supplies the layout and the
 -- runner supplies the abort label, so no additional runtime proof is needed.
-example : ∃ (fs : AArch64.Module) (h : KrakenCde.compileKernel "read_first" readFirst = .ok fs),
+example : ∃ (fs : AArch64.Module) (h : AArch64Cde.compileKernel "read_first" readFirst = .ok fs),
     instr (.BL (.label "abort")) ∈ fs.program ∧
     ∃ bytes, Preservation.RunsKernel (ps := [.array .u64]) (k := .u64)
-      (KrakenCde.compileKernel_layout h).runnerImage bytes 0 (Semantics.evalKernel readFirst) := by
+      (AArch64Cde.compileKernel_layout h).runnerImage bytes 0 (Semantics.evalKernel readFirst) := by
   letI : BEq Directive := instBEqOfDecidableEq
-  have checked : (KrakenCde.compileKernel "read_first" readFirst >>= fun fs =>
+  have checked : (AArch64Cde.compileKernel "read_first" readFirst >>= fun fs =>
       pure (decide (instr (.BL (.label "abort")) ∈ fs.program))) =
       .ok true := by rfl'
   obtain ⟨fs, h, hit⟩ := CdeTop.exists_of_bind_eq_ok checked
@@ -142,7 +142,7 @@ private def doubleBytes : CdeTop.MutArrayKernel .u8 .u64 := .argMutArray fun C {
   }
 
 private def checkBytes (xs expected : List UInt8) : Except String Bool := do
-  let f ← KrakenCde.compileMutArray "double_bytes" doubleBytes
+  let f ← AArch64Cde.compileMutArray "double_bytes" doubleBytes
   let start := machine { X0 := xs.length.toUInt64, X1 := 0x101 } ((17 :: xs ++ [42]).At 0x100)
   let final ← Module.execute #[f] "double_bytes" start 700
   return final.regs.X0 == xs.length.toUInt64 &&
@@ -155,7 +155,7 @@ private def nested : CdeTop.Kernel [.base .u64] .u64 := .of fun C =>
   C.argBase "x" fun x =>
     C.procBody <| cde { return (x * x + 4095) * (x * x + 4095) + 1 }
 
-example : ∃ fs, KrakenCde.compileKernel "nested" nested = .ok fs ∧
+example : ∃ fs, AArch64Cde.compileKernel "nested" nested = .ok fs ∧
     Leaf.Agrees fs.program "nested" (Semantics.evalKernel nested) := by
   obtain ⟨fs, compiled, _, agrees⟩ :=
     Leaf.kernel_correct nested "nested" (by constructor <;> rfl')
@@ -171,7 +171,7 @@ example : ¬ Leaf.Selected "shifted" (shifted 4096) := by
 end
 
 private def sum (n : UInt64) (xs : List UInt64) : Except String UInt64 := do
-  let p ← KrakenCde.compileKernel "sum_squares" (Examples.Strymonas.Benchmarks.Kernel.sumOfSquaresProc 0)
+  let p ← AArch64Cde.compileKernel "sum_squares" (Examples.Strymonas.Benchmarks.Kernel.sumOfSquaresProc 0)
   let memory := (xs.flatMap UInt64.toBytes).At (w := 64) 0x100
   let s ← p.execute "sum_squares" (machine { X0 := n, X1 := 0x100 } memory) 300
   unless s.regs.SP == 0x100000 && s.regs.X29 == 0 do throw "Stack frame was not restored"
@@ -182,10 +182,10 @@ private def sum (n : UInt64) (xs : List UInt64) : Except String UInt64 := do
 #guard sum 1 [] matches .error _
 
 private def quotient (a b : UInt64) : Option UInt64 := do
-  let C := KrakenCde.top
+  let C := AArch64Cde.top
   let proc := C.argBase (k := .i8) "a" fun x => C.argBase "b" fun y =>
     C.procBody (C.ret (C.div x y))
-  let p ← (KrakenCde.compileModule (C.define "quotient" proc)).toOption
+  let p ← (AArch64Cde.compileModule (C.define "quotient" proc)).toOption
   let s ← (p.execute "quotient" (machine { X0 := a, X1 := b }) 40).toOption
   return s.regs.X0
 
@@ -195,7 +195,7 @@ private def quotient (a b : UInt64) : Option UInt64 := do
 
 -- Observe both the scalar return and the caller's storage after a writable call.
 #guard (do
-  let f ← KrakenCde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace
+  let f ← AArch64Cde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace
   let xs : Array UInt32 := #[3, 0xffffffff, 65536]
   let start := machine { X0 := 3, X1 := 0x100 } ((xs.toList.flatMap UInt32.toBytes).At 0x100)
   let final ← Module.execute #[f] "square_in_place" start 300
@@ -206,8 +206,8 @@ private def quotient (a b : UInt64) : Option UInt64 := do
 
 -- Exercise external arithmetic, conversion and the shared call/return protocol.
 #guard (do
-  let f ← KrakenCde.compileArrays .i16 .f32 .u64 "sum_levels"
-    (Examples.MixedScalars.Kernel.sumLevels KrakenCde.backend)
+  let f ← AArch64Cde.compileArrays .i16 .f32 .u64 "sum_levels"
+    (Examples.MixedScalars.Kernel.sumLevels AArch64Cde.backend)
   let memory := Mem.storeInt (Mem.storeInt (w := 64) ∅ 0x100 2 7) 0x200 4 0x3f000000
   let start := machine { X0 := 1, X1 := 0x100, X2 := 1, X3 := 0x200 } memory
   let final ← Module.execute #[f] "sum_levels" start 500
@@ -247,14 +247,14 @@ private def mixedSpec (x : Float) : Float :=
 private theorem mixed_correct (x : Float) :
     Semantics.evalKernel mixed x = .ok (mixedSpec x) := by rfl
 
-example : ∃ fs, KrakenCde.compileKernel "mixed" mixed = .ok fs ∧
+example : ∃ fs, AArch64Cde.compileKernel "mixed" mixed = .ok fs ∧
     ∃ bytes, ∀ (x : Float) (d : MachineData) (rest : DataMem),
       d.regs.X0 = x.toBits → Runner.Ready bytes (Eq rest) d →
       ∃ final, Finishes (fs.execute "mixed" d) (.ok final) ∧
         Runner.Restores bytes (Eq rest) d final ∧
         Float.ofBits final.regs.X0 = mixedSpec x := by
-  have success : (KrakenCde.compileKernel "mixed" mixed).isOk := by rfl'
-  cases compiled : KrakenCde.compileKernel "mixed" mixed with
+  have success : (AArch64Cde.compileKernel "mixed" mixed).isOk := by rfl'
+  cases compiled : AArch64Cde.compileKernel "mixed" mixed with
   | error msg => rw [compiled] at success; contradiction
   | ok fs =>
     obtain ⟨bytes, _, _, proof⟩ := compileKernel_execute_correct mixed compiled
@@ -272,7 +272,7 @@ example : ∃ fs, KrakenCde.compileKernel "mixed" mixed = .ok fs ∧
     exact ⟨final, done, saved, value⟩
 
 #guard (do
-  let fs ← KrakenCde.compileKernel "mixed" mixed
+  let fs ← AArch64Cde.compileKernel "mixed" mixed
   let final ← fs.execute "mixed" (machine { X0 := (1.5 : Float).toBits }) 200
   let helpers := ["lean_gen_cast", "lean_gen_f32", "lean_gen_f64"]
   return helpers.all (fun name => fs.program.contains (instr (.BL (.label name)))) &&
@@ -284,33 +284,103 @@ private def narrow (C : CdeTop) : C.Module (CdeTop.Ref C [.base .i8] .u16) := do
   C.define "forward" <| C.argBase "x" fun x => C.procBody (C.ret (widen x))
 
 #guard (do
-  let p ← KrakenCde.compileModule (narrow KrakenCde.top)
+  let p ← AArch64Cde.compileModule (narrow AArch64Cde.top)
   let s ← p.execute "forward" (machine { X0 := 0xff }) 100
   return s.regs.X0 == 65535 && !(Module.check (p.extract 1 2)).isOk && !(Module.check (p ++ p)).isOk
   ).toOption == some true
 
 #guard !(Build.function "too_large" .ptr (Build.alloc .flag 32769)).isOk
 
+/-- 4096 fits a System V LEA displacement, beyond the immediate range of
+the AArch64 leaf selector. The two targets make independent decisions. -/
+private def add4096 : CdeTop.Kernel [.base .u64] .u64 := .of fun C =>
+  C.argBase "x" fun x => C.procBody (C.ret (C.add x (C.lit 4096)))
+
+#guard (do
+  let fs ← X64Cde.compileKernel "inc4096" add4096
+  return X64.Module.plan fs matches #[.label "inc4096", .offset .arg0 .arg0 4096, .ret]
+  ).toOption == some true
+
+#guard (AArch64.leaf? ⟨"inc4096", [.base .u64], .u64, (add4096 AArch64Cde.top).describe {}⟩).isNone
+#guard !(X64.Build.function "too_large" .ptr (X64.Build.alloc .flag 32769)).isOk
+
+private def checkX64 (fs : X64.Module) (input : X64.Call) (expected : X64.Outcome) :
+    IO Unit := do
+  let actual ← X64.execute fs input
+  unless actual == expected do
+    throw <| IO.userError s!"Kraken x86-64 {input.entry} returned {repr actual}, expected {repr expected}"
+
+/-- Exercise the x86-64 model on every host, including the numeric call boundary
+and both non-returning outcomes. The runner checks the saved registers and stack. -/
+private def checkX64Model : IO Unit := do
+  let C := X64Cde.top
+  let inc ← IO.ofExcept (X64Cde.compileKernel "inc4096" add4096)
+  -- LEA, MOV, RET. Landing on the return address consumes no extra fuel.
+  let call : X64.Call := { entry := "inc4096", args := #[0xffffffffffffffff] }
+  checkX64 inc { call with fuel := 2 } .outOfFuel
+  checkX64 inc { call with fuel := 3 } (.returned 4095 #[])
+  checkX64 inc call (.returned 4095 #[])
+  let cast ← IO.ofExcept (X64Cde.compileModule (narrow C))
+  checkX64 cast { entry := "forward", args := #[0xff] } (.returned 65535 #[])
+  unless !(X64.Module.check (cast.extract 1 2)).isOk && !(X64.Module.check (cast ++ cast)).isOk do
+    throw <| IO.userError "x86-64 accepted a missing dependency or duplicate export"
+  let loop ← IO.ofExcept (X64Cde.compileModule (Examples.Procedures.procedures C))
+  let xs : List UInt64 := [0, 3, 5, 0xffffffffffffffff]
+  let bytes := (xs.flatMap UInt64.toBytes).toArray
+  let input : X64.Call :=
+    { entry := "sum_of_squares", args := #[xs.length.toUInt64, X64.bufferBase], bytes }
+  checkX64 loop input (.returned (Examples.Procedures.Spec.sumOfSquares xs) bytes)
+  checkX64 loop { input with fuel := 0 } .outOfFuel
+  let first ← IO.ofExcept (X64Cde.compileKernel "read_first" readFirst)
+  checkX64 first { entry := "read_first", args := #[0, 0] } .aborted
+  let f ← IO.ofExcept (X64Cde.compileMutArray "double_bytes" doubleBytes)
+  checkX64 #[f] {
+    entry := "double_bytes", args := #[3, X64.bufferBase + 1], bytes := #[17, 128, 255, 7, 42]
+  } (.returned 3 #[17, 0, 254, 14, 42])
+  let fp ← IO.ofExcept (X64Cde.compileKernel "mixed" mixed)
+  checkX64 fp { entry := "mixed", args := #[(1.5 : Float).toBits] }
+    (.returned (mixedSpec 1.5).toBits #[])
+  let proc := C.argBase (k := .i64) "a" fun x => C.argBase "b" fun y =>
+    C.procBody (C.ret (C.div x y))
+  let div ← IO.ofExcept (X64Cde.compileModule (C.define "quotient" proc))
+  for (x, y) in ([(-7, 2), (7, -2), (Int64.minValue, -1), (Int64.minValue, 0)] :
+      List (Int64 × Int64)) do
+    checkX64 div { entry := "quotient", args := #[x.toUInt64, y.toUInt64] }
+      (.returned (x / y).toUInt64 #[])
+
+#guard NativeTarget.parse "x86_64" matches .ok .x86_64
+#guard NativeTarget.parse "aarch64" matches .ok .aarch64
+#guard NativeTarget.parse "unknown" matches .error _
+
+private def malformed (d : X64.Step) : X64.Module :=
+  #[⟨"broken", ⟨#[], .scalar .u64⟩, [.label "broken", d, .ret], #[]⟩]
+
+#guard ((malformed (.jump "unknown")).check) matches .error _
+#guard ((malformed (.label "broken")).check) matches .error _
+#guard ((malformed (.call "unknown" 0)).check) matches .error _
+
 /-- Verify a Kraken printer/parser round trip and link an example
 whose hosted entry point is supplied by the kernel itself. -/
 def checkExecutable : IO Unit := do
-  let examples ← IO.ofExcept Examples.compileModule
+  checkX64Model
+  let examples : AArch64.Module ← IO.ofExcept (Examples.compileModule AArch64.generator)
   IO.ofExcept examples.check
   for f in examples do
     unless (← Kraken.AArch64.Parser.parse (Kraken.AArch64.print f.code)) == f.code do
       throw <| IO.userError s!"Kraken print/parse mismatch in {f.name}"
-  let C := KrakenCde.top
+  let target ← IO.ofExcept NativeTarget.host
+  let C := target.compiler.top
   let program := do
     let square ← C.define "square" (Examples.Procedures.Kernel.square C)
     C.define "main" (C.procBody (C.ret (C.cast .i32 (square (C.lit 7)))))
-  let fs ← IO.ofExcept (KrakenCde.compileModule program)
+  let fs ← IO.ofExcept (target.compiler.compileModule program)
   IO.FS.withTempDir fun dir => do
     let source := dir / "kernel.s"
     let exe := dir / "kernel"
-    fs.writeAssembly source
+    target.writeAssembly fs source
     let out ← IO.Process.output { cmd := "cc", args := #[source.toString, "-o", exe.toString] }
     unless out.exitCode == 0 do throw (IO.userError out.stderr)
     let out ← IO.Process.output {cmd := exe.toString}
-    unless out.exitCode == 49 do throw (IO.userError s!"AArch64 main returned {out.exitCode}")
+    unless out.exitCode == 49 do throw (IO.userError s!"{target} main returned {out.exitCode}")
 
 end LeanGenTests.KrakenModel

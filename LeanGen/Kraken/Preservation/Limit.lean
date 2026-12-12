@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -93,7 +93,7 @@ theorem Evaluates.fits (mul : Bool) (a : Operand g s w i x) (b : Operand g s w j
     cases a' <;> cases b' <;> rfl
   · simp only [Preservation.fits, value, ↓reduceIte]
     rw [← mul_fits]
-    have zero : Build.literal .size 0 = pure (.literal 0) := by simp [Build.literal, NativeType.bytes]
+    have zero : Build.literal .size 0 = pure (.literal 0) := by simp [Build.literal, LeanGen.Native.NativeType.bytes]
     simp only [zero, pure_bind]
     have lit : Operand g s w (.literal 0) 0 := ⟨trivial, trivial, .lit (by decide)⟩
     refine (Evaluates.cmp .EQ b lit (cmp_eq _ _ _)).let_ (Forward.cmp ..)

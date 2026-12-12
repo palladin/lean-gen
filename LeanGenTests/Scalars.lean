@@ -109,7 +109,7 @@ private def checkConversion (directory : System.FilePath) (runner : NativeCall.R
     | .f32 => "f32"
     | .f64 => "f64"
   let name := s!"cast_{kindName src}_to_{kindName dst}"
-  let compiled ← NativeCall.compileArray directory runner src dst #[(name, convertLast src dst KrakenCde.backend)]
+  let compiled ← NativeCall.compileArray directory runner src dst #[(name, convertLast src dst runner.compiler.backend)]
   let test : Differential (List src.denote) Nat (NativeCall.ArrayArgs src.denote) dst.denote := {
     spec := fun xs => xs.getLast? |>.map (src.convert dst) |>.getD (dst.ofBits 0) |> observe dst
     adapter := ⟨NativeCall.ArrayArgs.ofList 0, Except.ok ∘ observe dst⟩
@@ -120,9 +120,9 @@ private def checkConversion (directory : System.FilePath) (runner : NativeCall.R
 private def targets : List Cde.Scalar :=
   [.u8, .u16, .u32, .u64, .i8, .i16, .i32, .i64, .f32, .f64]
 
-private structure Case (k : Cde.Scalar) where
+private structure Case (g : Native.Generator) (k : Cde.Scalar) where
   name : String
-  kernel : KrakenCde.ArrayArg 0 (.scalar k) → KrakenCde.backend.Stm .closed (.scalar k)
+  kernel : g.ArrayArg 0 (.scalar k) → g.backend.Stm .closed (.scalar k)
   spec : List k.denote → k.denote
   bits : k.denote → Nat
 
@@ -132,8 +132,8 @@ private def checkFamily (directory : System.FilePath) (runner : NativeCall.Runne
     [BEq k.denote] [LT k.denote] [DecidableLT k.denote] [Repr k.denote] : IO Nat := do
   let _ : Plausible.Arbitrary (List k.denote) := ⟨Plausible.Gen.listOf (scalarGen k)⟩
   let _ : Plausible.Shrinkable k.denote := shrinkScalar k
-  let C := KrakenCde.backend
-  let cases : Array (Case k) := #[
+  let C := runner.compiler.backend
+  let cases : Array (Case runner.compiler k) := #[
     ⟨"identity_bits", lastValue C, (·.getLast?.getD 0), k.toBits⟩,
     ⟨"self_compare", selfCompare C, fun xs =>
       xs.getLast? |>.map (fun x => if x == x then 1 else 0) |>.getD 0, k.toBits⟩,
@@ -147,7 +147,7 @@ private def checkFamily (directory : System.FilePath) (runner : NativeCall.Runne
       fun xs => xs.getLast? |>.map (fun x => (1 + x) * (1 - x) - 1) |>.getD 0, observe k⟩
   let sample := edges k
   let constants := sample.toArray.zipIdx |>.map fun (x, i) =>
-    (s!"literal_{i}", fun _ : KrakenCde.ArrayArg 0 (.scalar k) => C.ret (C.lit x))
+    (s!"literal_{i}", fun _ : runner.compiler.ArrayArg 0 (.scalar k) => C.ret (C.lit x))
   let kernels := cases |>.map fun c => (c.name, c.kernel)
   let compiled ← NativeCall.compileArray directory runner k k (kernels ++ constants)
   let args := constants.zipIdx |>.map fun (_, i) => NativeCall.ArrayArgs.ofList (cases.size + i) []
@@ -177,7 +177,7 @@ private def checkMixed (directory : System.FilePath) (runner : NativeCall.Runner
   let _ : Plausible.Shrinkable Int16 := shrinkScalar .i16
   let _ : Plausible.Shrinkable Float32 := shrinkScalar .f32
   let compiled ← NativeCall.compileArrays directory runner .i16 .f32 .u64
-    #[("sum_levels", Examples.MixedScalars.Kernel.sumLevels KrakenCde.backend)]
+    #[("sum_levels", Examples.MixedScalars.Kernel.sumLevels runner.compiler.backend)]
   let test : Differential (List Int16 × List Float32) UInt64 _ UInt64 := {
     spec := fun (samples, gains) => Examples.MixedScalars.Spec.sumLevels samples gains
     adapter := ⟨NativeCall.PairArgs.ofLists 0, .ok⟩
@@ -199,7 +199,7 @@ example : ((Semantics.runProc "wide_product" wideProduct).map (fun f => (f 0, f 
     .ok (.ok 2, .ok 3) := by rfl'
 
 private def checkWideProduct (directory : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
-  let proc := wideProduct KrakenCde.top
+  let proc := wideProduct runner.compiler.top
   let compiled ← NativeCall.compileProc directory runner "wide_product" proc
   unless (← compiled.invokeMany #[0, 1]) == #[2, 3] do
     throw (IO.userError s!"Incorrect UInt32 product ({runner.name})")

@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -96,7 +96,7 @@ theorem Expression.modConst {a : (Semantics.kernelOperations env).Exp σ .u32}
   have code : expressionAction (kernelOperations.modConst b d hd) = expressionAction b >>= act := by
     change (do
       Build.bin (.scalar .u32) .urem (← expressionAction b) (← Build.literal (.scalar .u32) d.toNat) : Build Slot) = _
-    have fit : d.toNat < 2 ^ ((NativeType.scalar .u32).bytes * 8) := d.toNat_lt_size
+    have fit : d.toNat < 2 ^ ((LeanGen.Native.NativeType.scalar .u32).bytes * 8) := d.toNat_lt_size
     simp [Build.literal, fit, act]
   refine Expression.unary da e (· % d) act (fun _ => rfl) code (fun _ => Forward.bin ..) ?_
   intro g s w i z x ctx input val

@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -24,7 +24,7 @@ theorem byValue_or_array (base : Cde.IsBase t) : Cde.ByValue t ∨ ∃ n l, t = 
   | _ => exact .inl inferInstance
 
 theorem read_value [h : Cde.ByValue t] (p : Slot) :
-    KrakenCde.read t p = Build.read (nativeType t) p := by cases h <;> rfl
+    AArch64Cde.read t p = Build.read (nativeType t) p := by cases h <;> rfl
 
 theorem Resident.contents (res : Resident env g w (.array dim t) xs off) :
     Contents env g w (.array dim t) xs (g.c.address off) :=
@@ -32,7 +32,7 @@ theorem Resident.contents (res : Resident env g w (.array dim t) xs off) :
 
 theorem Resident.read (ctx : Scope g R s) (res : Resident env g w t x off)
     (ptr : Operand g s w p (g.c.address off)) :
-    Evaluates g R s w st t (KrakenCde.read t p) (.ok x) := by
+    Evaluates g R s w st t (AArch64Cde.read t p) (.ok x) := by
   rcases byValue_or_array res.base with val | ⟨n,l,rfl⟩
   · rw [read_value]
     obtain ⟨bits, rep, enc⟩ := stored_value.mp res.stored
@@ -74,7 +74,7 @@ theorem Expression.load {path : Cde.Suffix r σ}
     (da : Derives R (.exp σ (.ptr t r)) a b) (e : Expression R a b) :
     Expression R (@(Semantics.kernelOperations env).load _ _ _ path a)
       (@kernelOperations.load _ _ _ path b) := by
-  refine Expression.of_eval (act := do KrakenCde.read t (← expressionAction b)) rfl ?_
+  refine Expression.of_eval (act := do AArch64Cde.read t (← expressionAction b)) rfl ?_
   intro g s w st ctx lev
   change Evaluates g R s w st t _ (do return (path.location (types := .ofEnv env) (← a st)).get st)
   refine (e.eval lev).bind (ctx.expr da) (fun _ => Forward.readAt ..) ?_

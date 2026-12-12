@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -41,7 +41,7 @@ theorem Contents.kept (a : Contents env g w (.array dim t) xs addr)
 theorem Contents.subscript (a : Contents env g w (.array dim t) xs addr)
     (ctx : Scope g R s) (i : Fin (dim.eval env))
     (ptr : Operand g s w p (addr + (i.val * extent env t).toUInt64)) :
-    Evaluates g R s w st t (KrakenCde.read t p) (.ok xs[i]) := by
+    Evaluates g R s w st t (AArch64Cde.read t p) (.ok xs[i]) := by
   rcases a with input | ⟨off,rfl,align,fits,owned,base,stored⟩
   · obtain ⟨k, rfl⟩ := input.buffer
     have bound : i.val < xs.toArray.size := by rw [Vector.size_toArray]; exact i.isLt
@@ -52,7 +52,7 @@ theorem Contents.subscript (a : Contents env g w (.array dim t) xs addr)
     refine Evaluates.make (raw := x) (show Raw env g (.scalar k) xs[i] x from ⟨ok,eq⟩) ?_
     intro u w1 e k' scope out z
     have eq : extent env (.scalar k) = k.width/8 := by
-      simp [extent, cellCount, leafType, nativeType, NativeType.bytes]
+      simp [extent, cellCount, leafType, nativeType, LeanGen.Native.NativeType.bytes]
     rw [eq] at ptr
     apply produces_read scope (ptr.keep e k').2.2 ok
     exact fetch_cell (k := k) cell
@@ -72,7 +72,7 @@ theorem Expression.arrayGet
   change (do
     let i ← expressionAction b
     let j ← expressionAction y
-    KrakenCde.read t (← KrakenCde.element t i j) : Build Slot).run s = _ at built
+    AArch64Cde.read t (← AArch64Cde.element t i j) : Build Slot).run s = _ at built
   obtain ⟨i,u,run,rest⟩ := Build.bind_ok built
   have e := ctx.expr da run
   have tail (j : Slot) := (Forward.element t i j).bind (Forward.readAt t)
@@ -84,7 +84,7 @@ theorem Expression.arrayGet
   have ptr : Operand g u w1 i addr := ⟨early,safe,read⟩
   have ev : Evaluates g R u w1 st t (do
       let j ← expressionAction y
-      KrakenCde.read t (← KrakenCde.element t i j)) (do return xs[← x st]) := by
+      AArch64Cde.read t (← AArch64Cde.element t i j)) (do return xs[← x st]) := by
     refine (right.eval lev).bind (ctx.expr dx) tail ?_
     intro m w2 j v idx f k fin num
     refine (Evaluates.element val.base (ptr.keep f k)

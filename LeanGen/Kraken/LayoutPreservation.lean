@@ -150,22 +150,22 @@ theorem CodeLayout.Checked.runtime (h : CodeLayout.Checked p) :
 /-- The standalone theorem at the runner's addresses with no external
 layout proof or runtime stack reservation. -/
 theorem compileKernel_image_correct (kernel : Kernel ps r)
-    (compiled : KrakenCde.compileKernel name kernel = .ok fs) :
-    let m := (KrakenCde.compileKernel_layout compiled).runnerImage
+    (compiled : AArch64Cde.compileKernel name kernel = .ok fs) :
+    let m := (AArch64Cde.compileKernel_layout compiled).runnerImage
     ∃ bytes, bytes ≤ 32784 ∧ bytes % 16 = 0 ∧ m.program[0]? = some (.label name) ∧
       RunsKernel (ps := ps) (k := r) m bytes 0 (Semantics.evalKernel kernel) := by
-  have valid := KrakenCde.compileKernel_layout compiled
+  have valid := AArch64Cde.compileKernel_layout compiled
   obtain ⟨bytes, bound, aligned, run⟩ := compileKernel_correct kernel compiled
   obtain ⟨label, invoke⟩ := run valid.runnerImage runtimeStubs rfl
   exact ⟨bytes, bound, aligned, label, invoke 0 valid.runtime⟩
 
 /-- The same placement for a borrowed array, including its final contents. -/
 theorem compileMutArray_image_correct {f : Function} (kernel : MutArrayKernel k r)
-    (compiled : KrakenCde.compileMutArray name kernel = .ok f) :
-    let m := (KrakenCde.compileMutArray_layout compiled).runnerImage
+    (compiled : AArch64Cde.compileMutArray name kernel = .ok f) :
+    let m := (AArch64Cde.compileMutArray_layout compiled).runnerImage
     ∃ bytes, bytes ≤ 32784 ∧ bytes % 16 = 0 ∧ m.program[0]? = some (.label name) ∧
       RunsMutArray k r m 0 bytes 0 (Semantics.runMutArray kernel) := by
-  have valid := KrakenCde.compileMutArray_layout compiled
+  have valid := AArch64Cde.compileMutArray_layout compiled
   obtain ⟨bytes, bound, aligned, run⟩ := compileMutArray_correct kernel compiled
   obtain ⟨label, invoke⟩ := run valid.runnerImage 0 runtimeStubs (List.drop_zero ..)
   exact ⟨bytes, bound, aligned, label, invoke 0 valid.runtime⟩
@@ -173,16 +173,16 @@ theorem compileMutArray_image_correct {f : Function} (kernel : MutArrayKernel k 
 /-- Every named procedure in the runner's image uses the semantic
 definition associated with the same typed declaration. -/
 theorem compileModule_image_correct {exports : List Prototype} (mod : KernelModule exports)
-    {q : Prototype} (entry : Declared exports q) {α : Type} (select : References KrakenCde.top exports → α)
-    [CdeTop.CheckExport KrakenCde.top α]
-    (compiled : KrakenCde.compileModule (mod.toModule KrakenCde.top select) = .ok fs) :
-    let m := (KrakenCde.compileModule_layout compiled).runnerImage
+    {q : Prototype} (entry : Declared exports q) {α : Type} (select : References AArch64Cde.top exports → α)
+    [CdeTop.CheckExport AArch64Cde.top α]
+    (compiled : AArch64Cde.compileModule (mod.toModule AArch64Cde.top select) = .ok fs) :
+    let m := (AArch64Cde.compileModule_layout compiled).runnerImage
     ∃ fn, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C q.params q.result)
         (mod.exportProcedure entry)).map (fun ref => (ref.name, ref.symbol.value))) = .ok (q.name, fn) ∧
       ∃ need, need ≤ exports.length * 32784 ∧ need % 16 = 0 ∧
         ∀ bytes, need ≤ bytes → bytes ≤ 2^64 →
           Callee m bytes q.name q.params q.result (Semantics.applyInputs q.params fn) := by
-  have valid := KrakenCde.compileModule_layout compiled
+  have valid := AArch64Cde.compileModule_layout compiled
   obtain ⟨fn, linked, need, bound, aligned, run⟩ := compileModule_correct mod entry select compiled
   refine ⟨fn, linked, need, bound, aligned, ?_⟩
   intro bytes room fit

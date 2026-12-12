@@ -1,5 +1,6 @@
 import LeanGen.Examples.Strymonas.Benchmarks.PairCorrectness
 import LeanGen.Examples.Strymonas.Benchmarks.CursorCorrectness
+import LeanGen.Semantics.Proc
 
 set_option autoImplicit false
 
@@ -59,6 +60,15 @@ theorem sumOfSquares64_correct (xs : List UInt64) :
     (xs |>.toArray |> Semantics.array (t := .scalar .u64) |> Kernel.sumOfSquares backend |> Semantics.execute) =
       .ok (Spec.sumOfSquares xs) :=
   sumOfSquares_correct (k := .u64) xs
+
+/-- The standalone array procedure implements the same list specification. -/
+theorem sumOfSquaresProc_correct (xs : Array UInt64) :
+    Semantics.evalKernel (Kernel.sumOfSquaresProc 0) xs = .ok (Spec.sumOfSquares xs.toList) := by
+  obtain ⟨ys, rfl⟩ : ∃ ys : List UInt64, ys.toArray = xs := ⟨xs.toList, by simp⟩
+  with_unfolding_all
+    change (if h : ys.toArray.size = ys.toArray.size then _ else _) = _
+    rw [dite_eq_left rfl, List.toList_toArray]
+    exact sumOfSquares64_correct ys
 
 theorem sumOfSquaresEven_correct (xs : List UInt32) :
     (xs |>.toArray |> Semantics.array (t := .u32) |> Kernel.sumOfSquaresEven backend |> Semantics.execute) =

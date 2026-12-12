@@ -949,7 +949,7 @@
     "Cde": "Cde",
     "Cde_ex": "Cde",
     "Cde_top": "CdeTop",
-    "C_cde": "KrakenCde",
+    "C_cde": ["AArch64Cde", "X64Cde"],
     "Pk_cde": "PkCde"
   },
   "lean_type_map": {

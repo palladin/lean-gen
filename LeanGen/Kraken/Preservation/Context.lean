@@ -9,7 +9,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -135,7 +135,7 @@ theorem body_of_statement (proved : StatementSound) : BodyCorrect := by
   have scope : Scope g R s := formals.scope
     ⟨rfl, fun h => False.elim h, fun h => False.elim h, by simp, fun h => False.elim h⟩
   have space := Forward.result (derived.interpret Forward.laws scope.stable) built
-  unfold resultAction KrakenCde.result at built
+  unfold resultAction AArch64Cde.result Native.Generator.result at built
   obtain ⟨v, t, action, rest⟩ := Build.bind_ok built
   cases v with
   | none => contradiction

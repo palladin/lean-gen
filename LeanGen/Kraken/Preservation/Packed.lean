@@ -65,7 +65,7 @@ theorem array_storage {env : Dim.Env} {dim : Dim} {g : World} {ys : Vector k.den
     Stored env g w (.array dim (.scalar k)) ys bufferStart ↔
       representsArray k ys.toArray (packet w bufferStart len) := by
   have step : extent env (.scalar k) = k.width/8 := by
-    simp [extent, cellCount, leafType, nativeType, NativeType.bytes]
+    simp [extent, cellCount, leafType, nativeType, LeanGen.Native.NativeType.bytes]
   have width : Width (k.width/8) := leaf_width (.scalar k)
   have read (i : Nat) (hi : i < dim.eval env) :
       ((packet w bufferStart len).drop (i * (k.width / 8))).take (k.width/8) =

@@ -213,36 +213,36 @@ local macro "opForward" : tactic =>
     | apply Forward.fold
     | stepForward)
 
-theorem dimension (n : Cde.Dim) : Forward (KrakenCde.dimension n) := by
-  cases n <;> rw [KrakenCde.dimension] <;> repeat' stepForward
+theorem dimension (n : Cde.Dim) : Forward (AArch64Cde.dimension n) := by
+  cases n <;> rw [AArch64Cde.dimension, Native.Generator.dimension] <;> repeat' stepForward
 
 theorem bounded (mul : Bool) (x y limit : Slot) (policy : Cde.SizeOverflow) :
-    Forward (KrakenCde.bounded mul x y limit policy) := by
-  unfold KrakenCde.bounded
+    Forward (AArch64Cde.bounded mul x y limit policy) := by
+  unfold AArch64Cde.bounded Native.Generator.bounded
   repeat' opForward
 
-theorem element (t : Cde.Ty) (base i : Slot) : Forward (KrakenCde.element t base i) := by
-  unfold KrakenCde.element
+theorem element (t : Cde.Ty) (base i : Slot) : Forward (AArch64Cde.element t base i) := by
+  unfold AArch64Cde.element Native.Generator.element
   repeat' first | apply dimension | opForward
 
-theorem readAt (t : Cde.Ty) (p : Slot) : Forward (KrakenCde.read t p) := by
-  unfold KrakenCde.read
+theorem readAt (t : Cde.Ty) (p : Slot) : Forward (AArch64Cde.read t p) := by
+  unfold AArch64Cde.read Native.Generator.readAt
   split
   · exact pure _
   · exact read ..
 
 theorem write {a b : Build Slot} {t : Cde.Ty} (ha : Forward a) (hb : Forward b) :
-    Forward (KrakenCde.writeValue t a b) := by
-  unfold KrakenCde.writeValue
+    Forward (AArch64Cde.writeValue t a b) := by
+  unfold AArch64Cde.writeValue Native.Generator.writeValue
   exact ha.bind fun _ => hb.bind fun _ => (store ..).bind fun _ => pure _
 
 theorem initializeCells (ty : NativeType) (p : Slot) (vs : Array Slot) :
-    Forward (KrakenCde.initializeCells ty p vs) := by
-  unfold KrakenCde.initializeCells
+    Forward (AArch64Cde.initializeCells ty p vs) := by
+  unfold AArch64Cde.initializeCells Native.Generator.initializeCells
   repeat' opForward
 
-theorem result {a : Build (Option Slot)} (ha : Forward a) : Forward (KrakenCde.result a) := by
-  unfold KrakenCde.result
+theorem result {a : Build (Option Slot)} (ha : Forward a) : Forward (AArch64Cde.result a) := by
+  unfold AArch64Cde.result
   apply ha.bind
   rintro (_|v)
   · exact fail _
@@ -254,7 +254,7 @@ theorem whileLoop {guard : Build Slot} {b : Build (Option Slot)}
   Forward.loop (hg.bind fun v => load .X9 v) hb.discard
 
 
-open KrakenCde (kernelOperations operand expressionAction statementAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction)
 
 def stable (env : Cde.Dim.Env) : Relation env where
   exp _ _ _ b := Forward (expressionAction b)
@@ -266,13 +266,13 @@ variable {env : Cde.Dim.Env}
 
 theorem flatten {σ : Cde.Region} {t : Cde.Ty} {a b}
     (h : (stable env).toRelation.Initializers σ (t := t) a b) :
-    Forward (KrakenCde.flatten b) := by
+    Forward (AArch64Cde.flatten b) := by
   induction h with
   | value v =>
-    rw [KrakenCde.flatten]
+    rw [AArch64Cde.flatten, Native.Generator.flatten]
     exact Forward.bind v (fun _ => pure _)
   | array _ ih =>
-    rw [KrakenCde.flatten]
+    rw [AArch64Cde.flatten, Native.Generator.flatten]
     exact Forward.bind (ofFn ih) (fun _ => pure _)
 
 theorem arithmetic (σ : Cde.Region) (k : Cde.Scalar) :
@@ -280,14 +280,14 @@ theorem arithmetic (σ : Cde.Region) (k : Cde.Scalar) :
   constructor
   all_goals
     simp only [Cde.RelFun, stable, expressionAction, Cde.lit, Cde.neg, Cde.add, Cde.sub,
-      Cde.mul, Cde.div, Cde.equal, Cde.lt, Cde.gt, kernelOperations, KrakenCde.numeric]
+      Cde.mul, Cde.div, Cde.equal, Cde.lt, Cde.gt, kernelOperations, Native.Generator.numeric]
     repeat' opForward
 
 
 theorem sizes (σ : Cde.Region) : Cde.Relation.SizeLaws (stable env).toRelation σ := by
   constructor
   all_goals
-    simp only [Cde.RelFun, stable, expressionAction, kernelOperations, KrakenCde.sizes,
+    simp only [Cde.RelFun, stable, expressionAction, kernelOperations, Native.Generator.sizes,
       Cde.indexDiv, Cde.indexMod, Cde.indexLt, Cde.indexEq, Cde.byteIndex]
     repeat' first | with_reducible apply bounded | opForward
 
@@ -306,21 +306,21 @@ theorem call (name : String) (sig : Signature) (args : Array Slot) :
 theorem arguments {σ : Cde.Region} {r : Cde.Scalar} (f : AArch64.Function)
     (ps : List CdeTop.Param) (a : CdeTop.Call ((Semantics.kernelOperations env).Exp σ) r ps)
     (args : Build (Array Slot)) (ok : Forward args) :
-    (stable env).calls σ r ps a (KrakenCde.applyCall f ps args) := by
+    (stable env).calls σ r ps a (AArch64Cde.applyCall f ps args) := by
   induction ps generalizing args with
   | nil => exact ok.bind (call f.name f.signature)
   | cons p ps ih =>
     cases p with
     | base k =>
       intro x y h
-      rw [KrakenCde.applyCall]
+      rw [AArch64Cde.applyCall, Native.Generator.applyCall]
       exact ih (a x) _ (ok.bind fun _ => Forward.bind
-        (show Forward (KrakenCde.expressionAction y) from h) (fun _ => pure _))
+        (show Forward (AArch64Cde.expressionAction y) from h) (fun _ => pure _))
     | array k =>
       intro n x y h
-      rw [KrakenCde.applyCall]
+      rw [AArch64Cde.applyCall, Native.Generator.applyCall]
       exact ih (a x) _ (ok.bind fun _ => (dimension n).bind fun _ => Forward.bind
-        (show Forward (KrakenCde.expressionAction y) from h) (fun _ => pure _))
+        (show Forward (AArch64Cde.expressionAction y) from h) (fun _ => pure _))
 
 theorem laws : (stable env).Laws := by
   refine { num := arithmetic _ , sizeOps := sizes _
@@ -329,7 +329,7 @@ theorem laws : (stable env).Laws := by
            argArray := by intros; trivial
            call := by
              intro σ ps r a b _
-             exact arguments (KrakenCde.callee b) ps _ _ (pure #[])
+             exact arguments (AArch64Cde.callee b) ps _ _ (pure #[])
            convert := ?_
            modConst := ?_
            logAnd := ?_
@@ -358,7 +358,7 @@ theorem laws : (stable env).Laws := by
            while_ := ?_
            ret := ?_ }
   all_goals
-    simp only [Cde.RelFun, stable, expressionAction, statementAction, kernelOperations, KrakenCde.counted]
+    simp only [Cde.RelFun, stable, expressionAction, statementAction, kernelOperations, Native.Generator.countRange]
     repeat' first
       | with_reducible apply Forward.whileLoop
       | with_reducible apply Forward.initializeCells
@@ -399,7 +399,7 @@ theorem Formals.forward (h : Formals env R s args S t)
     obtain ⟨r, _, _, _, rfl⟩ := parameter_ok a
     obtain ⟨r', _, fits, _, rfl⟩ := parameter_ok b
     refine ⟨rel, List.IsPrefix.trans ?_ code, ?_, ?_⟩
-    · simp [spill, NativeType.bytes]
+    · simp [spill, LeanGen.Native.NativeType.bytes]
     · simp only [spill] at size
       omega
     · simp only [spill] at room fits

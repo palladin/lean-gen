@@ -1,3 +1,4 @@
+import LeanGen.Kraken.Target
 import LeanGen.Examples.Memory.Kraken
 import LeanGen.Examples.MixedScalars.Correctness
 import LeanGen.Examples.Procedures.Correctness
@@ -7,21 +8,23 @@ import LeanGen.Examples.Strymonas.Benchmarks.Kraken
 
 namespace LeanGen.Examples
 
-private def bufferKernels : Array (Except String AArch64.Function) :=
+private def bufferKernels (g : Native.Generator) : Array (Except String (Native.Function g.D)) :=
   #[
-    KrakenCde.compileMutArray "square_in_place" Memory.Kernel.squareInPlace,
-    KrakenCde.compileArrays .i16 .f32 .u64 "sum_levels" (MixedScalars.Kernel.sumLevels KrakenCde.backend),
-    KrakenCde.compileMatrix .u64 .u64 .dynamic "matrix_at" (Memory.Kernel.matrixAt KrakenCde.backend),
-    KrakenCde.compileMatrix .u64 .u64 (.fixed 2 3) "matrix_at_2x3" (Memory.Kernel.matrixAt KrakenCde.backend),
-    KrakenCde.compileIndexedArray .u64 .u64 "inline_at" (Memory.Kernel.inlineEntry KrakenCde.backend),
-    KrakenCde.compileIndexedArrays "ragged_at" (Memory.Kernel.raggedEntry KrakenCde.backend)]
+    g.compileMutArray "square_in_place" Memory.Kernel.squareInPlace,
+    g.compileArrays .i16 .f32 .u64 "sum_levels" (MixedScalars.Kernel.sumLevels g.backend),
+    g.compileMatrix .u64 .u64 .dynamic "matrix_at" (Memory.Kernel.matrixAt g.backend),
+    g.compileMatrix .u64 .u64 (.fixed 2 3) "matrix_at_2x3" (Memory.Kernel.matrixAt g.backend),
+    g.compileIndexedArray .u64 .u64 "inline_at" (Memory.Kernel.inlineEntry g.backend),
+    g.compileIndexedArrays "ragged_at" (Memory.Kernel.raggedEntry g.backend)]
 
 /-- All standalone kernels and named procedures in one evaluable program. -/
-def compileModule : Except String AArch64.Module := do
-  let examples ← Strymonas.compileModule
-  let buffers ← bufferKernels.mapM id
-  return examples ++ buffers ++ (← KrakenCde.compileModule (Procedures.procedures KrakenCde.top))
+def compileModule (g : Native.Generator) : Except String (Native.Module g.D) := do
+  let examples ← Strymonas.compileModule g
+  let buffers ← (bufferKernels g).mapM id
+  return examples ++ buffers ++ (← g.compileModule (Procedures.procedures g.top))
 
-def renderModule : IO String := do IO.ofExcept (← IO.ofExcept compileModule).render
+def renderModule : IO String := do
+  let target ← IO.ofExcept NativeTarget.host
+  target.render (← IO.ofExcept (compileModule target.compiler))
 
 end LeanGen.Examples

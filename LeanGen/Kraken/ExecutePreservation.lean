@@ -62,22 +62,22 @@ private theorem conforms (ra : Int64) (args : List Actual) (i : Nat)
 end Runner
 
 private theorem kernel_exported {p : Kernel ps r}
-    (compiled : KrakenCde.compileKernel name p = .ok fs) :
+    (compiled : AArch64Cde.compileKernel name p = .ok fs) :
     fs.any (·.name == name) = true := by
-  cases selected : leaf? ⟨name, ps, r, (p KrakenCde.top).describe {}⟩ with
+  cases selected : leaf? ⟨name, ps, r, (p AArch64Cde.top).describe {}⟩ with
   | some g =>
-    have eq := KrakenCde.compileKernel_of_leaf (p := p)
-      (KrakenCde.validate_of_compileKernel compiled) selected
+    have eq := AArch64Cde.compileKernel_of_leaf (p := p)
+      (AArch64Cde.validate_of_compileKernel compiled) selected
     have named := (Leaf.selected_code selected).2.2.1
     rw [Except.ok.inj (compiled.symm.trans eq)]
     exact Array.any_eq_true'.mpr ⟨g, by simp, beq_iff_eq.mpr named⟩
   | none =>
-    obtain ⟨g, built, rfl⟩ := KrakenCde.function_of_compileKernel compiled selected
+    obtain ⟨g, built, rfl⟩ := AArch64Cde.function_of_compileKernel compiled selected
     obtain ⟨_, _, _, _, _, rfl⟩ := Build.function_ok built
     exact Array.any_eq_true.mpr ⟨0, by simp, beq_iff_eq.mpr rfl⟩
 
 private theorem mutable_exported {p : MutArrayKernel k r}
-    (compiled : KrakenCde.compileMutArray name p = .ok f) :
+    (compiled : AArch64Cde.compileMutArray name p = .ok f) :
     #[f].any (·.name == name) = true := by
   obtain ⟨_, _, _, _, _, rfl⟩ := Preservation.Writable.extract compiled
   exact Array.any_eq_true.mpr ⟨0, by simp, beq_iff_eq.mpr rfl⟩
@@ -85,7 +85,7 @@ private theorem mutable_exported {p : MutArrayKernel k r}
 /-- Standalone compiler correctness for every input and fuel budget.
 Only the caller's stack and arguments have to be supplied. -/
 theorem compileKernel_execute_correct (p : Kernel ps r)
-    (compiled : KrakenCde.compileKernel name p = .ok fs) :
+    (compiled : AArch64Cde.compileKernel name p = .ok fs) :
     ∃ bytes, bytes ≤ 32784 ∧ bytes % 16 = 0 ∧
     ∀ (xs : ProcArgs ps) (d : MachineData) (rest : DataMem),
       let inputs := actuals ps xs
@@ -96,9 +96,9 @@ theorem compileKernel_execute_correct (p : Kernel ps r)
   obtain ⟨n, bound, aligned, label, run⟩ := compileKernel_image_correct p compiled
   refine ⟨n, bound, aligned, ?_⟩
   intro xs d rest inputs saved passed ready
-  have check := KrakenCde.compileModule_check compiled
+  have check := AArch64Cde.compileModule_check compiled
   apply Module.execute_correct check (kernel_exported compiled) label
-  let ra := (KrakenCde.compileKernel_layout compiled).driver.stop
+  let ra := (AArch64Cde.compileKernel_layout compiled).driver.stop
   have invoke := run xs (Runner.enter d ra) ra rest (Runner.pass_args ra inputs 0 passed)
   rw [Runner.no_extra] at invoke
   exact invoke (ready.enter ra)
@@ -120,7 +120,7 @@ private theorem execute_single {i : Nat} {α : Type}
 /-- On success, the actual returned memory contains the final array at the
 original address, with the remaining caller memory unchanged. -/
 theorem compileMutArray_execute_correct (p : MutArrayKernel k r)
-    (compiled : KrakenCde.compileMutArray name p = .ok f) :
+    (compiled : AArch64Cde.compileMutArray name p = .ok f) :
     ∃ bytes, bytes ≤ 32784 ∧ bytes % 16 = 0 ∧
     ∀ (xs : Array k.denote) (d : MachineData) (rest : DataMem),
       let addr := d.regs.X1.toBitVec
@@ -133,8 +133,8 @@ theorem compileMutArray_execute_correct (p : MutArrayKernel k r)
   obtain ⟨n, bound, aligned, label, run⟩ := compileMutArray_image_correct p compiled
   refine ⟨n, bound, aligned, ?_⟩
   intro xs d rest addr len fit ready
-  have valid := KrakenCde.compileMutArray_layout compiled
-  apply execute_single (KrakenCde.compileMutArray_check compiled) (mutable_exported compiled) valid label
+  have valid := AArch64Cde.compileMutArray_layout compiled
+  apply execute_single (AArch64Cde.compileMutArray_check compiled) (mutable_exported compiled) valid label
   let ra := valid.driver.stop
   have invoke := run xs (Runner.enter d ra) ra rest len fit
   rw [Runner.no_extra] at invoke
@@ -146,8 +146,8 @@ theorem compileMutArray_execute_correct (p : MutArrayKernel k r)
 from the semantic linker, for all conforming calls and all fuel budgets. -/
 theorem compileModule_execute_correct {exports : List Prototype} (mod : KernelModule exports)
     {q : Prototype} (entry : Declared exports q) {α : Type}
-    (select : References KrakenCde.top exports → α) [CdeTop.CheckExport KrakenCde.top α]
-    (compiled : KrakenCde.compileModule (mod.toModule KrakenCde.top select) = .ok fs) :
+    (select : References AArch64Cde.top exports → α) [CdeTop.CheckExport AArch64Cde.top α]
+    (compiled : AArch64Cde.compileModule (mod.toModule AArch64Cde.top select) = .ok fs) :
     ∃ fn, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C q.params q.result)
         (mod.exportProcedure entry)).map (fun ref => (ref.name, ref.symbol.value))) = .ok (q.name, fn) ∧
       ∃ need, need ≤ exports.length * 32784 ∧ need % 16 = 0 ∧
@@ -164,8 +164,8 @@ theorem compileModule_execute_correct {exports : List Prototype} (mod : KernelMo
   intro bytes room fit xs d P args ready
   obtain ⟨i, label, invoke⟩ := run bytes room fit
   have exported := compileModule_exported mod entry select compiled
-  apply Module.execute_correct (KrakenCde.compileModule_check compiled) exported label
-  let ra := (KrakenCde.compileModule_layout compiled).driver.stop
+  apply Module.execute_correct (AArch64Cde.compileModule_check compiled) exported label
+  let ra := (AArch64Cde.compileModule_layout compiled).driver.stop
   exact invoke xs (Runner.enter d ra) ra P (Runner.conforms ra _ _ args) (ready.enter ra)
 
 end LeanGen.AArch64

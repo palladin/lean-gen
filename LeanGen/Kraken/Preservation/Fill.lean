@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -26,7 +26,7 @@ def writeCells (ty : NativeType) (p : Slot) (i : Nat) : List Slot → Build Unit
   | v :: tail => do writeCell ty p v i; writeCells ty p (i+1) tail
 
 theorem cells_list (ty : NativeType) (p : Slot) (vs : Array Slot) :
-    KrakenCde.initializeCells ty p vs = writeCells ty p 0 vs.toList := by
+    AArch64Cde.initializeCells ty p vs = writeCells ty p 0 vs.toList := by
   let step := fun (v : Slot) (s : Std.Legacy.Range) => do
     match Std.Stream.next? s with
     | none => pure (.done s : ForInStep _)
@@ -154,7 +154,7 @@ theorem fill_remaining {a : BuildState} (ctx : Scope g R s) (flat : Flat env g s
 
 theorem fill_exec {a : BuildState} (ctx : Scope g R s) (flat : Flat env g s w t x vs)
     (base : Cde.IsBase t) (e : Extends s a) (space : s.size + extent env t ≤ a.size)
-    (run : (KrakenCde.initializeCells (leafType t) (.address s.size) vs).run a = .ok ((),u))
+    (run : (AArch64Cde.initializeCells (leafType t) (.address s.size) vs).run a = .ok ((),u))
     (pl : Placed g u) (pre : State g R s σ st w d) :
     Eventually g.image.step (At g.image g.origin u (fun data =>
       ∃ w', State g R s σ st w' data ∧ Stored env g w' t x s.size))
@@ -190,9 +190,9 @@ theorem Statement.newArray {ret : Ty} [NeZero n] [Cde.IsBase t] [Cde.Live σ t] 
   intro g s z out ctx built placed lev st d hd
   let cell := Ty.array (.fixed n) t
   change (do
-      let slots ← KrakenCde.flatten b
+      let slots ← AArch64Cde.flatten b
       let p ← Build.alloc (leafType cell) slots.size
-      KrakenCde.initializeCells (leafType cell) p slots
+      AArch64Cde.initializeCells (leafType cell) p slots
       statementAction (k (operand p)) : Build (Option Slot)).run s = _ at built
   obtain ⟨vs,m,run,rest⟩ := Build.bind_ok built
   obtain ⟨p,q,alloc,tail⟩ := Build.bind_ok rest

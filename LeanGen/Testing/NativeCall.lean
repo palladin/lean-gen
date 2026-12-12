@@ -1,4 +1,4 @@
-import LeanGen.KrakenCde
+import LeanGen.Kraken.Target
 
 /-! Compile each batch with a small Kraken adapter for the isolated Lean test
 process. Inputs, expected values, shrinking and result decoding stay in Lean. -/
@@ -108,7 +108,7 @@ private inductive Argument where
   | scalar (kind : Cde.Scalar)
   | index
 
-private def Argument.nativeTypes : Argument → List AArch64.NativeType
+private def Argument.nativeTypes : Argument → List Native.NativeType
   | .buffer .. => [.size, .ptr]
   | .scalar k => [.scalar k]
   | .index => [.size]
@@ -118,7 +118,7 @@ private def bufferArguments (elements : List InputElement) (indexCount : Nat) : 
 
 open AArch64
 
-/-- Each buffer consumes two argument registers, even for an empty array. -/
+/-- Each buffer consumes two argument words, even for an empty array. -/
 private def Argument.schema : Argument → Nat
   | .index => 8
   | .scalar k => k.width / 8
@@ -149,7 +149,7 @@ private def fixTable (i : Nat) (restore : Bool) : Program :=
 
 /-- Lean's 64-bit scalar array has a header, size and capacity before the data.
 Keep the frame in callee-saved x19, dispatch on x12, and return the owned object. -/
-private def adapter (args : List Argument) (entries : Array String) : Except String Program := do
+private def armAdapter (args : List Argument) (entries : Array String) : Except String Program := do
   let schema := args.foldr (fun a n => a.schema + n * 256) 0
   let mut code := [.label "lean_gen_layout"] ++ constant .X0 schema ++
     [instr (.RET .X30), .label "lean_gen_apply",
@@ -179,30 +179,81 @@ private def adapter (args : List Argument) (entries : Array String) : Except Str
     restore ++ [instr (.STR .X0 (mem .X19)), instr (.SUB_e .X0 .X19 24),
     instr (.LDP .X19 .X30 ⟨.SP, .imm ⟨16, some .Post⟩⟩), instr (.RET .X30)]
 
-private def renderBatch (fs : AArch64.Module) (args : List Argument) (entries : Array String) :
-    Except String String := do
-  fs.check
-  let code := fs.program.map fun d => match d with
-    | .label "main" => .label (objectName "main")
-    | .instr ⟨.W64, .BL (.label "main")⟩ => instr (.BL (.label (objectName "main")))
-    | _ => d
-  let exports := ["lean_gen_layout", "lean_gen_apply"] ++ fs.toList.map (objectName ∘ Function.name)
-  return assembly exports (code ++ (← adapter args entries))
+/-- The x86-64 adapter keeps the payload base in r15 and the dispatch index in
+r14. Table entries refer to byte offsets until the kernel is called. -/
+private def fixX64Table (i : Nat) (restore : Bool) : List X64.Step :=
+  let loop := s!".L_table_{i}_{restore}"
+  let done := loop ++ "_done"
+  [.load .double .lhs .payload (i * 8), .branchZero .lhs true done,
+   .load .double .rhs .payload (i * 8 + 8), .index .rhs .payload .rhs .byte,
+   .label loop, .load .double .tmp .rhs 0,
+   if restore then .sub .tmp .payload else .index .tmp .tmp .payload .byte,
+   .store .double .tmp .rhs 0, .offset .rhs .rhs 8, .offset .lhs .lhs (-1),
+   .branchZero .lhs false loop, .label done]
+
+private def x64Adapter (args : List Argument) (entries : Array String) :
+    Except String (List X64.Step) := do
+  let schema := args.foldr (fun a n => a.schema + n * 256) 0
+  let mut code : List X64.Step :=
+    [.label "lean_gen_layout", .literal .arg0 schema, .ret, .label "lean_gen_apply",
+     .enter 2, .offset .payload .arg1 24, .offset .selector .arg0 0]
+  let mut restore := []
+  let mut i := 0
+  for a in args do
+    let r ← X64.argument i
+    code := code ++ [.load .double r .payload (8 * i)]
+    if let .buffer ty _ := a then
+      if ty matches .pointer _ then
+        code := code ++ fixX64Table i false
+        restore := restore ++ fixX64Table i true
+      i := i + 1
+      let ptr ← X64.argument i
+      let done := s!".L_arg_{i}"
+      code := code ++ [.load .double ptr .payload (8 * i), .branchZero ptr true done,
+        .index ptr .payload ptr .byte, .label done]
+    i := i + 1
+  for entry in entries, j in [0:entries.size] do
+    let next := s!".L_select_{j}"
+    code := code ++ [.branchZero .selector false next, .call (objectName entry) i,
+      .jump ".L_result", .label next, .offset .selector .selector (-1)]
+  return code ++ [.literal .arg0 4, .call "exit" 1, .label ".L_result"] ++ restore ++
+    [.store .double .arg0 .payload 0, .offset .arg0 .payload (-24), .leave, .ret]
+
+private def exports {D : Type} (fs : Native.Module D) : List String :=
+  ["lean_gen_layout", "lean_gen_apply"] ++ fs.toList.map (objectName ·.name)
+
+private def renderBatch : (target : NativeTarget) → Native.Module target.compiler.D →
+    List Argument → Array String → IO String
+  | .aarch64, fs, args, entries => do
+    IO.ofExcept (AArch64.Module.check fs)
+    let code := (AArch64.Module.program fs).map fun d => match d with
+      | .label "main" => .label (objectName "main")
+      | .instr ⟨.W64, .BL (.label "main")⟩ => instr (.BL (.label (objectName "main")))
+      | _ => d
+    return AArch64.assembly (exports fs) (code ++ (← IO.ofExcept (armAdapter args entries)))
+  | .x86_64, fs, args, entries => do
+    IO.ofExcept (X64.Module.check fs)
+    let code := (Native.Module.directives fs).map fun d => match d with
+      | .label "main" => .label (objectName "main")
+      | .call "main" n => .call (objectName "main") n
+      | _ => d
+    X64.assembly (exports fs) (code ++ (← IO.ofExcept (x64Adapter args entries)))
 
 structure Runner where
-  objects : Array String
+  target : NativeTarget
+  linkArgs : Array String
 
-def Runner.name (_ : Runner) := "AArch64"
+abbrev Runner.compiler (runner : Runner) := runner.target.compiler
+
+def Runner.name (runner : Runner) := toString runner.target
 
 def Runner.maxIndex (_ : Runner) : Fin USize.size :=
   ⟨USize.size - 1, Nat.sub_lt USize.size_pos (by decide)⟩
 
 def runner : IO Runner := do
-  let arch ← IO.Process.output { cmd := "uname", args := #["-m"] }
-  unless ["arm64", "aarch64"].contains arch.stdout.trimAscii.toString do
-    throw <| IO.userError "Native Kraken tests require an AArch64 host"
+  let target ← IO.ofExcept NativeTarget.host
   -- Lake places the Lean runner and runtime objects under build/ir.
-  -- Kraken supplies the kernel and its calling adapter as AArch64 assembly.
+  -- Kraken supplies the kernel and its calling adapter as native assembly.
   let localBuild := (← IO.currentDir) / ".lake" / "build" / "ir"
   let adjacent := (← IO.appDir) / ".." / "ir"
   let root := if ← (adjacent / "LeanGenRunner.c.o.export").pathExists then adjacent else localBuild
@@ -211,7 +262,13 @@ def runner : IO Runner := do
     let obj := root / (name ++ ".c.o.export")
     unless ← obj.pathExists do throw <| IO.userError s!"Missing Lean runner object {obj}"
     return obj.toString
-  return ⟨objects⟩
+  -- Linux leanc selects shared linking but leaves the runtime library to
+  -- the caller. Record its path so a failing executable can be replayed directly.
+  let mut linkArgs := #["-leanshared"] ++ objects
+  if System.Platform.isLinux then
+    let lib ← IO.Process.run { cmd := "lean", args := #["--print-libdir"] }
+    linkArgs := linkArgs ++ #["-lleanshared", "-Xlinker", "-rpath", "-Xlinker", lib.trimAscii.toString]
+  return ⟨target, linkArgs⟩
 
 /-- Compiled native code with a typed batch invocation. All execution is managed by Lean
 IO. Each call uses a file to avoid pipe backpressure for large random batches. -/
@@ -256,10 +313,10 @@ private def invoke {Args Result : Type} (decode : String → IO Result) (encodeR
 /-- Every handle owns a distinct source and executable under `directory`.
 Failed invocations retain the exact request beside that executable for replay. -/
 private def compileProgram {Args Result : Type} (result : Cde.Scalar) (directory : System.FilePath)
-    (runner : Runner) (program : AArch64.Module) (entries : Array String) (args : List Argument)
+    (runner : Runner) (program : Native.Module runner.compiler.D) (entries : Array String) (args : List Argument)
     (encodeRequest : Array Args → String) (decode : String → IO Result) : IO (Compiled Args Result) := do
   if entries.isEmpty then throw (IO.userError "Cannot compile an empty kernel set")
-  let signature : AArch64.Signature := ⟨(args.flatMap Argument.nativeTypes).toArray, .scalar result⟩
+  let signature : Native.Signature := ⟨(args.flatMap Argument.nativeTypes).toArray, .scalar result⟩
   for name in entries do
     IO.ofExcept (NativeABI.validateProcedureName name)
     unless program.any (fun f => f.name == name && f.signature == signature) do
@@ -272,16 +329,16 @@ private def compileProgram {Args Result : Type} (result : Cde.Scalar) (directory
     return path
   let source := runDir / "kernels.s"
   let executable := runDir / "kernels"
-  IO.FS.writeFile source (← IO.ofExcept (renderBatch program args entries))
-  let linked ← IO.Process.output { cmd := "leanc", args := #["-leanshared"] ++ runner.objects ++
+  IO.FS.writeFile source (← renderBatch runner.target program args entries)
+  let linked ← IO.Process.output { cmd := "leanc", args := runner.linkArgs ++
     #[source.toString, "-o", executable.toString] }
   unless linked.exitCode == 0 do
     throw (IO.userError s!"Assembly or linking failed for {source}\n{linked.stderr}")
   return { executable, encodeRequest, invokeMany := invoke decode encodeRequest runDir executable runner }
 
 private def compileFunctions {Args : Type} (result : Cde.Scalar) (directory : System.FilePath)
-    (runner : Runner) (kernels : Array (Except String AArch64.Function)) (args : List Argument)
-    (encodeRequest : Array Args → String) (dependencies : AArch64.Module := #[]) :
+    (runner : Runner) (kernels : Array (Except String (Native.Function runner.compiler.D))) (args : List Argument)
+    (encodeRequest : Array Args → String) (dependencies : Native.Module runner.compiler.D := #[]) :
     IO (Compiled Args result.denote) := do
   let entries ← IO.ofExcept (kernels.mapM id)
   compileProgram result directory runner (dependencies ++ entries) (entries.map (·.name))
@@ -290,54 +347,54 @@ private def compileFunctions {Args : Type} (result : Cde.Scalar) (directory : Sy
 /-- Compile kernels sharing an array input type and a scalar result type. -/
 def compileArray (directory : System.FilePath) (runner : Runner)
     (input result : Cde.Scalar)
-    (kernels : Array (String × (KrakenCde.ArrayArg 0 (.scalar input) →
-      KrakenCde.backend.Stm .closed (.scalar result)))) :
+    (kernels : Array (String × (runner.compiler.ArrayArg 0 (.scalar input) →
+      runner.compiler.backend.Stm .closed (.scalar result)))) :
     IO (Compiled (ArrayArgs input.denote) result.denote) :=
-  let definitions := kernels |>.map fun (name, body) => KrakenCde.compileArray input result name body
+  let definitions := kernels |>.map fun (name, body) => runner.compiler.compileArray input result name body
   compileFunctions result directory runner definitions (bufferArguments [.scalar input] 0)
     (encodeTyped input)
 
 def compileIndexedArray (directory : System.FilePath) (runner : Runner)
     (input result : Cde.Scalar) (count : Nat)
-    (kernels : Array (String × (KrakenCde.ArrayArg 0 (.scalar input) →
-      Vector (KrakenCde.backend.Exp .closed .index) count → KrakenCde.backend.Stm .closed (.scalar result)))) :
+    (kernels : Array (String × (runner.compiler.ArrayArg 0 (.scalar input) →
+      Vector (runner.compiler.backend.Exp .closed .index) count → runner.compiler.backend.Stm .closed (.scalar result)))) :
     IO (Compiled (IndexedArgs input.denote count) result.denote) := do
-  let definitions := kernels |>.map fun (name, body) => KrakenCde.compileIndexedArray input result name body
+  let definitions := kernels |>.map fun (name, body) => runner.compiler.compileIndexedArray input result name body
   compileFunctions result directory runner definitions (bufferArguments [.scalar input] count)
     (encodeIndexed input)
 
 /-- Compile a shaped matrix kernel behind its checked flat-buffer entry point. -/
 def compileMatrix (directory : System.FilePath) (runner : Runner)
-    (element result : Cde.Scalar) (shape : KrakenCde.MatrixShape)
-    (kernels : Array (String × KrakenCde.MatrixKernel KrakenCde.backend shape element result)) :
+    (element result : Cde.Scalar) (shape : Native.Generator.MatrixShape)
+    (kernels : Array (String × Native.Generator.MatrixKernel runner.compiler.backend shape element result)) :
     IO (Compiled (IndexedArgs element.denote shape.indexCount) result.denote) := do
-  let definitions := kernels.map fun (name, body) => KrakenCde.compileMatrix element result shape name body
+  let definitions := kernels.map fun (name, body) => runner.compiler.compileMatrix element result shape name body
   compileFunctions result directory runner definitions (bufferArguments [.scalar element] shape.indexCount)
     (encodeIndexed element)
 
 /-- Compile kernels with two independently typed array parameters. -/
 def compileArrays (directory : System.FilePath) (runner : Runner)
     (l r result : Cde.Scalar)
-    (kernels : Array (String × (KrakenCde.ArrayArg 0 (.scalar l) → KrakenCde.ArrayArg 1 (.scalar r) →
-      KrakenCde.backend.Stm .closed (.scalar result)))) :
+    (kernels : Array (String × (runner.compiler.ArrayArg 0 (.scalar l) → runner.compiler.ArrayArg 1 (.scalar r) →
+      runner.compiler.backend.Stm .closed (.scalar result)))) :
     IO (Compiled (PairArgs l.denote r.denote) result.denote) :=
-  let definitions := kernels |>.map fun (name, body) => KrakenCde.compileArrays l r result name body
+  let definitions := kernels |>.map fun (name, body) => runner.compiler.compileArrays l r result name body
   compileFunctions result directory runner definitions (bufferArguments [.scalar l, .scalar r] 0)
     (encodeArrays l r)
 
 /-- Invoke kernels with two flat buffers and target-width indices. Additional definitions
 provide callees in the same Kraken program. Only the listed kernels are dispatch entries. -/
 def compileIndexedPairFunctions (directory : System.FilePath) (runner : Runner)
-    (l r : InputElement) (result : Cde.Scalar) (count : Nat) (kernels : Array (Except String AArch64.Function))
-    (dependencies : AArch64.Module := #[]) : IO (Compiled (IndexedPairArgs l.native r.native count) result.denote) :=
+    (l r : InputElement) (result : Cde.Scalar) (count : Nat) (kernels : Array (Except String (Native.Function runner.compiler.D)))
+    (dependencies : Native.Module runner.compiler.D := #[]) : IO (Compiled (IndexedPairArgs l.native r.native count) result.denote) :=
   compileFunctions result directory runner kernels (bufferArguments [l, r] count)
     (encodeIndexedPairs l r) dependencies
 
 def compileIndexedArrays (directory : System.FilePath) (runner : Runner)
     (l r : InputElement) (result : Cde.Scalar) (count : Nat)
-    (kernels : Array (String × KrakenCde.IndexedArraysKernel l.ty r.ty result count)) :
+    (kernels : Array (String × runner.compiler.IndexedArraysKernel l.ty r.ty result count)) :
     IO (Compiled (IndexedPairArgs l.native r.native count) result.denote) := do
-  let definitions := kernels.map fun (name, body) => KrakenCde.compileIndexedArrays name body
+  let definitions := kernels.map fun (name, body) => runner.compiler.compileIndexedArrays name body
   compileIndexedPairFunctions directory runner l r result count definitions
 
 /-- The native input for one selected entry: a value for one argument, a tuple for several. -/
@@ -358,9 +415,9 @@ private def encodeProc (ps : List CdeTop.Param) (cases : Array (ProcArgs ps)) : 
 
 /-- Compile all definitions and invoke the entry returned by the module builder. -/
 def compileModule {ps : List CdeTop.Param} {r : Cde.Scalar} (directory : System.FilePath)
-    (runner : Runner) (program : KrakenCde.top.Module (CdeTop.Ref KrakenCde.top ps r)) :
+    (runner : Runner) (program : runner.compiler.top.Module (CdeTop.Ref runner.compiler.top ps r)) :
     IO (Compiled (ProcArgs ps) r.denote) := do
-  let (entry, fs) ← IO.ofExcept (KrakenCde.moduleEntry program)
+  let (entry, fs) ← IO.ofExcept (runner.compiler.moduleEntry program)
   let args := ps.map fun p => match p with
     | .base k => Argument.scalar k
     | .array k => Argument.buffer (.scalar k)
@@ -370,14 +427,14 @@ def compileModule {ps : List CdeTop.Param} {r : Cde.Scalar} (directory : System.
 def compileMutArray {k r : Cde.Scalar} (directory : System.FilePath) (runner : Runner)
     (name : String) (p : CdeTop.MutArrayKernel k r) :
     IO (Compiled (Array k.denote) (r.denote × Array k.denote)) := do
-  let f ← IO.ofExcept (KrakenCde.compileMutArray name p)
+  let f ← IO.ofExcept (runner.compiler.compileMutArray name p)
   compileProgram r directory runner #[f] #[name] [.buffer (.scalar k) true]
     (encodeProc [.array k]) (decodeMutArray k r)
 
 /-- Compile a standalone procedure as a single-entry module. -/
 def compileProc {ps : List CdeTop.Param} {r : Cde.Scalar} (directory : System.FilePath)
-    (runner : Runner) (name : String) (p : KrakenCde.top.Proc ps r) :
+    (runner : Runner) (name : String) (p : runner.compiler.top.Proc ps r) :
     IO (Compiled (ProcArgs ps) r.denote) :=
-  compileModule directory runner (KrakenCde.top.define name p)
+  compileModule directory runner (runner.compiler.top.define name p)
 
 end LeanGen.Testing.NativeCall

@@ -17,16 +17,16 @@ open LeanGen.AArch64.scratch
 /-- Reify the actual compiler output so that instruction selection and label
 positions in the proof are checked independently by the Lean kernel. -/
 def program : Program := by_elab
-  match (KrakenCde.compileMutArray "square_in_place" Kernel.squareInPlace).map
-      AArch64.Function.code with
+  match (AArch64Cde.compileMutArray "square_in_place" Kernel.squareInPlace).map
+      Native.Function.code with
   | .error msg => throwError msg
   | .ok p => return Lean.toExpr p
 
-theorem compiled : (KrakenCde.compileMutArray "square_in_place" Kernel.squareInPlace).map
-    AArch64.Function.code = .ok program := by rfl'
+theorem compiled : (AArch64Cde.compileMutArray "square_in_place" Kernel.squareInPlace).map
+    Native.Function.code = .ok program := by rfl'
 
 abbrev layout (base : Int64) : WellFormedLayout program :=
-  (CodeLayout.checked_map compiled KrakenCde.compileMutArray_layout).code.layout base
+  (CodeLayout.checked_map compiled AArch64Cde.compileMutArray_layout).code.layout base
 
 private def square (x : UInt32) := x * x
 

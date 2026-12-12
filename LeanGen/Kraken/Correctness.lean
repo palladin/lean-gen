@@ -1,5 +1,5 @@
 import LeanGen.Kraken.Steps
-import LeanGen.KrakenCde
+import LeanGen.AArch64Cde
 import LeanGen.Semantics.Proc
 
 /-! Source-to-machine agreement at a procedure boundary. The observation
@@ -15,13 +15,13 @@ open Std.ExtHashMap
 /-- The uniformity proof carried by a kernel transfers link validation from the
 actual compiler to the direct interpreter, for every procedure signature. -/
 theorem runKernel_of_compileKernel {ps : List CdeTop.Param} {r : Cde.Scalar} {name : String}
-    {p : CdeTop.Kernel ps r} {fs : Module} (compiled : KrakenCde.compileKernel name p = .ok fs) :
+    {p : CdeTop.Kernel ps r} {fs : Module} (compiled : AArch64Cde.compileKernel name p = .ok fs) :
     Semantics.runKernel name p = .ok (Semantics.kernelFunction p) := by
   apply Semantics.runKernel_of_validate
-  have same : Semantics.describeKernel p (fun _ => 0) = (p KrakenCde.top).describe :=
+  have same : Semantics.describeKernel p (fun _ => 0) = (p AArch64Cde.top).describe :=
     funext (Semantics.describeKernel_eq p (fun _ => 0))
   rw [same]
-  exact KrakenCde.validate_of_compileKernel compiled
+  exact AArch64Cde.validate_of_compileKernel compiled
 
 /-- The caller supplies the length in X0, the address in X1, a disjoint stack
 area and an arbitrary remaining memory. The same bytes must be returned. -/
@@ -91,7 +91,7 @@ def ArrayAgrees (p : Program) (name : String) (bytes : Nat)
 /-- Agreement only concerns programs that actually come out of the compiler. -/
 def ArrayKernelCorrect (kernel : CdeTop.Kernel [.array .u64] .u64)
     (name : String) (bytes : Nat) : Prop :=
-  ∃ p : Program, (KrakenCde.compileKernel name kernel).map Module.program = .ok p ∧
+  ∃ p : Program, (AArch64Cde.compileKernel name kernel).map Module.program = .ok p ∧
     ArrayAgrees p name bytes (Semantics.evalKernel kernel)
 
 end LeanGen.AArch64

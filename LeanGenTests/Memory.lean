@@ -132,7 +132,7 @@ example (x : UInt32) :
 
 -- Both native arguments point into the same allocation. Observe the caller's cell after return.
 #guard (do
-  let f ← (KrakenCde.compilePair "write_root" writeRoot).toOption
+  let f ← (AArch64Cde.compilePair "write_root" writeRoot).toOption
   let cells := Mem.storeInt (Mem.storeInt (w := 64) ∅ 0x100 4 35) 0x200 8 0x100
   let data := AArch64.machine { X0 := 1, X1 := 0x200, X2 := 1, X3 := 0x200 } cells
   let s ← (AArch64.Module.execute #[f] "write_root" data 256).toOption
@@ -142,7 +142,7 @@ private def checkRoot (dir : System.FilePath) (runner : NativeCall.Runner) (conf
     IO Nat := do
   let word := NativeCall.InputElement.pointer .u32
   let c ← NativeCall.compileIndexedPairFunctions dir runner word word .u32 0
-    #[KrakenCde.compilePair "write_root" writeRoot]
+    #[runner.compiler.compilePair "write_root" writeRoot]
   let prop : Differential (UInt32 × UInt32) UInt32 (NativeCall.IndexedPairArgs UInt32 UInt32 0) UInt32 := {
     spec := fun (_, rhs) => rhs + 7
     adapter := ⟨fun (lhs, rhs) => ⟨⟨0, #[lhs], #[rhs]⟩, #v[]⟩, .ok⟩
@@ -160,19 +160,19 @@ private def rowPointerLocals (width : Cde.Dim) : Cde.PairKernel (RowPtr width) :
         C.ret (C.getAtIndex (C.load saved) (C.index 0))
 
 -- This valid byte offset is 2,250,000,000 and needs a target-width index.
-private def largeFixedCell (C : Cde) : KrakenCde.MatrixKernel C (.fixed 50_000 50_000) .u8 .u8 :=
+private def largeFixedCell (C : Cde) : Native.Generator.MatrixKernel C (.fixed 50_000 50_000) .u8 .u8 :=
   fun matrix _ _ =>
     let row := C.fin (n := 50_000) ⟨45_000, by decide⟩
     let col := C.fin (n := 50_000) ⟨0, by decide⟩
     C.ret (C.arrayGet' (C.arrayGet' matrix row) col)
 
 private def checkMemoryAssembly (runner : NativeCall.Runner) : IO Unit := do
-  let functions ← IO.ofExcept (#[KrakenCde.compilePair "row_pointer_locals" (rowPointerLocals (.param 0)),
-    KrakenCde.compilePair "later_row_bound" (rowPointerLocals (.param 1)),
-    KrakenCde.compileIndexedArrays (count := 1) "indexed_row_bound" (fun xs ys _ =>
-      rowPointerLocals (.param 2) KrakenCde.backend xs ys),
-    KrakenCde.compileMatrix .u8 .u8 (.fixed 50_000 50_000) "large_fixed_cell" (largeFixedCell KrakenCde.backend)].mapM id)
-  let code ← IO.ofExcept (AArch64.Module.render functions)
+  let functions ← IO.ofExcept (#[runner.compiler.compilePair "row_pointer_locals" (rowPointerLocals (.param 0)),
+    runner.compiler.compilePair "later_row_bound" (rowPointerLocals (.param 1)),
+    runner.compiler.compileIndexedArrays (count := 1) "indexed_row_bound" (fun xs ys _ =>
+      rowPointerLocals (.param 2) runner.compiler.backend xs ys),
+    runner.compiler.compileMatrix .u8 .u8 (.fixed 50_000 50_000) "large_fixed_cell" (largeFixedCell runner.compiler.backend)].mapM id)
+  let code ← runner.target.render functions
   let output ← IO.Process.output {
     cmd := "cc", args := #["-c", "-x", "assembler", "-", "-o", "/dev/null"]
   } (some code)
@@ -288,7 +288,7 @@ example (value : UInt64) (dst src : Bool) :
 private def checkMatrix (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
   let compiled ← NativeCall.compileMatrix dir runner .u64 .u64 .dynamic
-    #[("matrix_at", Kernel.matrixAt KrakenCde.backend)]
+    #[("matrix_at", Kernel.matrixAt runner.compiler.backend)]
   let reject := checkRejected compiled
   reject "column" ⟨⟨0, #[10, 11, 12, 13]⟩, #v[2, 2, 0, 2]⟩
   reject "row" ⟨⟨0, #[10, 11, 12, 13]⟩, #v[2, 2, 2, 0]⟩
@@ -308,8 +308,8 @@ private def checkInline (dir : System.FilePath) (runner : NativeCall.Runner) (co
     IO Nat := do
   let _ : Plausible.Arbitrary (Lookup 2 3) := ⟨genLookup 2 3⟩
   let compiled ← NativeCall.compileIndexedArray dir runner .u64 .u64 2
-    #[("inline_at", Kernel.inlineEntry KrakenCde.backend), ("write_element", writeElement KrakenCde.backend),
-      ("cube_lookup", cubeEntry KrakenCde.backend)]
+    #[("inline_at", Kernel.inlineEntry runner.compiler.backend), ("write_element", writeElement runner.compiler.backend),
+      ("cube_lookup", cubeEntry runner.compiler.backend)]
   let cube ← compiled.invokeMany #[⟨⟨2, #[10, 11, 12, 13, 14, 15, 16, 17]⟩, #v[0, 0]⟩]
   unless cube == #[28] do throw <| IO.userError s!"cube_lookup returned {cube}"
   let prop : Differential (Lookup 2 3) UInt64 (NativeCall.IndexedArgs UInt64 2) UInt64 := {
@@ -318,7 +318,7 @@ private def checkInline (dir : System.FilePath) (runner : NativeCall.Runner) (co
                  liftResult := .ok }
     invokeMany := compiled.invokeMany }
   let fixed ← NativeCall.compileMatrix dir runner .u64 .u64 (.fixed 2 3)
-    #[("matrix_at_2x3", Kernel.matrixAt KrakenCde.backend)]
+    #[("matrix_at_2x3", Kernel.matrixAt runner.compiler.backend)]
   let fixedProp := { prop with invokeMany := fixed.invokeMany }
   let fixedReport ← fixedProp.run config #[fixture]
   let matrixReads ← checkReport "matrix_at_2x3" fixed runner config fixedProp fixedReport
@@ -338,7 +338,7 @@ private def checkInline (dir : System.FilePath) (runner : NativeCall.Runner) (co
 private def checkRagged (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
   let compiled ← NativeCall.compileIndexedArrays dir runner (.scalar .u64) .index .u64 2
-    #[("ragged_at", Kernel.raggedEntry KrakenCde.backend)]
+    #[("ragged_at", Kernel.raggedEntry runner.compiler.backend)]
   checkRejected compiled "reversed-offsets"
     ⟨⟨0, #[10, 11, 12], #[0, 3, 2]⟩, #v[1, 0]⟩
   let prop : Differential RaggedCase (Option UInt64) (NativeCall.IndexedPairArgs UInt64 USize 2) UInt64 := {
@@ -352,7 +352,7 @@ private def checkRagged (dir : System.FilePath) (runner : NativeCall.Runner) (co
 
 private def checkRetarget (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
-  let compiled ← NativeCall.compileProc dir runner "retarget" (Kernel.retargetProc KrakenCde.top)
+  let compiled ← NativeCall.compileProc dir runner "retarget" (Kernel.retargetProc runner.compiler.top)
   let prop : Differential (UInt32 × UInt32) (UInt32 × UInt32) (UInt32 × UInt32) UInt64 := {
     spec := fun (a, b) => Spec.retarget a b
     adapter := { lower := id, liftResult := fun raw => .ok (unpack raw) }
@@ -385,13 +385,13 @@ private def rectangle (rows : List UInt32) (width : Nat) : List (List UInt32) :=
 
 private def checkRows (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
-  let C := KrakenCde.top
+  let C := runner.compiler.top
   let length := C.argArray (k := .u32) "row" fun xs =>
     C.procBody (C.ret (C.cast .u32 (C.sizeOps.toUInt64 (C.arrayLen xs))))
   -- The raw caller normally names its left buffer length nl.
   let lengthRef ← IO.ofExcept ((C.define "nl" length).run)
-  let dependencies ← IO.ofExcept (KrakenCde.compileModule (C.define "nl" length))
-  let forward (width : Cde.Dim) (name : String) := KrakenCde.compileIndexedArrays (σ := .closed)
+  let dependencies ← IO.ofExcept (runner.compiler.compileModule (C.define "nl" length))
+  let forward (width : Cde.Dim) (name : String) := runner.compiler.compileIndexedArrays (σ := .closed)
     (α := .array width .u32) (β := .array width .u32) (count := 0) name fun xs _ _ =>
       C.ret (lengthRef (C.getAtIndex xs (C.index 0)))
   let emptyShape : Cde.PairKernel (.array 0 .u32) := fun c {_ _} xs ys =>
@@ -399,9 +399,9 @@ private def checkRows (dir : System.FilePath) (runner : NativeCall.Runner) (conf
   let badCell : Cde.PairKernel (.array 0 .u32) := fun c {_ _} xs _ =>
     c.ret (c.getAtIndex (c.getAtIndex xs (c.index 0)) (c.index 0))
   let compiled ← NativeCall.compileIndexedPairFunctions dir runner (.scalar .u32) (.scalar .u32) .u32 2 #[
-    KrakenCde.compilePair "corners" corners, KrakenCde.compilePair "empty_shape" emptyShape,
+    runner.compiler.compilePair "corners" corners, runner.compiler.compilePair "empty_shape" emptyShape,
     forward 0 "forward_empty", forward (.param 1) "forward_dynamic",
-    KrakenCde.compilePair "empty_cell" badCell] dependencies
+    runner.compiler.compilePair "empty_cell" badCell] dependencies
   let inputs (x : List UInt32 × List UInt32) :=
     let xs := x.1.take 6
     let ys := x.2.take 6

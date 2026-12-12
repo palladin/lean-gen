@@ -1,4 +1,4 @@
-import LeanGen.KrakenCde
+import LeanGen.Kraken.Compiler
 import LeanGen.Examples.Strymonas.AmRadio.Spec
 import LeanGen.Examples.Strymonas.Benchmarks.Correctness
 import LeanGen.Examples.Strymonas.Correctness
@@ -19,8 +19,8 @@ structure Example (Input : Type) (Program : Type u) where
   spec : Input → UInt32
   program : Program
 
-def arrayExamples : Array (Example (List UInt32) (KrakenCde.ArrayArg 0 .u32 → KrakenCde.Stm .closed .u32)) :=
-  let C := KrakenCde.backend
+def arrayExamples (g : Native.Generator) : Array (Example (List UInt32) (g.ArrayArg 0 .u32 → g.Stm .closed .u32)) :=
+  let C := g.backend
   #[⟨"sum_squares", Benchmarks.Spec.sumOfSquares, Benchmarks.Kernel.sumOfSquares C⟩,
     ⟨"sum", Benchmarks.Spec.sum, Benchmarks.Kernel.sum C⟩,
     ⟨"sum_squares_even", Benchmarks.Spec.sumOfSquaresEven, Benchmarks.Kernel.sumOfSquaresEven C⟩]
@@ -48,12 +48,12 @@ def bytePairs : Array (PairExample .u8) :=
   #[⟨"decoding", Benchmarks.Spec.decoding, Benchmarks.Kernel.decoding⟩]
 
 /-- Compile all runnable kernels with their native ABI signatures. -/
-def compileModule : Except String AArch64.Module := do
-  let squares64 ← KrakenCde.compileKernel "sum_squares_u64" (Benchmarks.Kernel.sumOfSquaresProc 0)
-  let unary ← arrayExamples.mapM fun e => KrakenCde.compileArray .u32 .u32 e.name e.program
-  let closed ← closedExamples.mapM fun e => KrakenCde.compileKernel e.name e.program
-  let words ← wordPairs.mapM fun e => KrakenCde.compilePair e.name e.program
-  let bytes ← bytePairs.mapM fun e => KrakenCde.compilePair e.name e.program
+def compileModule (g : Native.Generator) : Except String (Native.Module g.D) := do
+  let squares64 ← g.compileKernel "sum_squares_u64" (Benchmarks.Kernel.sumOfSquaresProc 0)
+  let unary ← (arrayExamples g).mapM fun e => g.compileArray .u32 .u32 e.name e.program
+  let closed ← closedExamples.mapM fun e => g.compileKernel e.name e.program
+  let words ← wordPairs.mapM fun e => g.compilePair e.name e.program
+  let bytes ← bytePairs.mapM fun e => g.compilePair e.name e.program
   return squares64 ++ unary ++ closed.flatten ++ words ++ bytes
 
 end LeanGen.Examples.Strymonas

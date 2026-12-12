@@ -73,7 +73,7 @@ def Admissible (ty : NativeType) (v : UInt64) : Prop :=
 
 theorem scalar_fits {k : Cde.Scalar} (x : k.denote) :
     Admissible (.scalar k) (k.toBits x).toUInt64 := by
-  have width : (NativeType.scalar k).bytes * 8 = k.width := by
+  have width : (LeanGen.Native.NativeType.scalar k).bytes * 8 = k.width := by
     cases k with
     | int i => cases i <;> rfl
     | _ => rfl

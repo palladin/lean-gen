@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -50,14 +50,14 @@ theorem Expression.lit {k : Cde.Scalar} (x : k.denote) :
 
 theorem dimension_ok {st : σ.denoteIn env} {v : Slot} {n : Dim}
     (ctx : Scope g R s) (h : State g R s σ st w d)
-    (built : (KrakenCde.dimension n).run s = .ok (v,u)) :
+    (built : (AArch64Cde.dimension n).run s = .ok (v,u)) :
     u = s ∧ Earlier s v ∧ Protected g v ∧ ∃ raw, Holds g.c w v raw ∧ raw.toNat = n.eval env := by
   cases n with
   | fixed n =>
     obtain ⟨rfl, rfl, fit⟩ := literal_ok (ty := .size) (n := n) built
     exact ⟨rfl, trivial, trivial, _, .lit fit, UInt64.toNat_ofNat_of_lt' fit⟩
   | param n =>
-    simp [KrakenCde.dimension] at built
+    simp [AArch64Cde.dimension, Native.Generator.dimension] at built
     cases eq : s.dimensions[n]? with
     | none => rw [eq] at built; contradiction
     | some slot =>

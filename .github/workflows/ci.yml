@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   build-and-test:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: leanprover/lean-action@v1
@@ -19,5 +23,7 @@ jobs:
           build: false
           test: false
       - run: lake build
+      - run: lake exe lean-gen-demo
+      - run: cc -c build/example/kernel.s -o build/example/kernel.o
       - run: lake test
       - run: git diff --check

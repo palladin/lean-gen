@@ -1,5 +1,5 @@
 import LeanGen.Kraken.Layout
-import LeanGen.CdeTop.Link
+import LeanGen.Kraken.Native
 
 /-! Kraken is the code representation. Functions carry just the additional information
 needed to check links and expose the word-based calling convention. -/
@@ -8,62 +8,19 @@ set_option autoImplicit false
 
 namespace LeanGen.AArch64
 
-inductive NativeType where
-  | scalar (kind : Cde.Scalar)
-  | size | flag | ptr | unit
-  deriving BEq, Inhabited
+export LeanGen.Native (NativeType nativeType leafType arrayDimensions Signature Slot symbol assemblyFile)
 
-def NativeType.bytes : NativeType → Nat
-  | .scalar k => k.width / 8
-  | .size | .ptr => 8
-  | .flag => 1
-  | .unit => 0
-
-def nativeType : Cde.Ty → NativeType
-  | .scalar k => .scalar k
-  | .ptr .. | .array .. => .ptr
-  | .index | .fin _ => .size
-  | .unit => .unit
-  | .bool => .flag
-
-/-- Scalar or pointer storage at the leaves of a row-major array. -/
-def leafType : Cde.Ty → NativeType
-  | .array _ t => leafType t
-  | t => nativeType t
-
-/-- Array extents in the order multiplied by the native subscript lowering. -/
-def arrayDimensions : Cde.Ty → List Cde.Dim
-  | .array n t => n :: arrayDimensions t
-  | _ => []
-
-structure Signature where
-  args : Array NativeType
-  result : NativeType
-  deriving BEq, Inhabited
-
-structure Function where
-  name : String
-  signature : Signature
-  code : Program
-  callees : Array (String × Signature) := #[]
-
+abbrev Function := Native.Function Directive
 abbrev Module := Array Function
+abbrev BuildState := Native.BuildState Directive
+abbrev Build := Native.Build Directive
 
 def Module.program (fs : Module) : Program := fs.toList.flatMap (·.code)
-
-private def Module.checkSignatures (fs : Module) : Except String Unit := do
-  let mut seen : Std.TreeMap String Signature := {}
-  for f in fs do
-    NativeABI.validateProcedure f.name (f.signature.args.isEmpty && f.signature.result == .scalar .i32)
-    if seen.contains f.name then throw s!"Duplicate procedure '{f.name}'"
-    for (name, sig) in f.callees do
-      unless seen[name]? == some sig do throw s!"Missing or incompatible callee '{name}' in '{f.name}'"
-    seen := seen.insert f.name f.signature
 
 /-- Check the signature table and the layout of the complete module.
 This also covers modules assembled by hand for execution or rendering. -/
 def Module.check (fs : Module) : Except String Unit := do
-  fs.checkSignatures
+  Native.Module.checkSignatures fs
   CodeLayout.check fs.program
 
 theorem Module.checked_layout {fs : Module} (h : fs.check = .ok ()) :
@@ -82,15 +39,12 @@ theorem Module.verify_ok {α : Type} {project : α → Module} {x y : α} :
 
 def instr (op : Operation .W64) : Directive := .instr ⟨.W64, op⟩
 
-/-- Only external symbols need the platform prefix. Branch labels are local. -/
 def assembly (exports : List String) (p : Program) : String :=
-  let sym := fun s => if System.Platform.isOSX then "_" ++ s else s
   let body := p.map fun d => match d with
-    | .label s => if exports.contains s then .label (sym s) else d
-    | .instr ⟨.W64, .BL (.label s)⟩ => instr (.BL (.label (sym s)))
+    | .label s => if exports.contains s then .label (symbol s) else d
+    | .instr ⟨.W64, .BL (.label s)⟩ => instr (.BL (.label (symbol s)))
     | _ => d
-  let globals := exports.map fun s => ".globl " ++ sym s
-  String.intercalate "\n" ([".text"] ++ globals ++ [Kraken.AArch64.print body, ""])
+  assemblyFile exports (Kraken.AArch64.print body)
 
 def Module.render (fs : Module) : Except String String := do
   fs.check
@@ -98,26 +52,6 @@ def Module.render (fs : Module) : Except String String := do
 
 def Module.writeAssembly (fs : Module) (path : System.FilePath) : IO Unit := do
   IO.FS.writeFile path (← IO.ofExcept fs.render)
-
-/-- All live values survive calls and branches. A local address is recomputed from
-the fixed frame base and cannot outlive its region. -/
-inductive Slot where
-  | literal (bits : Nat)
-  | stack (offset : Nat)
-  | address (offset : Nat)
-  deriving Inhabited
-
-structure BuildState where
-  name : String
-  code : Array Directive := #[]
-  size : Nat := 0
-  nextLabel : Nat := 0
-  dimensions : Array Slot := #[]
-  formals : Std.HashMap String Slot := {}
-  params : Array NativeType := #[]
-  callees : Array (String × Signature) := #[]
-
-abbrev Build := StateT BuildState (Except String)
 
 def reg (r : XReg) : RegOrZr .W64 := .low (.reg r) .W64
 def base (r : XReg) : RegOrSp .W64 := .low (.reg r) .W64
@@ -277,7 +211,7 @@ def finish (name : String) (result : NativeType) (s : BuildState) : Function :=
 
 def function (name : String) (result : NativeType) (action : Build Slot) : Except String Function := do
   let (_, s) ← (do load .X0 (← action) : Build Unit).run { name }
-  CodeLayout.verify Function.code (finish name result s)
+  CodeLayout.verify Native.Function.code (finish name result s)
 
 theorem function_layout {name : String} {ty : NativeType} {action : Build Slot} {f : Function}
     (h : function name ty action = .ok f) : CodeLayout.Checked f.code := by

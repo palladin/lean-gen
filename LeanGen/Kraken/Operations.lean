@@ -46,8 +46,7 @@ def convert (src dst : Cde.Scalar) (a : Slot) : Build Slot := do
 def fp (k : Cde.Scalar) (op : Runtime.FloatOp) (a b : Slot) : Build Slot :=
   invoke (if k == .f32 then "lean_gen_f32" else "lean_gen_f64") #[.literal op.tag, a, b]
 
-inductive Binary where
-  | add | sub | mul | udiv | sdiv | urem | and | or | xor
+export LeanGen.Native (Binary)
 
 /-- SDIV/UDIV yield zero at divisor zero. The multiply-subtract consequently
 returns the dividend for remainder by zero, as required by the source semantics. -/

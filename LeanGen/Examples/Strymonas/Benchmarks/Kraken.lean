@@ -17,26 +17,23 @@ open LeanGen.AArch64.scratch
 /-- Reify the actual compiler output so that instruction selection and label
 positions in the proof are checked independently by the Lean kernel. -/
 def program : Program := by_elab
-  match (KrakenCde.compileKernel "sum_squares_u64" (Kernel.sumOfSquaresProc 0)).map
+  match (AArch64Cde.compileKernel "sum_squares_u64" (Kernel.sumOfSquaresProc 0)).map
       AArch64.Module.program with
   | .error msg => throwError msg
   | .ok p => return Lean.toExpr p
 
-theorem compiled : (KrakenCde.compileKernel "sum_squares_u64" (Kernel.sumOfSquaresProc 0)).map
+theorem compiled : (AArch64Cde.compileKernel "sum_squares_u64" (Kernel.sumOfSquaresProc 0)).map
     AArch64.Module.program = .ok program := by rfl'
 
 abbrev layout (base : Int64) : WellFormedLayout program :=
-  (CodeLayout.checked_map compiled KrakenCde.compileKernel_layout).code.layout base
+  (CodeLayout.checked_map compiled AArch64Cde.compileKernel_layout).code.layout base
 
 private def step (a x : UInt64) := a + x * x
 
 private theorem source (xs : Array UInt64) :
     Semantics.evalKernel (Kernel.sumOfSquaresProc 0) xs = .ok (xs.toList.foldl step 0) := by
-  obtain ⟨ys, rfl⟩ : ∃ ys : List UInt64, ys.toArray = xs := ⟨xs.toList, by simp⟩
-  with_unfolding_all
-    change (if h : ys.toArray.size = ys.toArray.size then _ else _) = _
-    rw [dite_eq_left rfl, List.toList_toArray]
-    exact sumOfSquaresFrom_correct (k := .u64) ys 0
+  rw [sumOfSquaresProc_correct, Spec.sumOfSquares, List.foldl_map]
+  rfl
 
 private structure Context where
   xs : Array UInt64
@@ -300,12 +297,7 @@ theorem sumOfSquares_machine_spec :
   obtain ⟨p, hp, agrees⟩ := sumOfSquares_kernel_correct
   rw [compiled] at hp
   cases hp
-  have result : Semantics.evalKernel (Kernel.sumOfSquaresProc 0) =
-      fun xs => .ok (Spec.sumOfSquares xs.toList) := by
-    funext xs
-    rw [source, Spec.sumOfSquares, List.foldl_map]
-    rfl
-  rw [result] at agrees
+  rw [funext sumOfSquaresProc_correct] at agrees
   exact agrees
 
 end LeanGen.Examples.Strymonas.Benchmarks.KrakenProof

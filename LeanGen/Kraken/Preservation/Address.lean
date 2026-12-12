@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -44,7 +44,7 @@ theorem Raw.admissible {x : t.denoteIn env} (rep : Raw env g t x raw) :
   | _ => change 0 < 64 ∧ raw.toNat < 2 ^ 64; exact ⟨by decide,raw.toNat_lt_size⟩
 
 def rowOffset (dims : List Dim) (i : Slot) : Build Slot :=
-  dims.foldlM (fun acc dim => do Build.bin .size .mul acc (← KrakenCde.dimension dim)) i
+  dims.foldlM (fun acc dim => do Build.bin .size .mul acc (← AArch64Cde.dimension dim)) i
 
 theorem Forward.rowOffset (dims : List Dim) (i : Slot) : Forward (Preservation.rowOffset dims i) :=
   Forward.fold fun _ _ => (Forward.dimension _).bind fun _ => Forward.bin ..
@@ -71,7 +71,7 @@ theorem Evaluates.rowOffset (dims : List Dim) {j : Nat} (o : Operand g s w i j.t
 
 theorem Evaluates.element {j : Nat} (base : Cde.IsBase t)
     (ptr : Operand g s w p addr) (idx : Operand g s w i j.toUInt64) :
-    Evaluates g R s w st .index (KrakenCde.element t p i)
+    Evaluates g R s w st .index (AArch64Cde.element t p i)
       (.ok (addr + (j * extent env t).toUInt64).toNat) := by
   change Evaluates _ _ _ _ _ _ (Preservation.rowOffset (arrayDimensions t) i >>=
     fun off => Build.offset (leafType t) p off) _
@@ -142,7 +142,7 @@ theorem Expression.elementAddr
     Expression R ((Semantics.kernelOperations env).elementAddr a x)
       (kernelOperations.elementAddr b y) := by
   refine Expression.of_eval (act := do
-    KrakenCde.element t (← expressionAction b) (← expressionAction y)) rfl ?_
+    AArch64Cde.element t (← expressionAction b) (← expressionAction y)) rfl ?_
   intro g s w st ctx lev
   change Evaluates g R s w st (.ptr t r) _ (do return Semantics.elementLocation (← a st) (← x st))
   refine (left.eval lev).bind (ctx.expr da) (fun _ => (ctx.expr dx).bind fun _ => Forward.element ..) ?_

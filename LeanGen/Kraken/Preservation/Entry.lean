@@ -7,7 +7,7 @@ set_option autoImplicit false
 namespace LeanGen.AArch64
 open CdeTop (Param ProcArgs)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction procedureAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction procedureAction resultAction)
 
 namespace Build
 theorem bind_ok {α β} {a : Build α} {b : α → Build β} {s t : BuildState} {y : β}
@@ -195,12 +195,12 @@ theorem procedure_entry {env : Cde.Dim.Env} {R : Relation env} {ps : List Param}
 body, final load into X0 and the frame selected by code generation. -/
 theorem kernel_entry {ps : List Param} {r : Cde.Scalar} {p : CdeTop.Kernel ps r}
     {name : String} {fs : Module}
-    (compiled : KrakenCde.compileKernel name p = .ok fs)
-    (regular : leaf? ⟨name, ps, r, (p KrakenCde.top).describe {}⟩ = none) :
+    (compiled : AArch64Cde.compileKernel name p = .ok fs)
+    (regular : leaf? ⟨name, ps, r, (p AArch64Cde.top).describe {}⟩ = none) :
     ∃ ret mid final, (∀ xs : ProcArgs ps, let env := dimensions ps xs
       Entry env r (empty env) {name} (actuals ps xs) (Semantics.evalKernel p xs) ret mid) ∧
       (Build.load .X0 ret).run mid = .ok ((), final) ∧ fs = #[Build.finish name (.scalar r) final] := by
-  obtain ⟨_, run, rfl⟩ := KrakenCde.function_of_compileKernel compiled regular
+  obtain ⟨_, run, rfl⟩ := AArch64Cde.function_of_compileKernel compiled regular
   obtain ⟨ret, mid, final, built, loaded, rfl⟩ := Build.function_ok run
   refine ⟨ret, mid, final, ?_, loaded, rfl⟩
   intro xs

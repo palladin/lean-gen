@@ -9,7 +9,7 @@ namespace Writable
 open Cde (Ty Dim Region)
 open CdeTop (MutArrayKernel)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand statementAction resultAction)
+open AArch64Cde (kernelOperations operand statementAction resultAction)
 open Kraken.AArch64.AAPCS64 Std.ExtHashMap
 
 variable {k r : Cde.Scalar} {name : String} {env : Dim.Env}
@@ -43,16 +43,17 @@ theorem first_param (name : String) :
 theorem second_param (name : String) :
     (Build.parameter .ptr).run (first name) = .ok (.stack 8,second name) := by rfl'
 
-theorem extract (ok : KrakenCde.compileMutArray name p = .ok f) :
+theorem extract (ok : AArch64Cde.compileMutArray name p = .ok f) :
     ∃ v mid final, (statementAction (target p)).run (beginBody name) = .ok (some v,mid) ∧
       (Build.load .X0 v).run mid = .ok ((),final) ∧ f = Build.finish name (.scalar r) final := by
-  unfold KrakenCde.compileMutArray at ok
+  unfold AArch64Cde.compileMutArray at ok
   obtain ⟨_, _, emit⟩ := CdeTop.exists_of_bind_eq_ok ok
   obtain ⟨_, built, out⟩ := CdeTop.exists_of_bind_eq_ok emit
+  change Module.verify (fun fn => #[fn]) _ = .ok f at out
   obtain ⟨rfl, _⟩ := Module.verify_ok.mp out
   obtain ⟨v,mid,final,run,last,rfl⟩ := Build.function_ok built
   change (resultAction (target p)).run (beginBody name) = .ok (v,mid) at run
-  unfold resultAction KrakenCde.result at run
+  unfold resultAction AArch64Cde.result Native.Generator.result at run
   obtain ⟨val,t,act,done⟩ := Build.bind_ok run
   cases val with
   | none => contradiction

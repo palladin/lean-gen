@@ -15,12 +15,20 @@ require Kraken from git "https://github.com/AeneasVerif/kraken"
 
 lean_lib LeanGenRunner
 
+-- The two Kraken ISA libraries cannot be imported into one Lean environment.
+@[default_target] lean_lib LeanGenX64
+
+@[default_target] lean_exe «lean-gen-x64» where
+  root := `LeanGenX64.Main
+
 @[default_target] lean_lib LeanGenTests
 
 @[default_target] lean_exe «lean-gen-demo» where
   root := `Main
+  needs := #[`@/«lean-gen-x64»]
 
 @[default_target] lean_exe leanGenTest where
   root := `LeanGenTests.Main
   supportInterpreter := true
-  needs := #[`+LeanGenRunner:o, `+LeanGen.Kraken.Runtime:o, `+LeanGen.Cde.Scalar:o]
+  needs := #[`@/«lean-gen-x64», `+LeanGenX64,
+    `+LeanGenRunner:o, `+LeanGen.Kraken.Runtime:o, `+LeanGen.Cde.Scalar:o]

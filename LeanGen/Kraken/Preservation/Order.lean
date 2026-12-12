@@ -9,7 +9,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -59,14 +59,14 @@ theorem Expression.equal (da : Derives R (.exp σ (.scalar k)) a b)
     Expression R ((Semantics.kernelOperations env).equal a x) (kernelOperations.equal b y) :=
   comparison (e := (Semantics.kernelOperations env).equal a x) (v := kernelOperations.equal b y)
     .EQ .EQ .eq (fun k => (Semantics.scalarNum k).equal) (fun i => by rw [ite_self]; exact int_equal i)
-    (fun _ _ _ _ h => h) da dx left right (fun _ => rfl) rfl
+    (fun _ _ _ _ h => h) da dx left right (fun _ => rfl) (by cases k with | int i => cases i <;> rfl | _ => rfl)
 
 theorem Expression.lt (da : Derives R (.exp σ (.scalar k)) a b)
     (dx : Derives R (.exp σ (.scalar k)) x y) (left : Expression R a b) (right : Expression R x y) :
     Expression R ((Semantics.kernelOperations env).lt a x) (kernelOperations.lt b y) :=
   comparison (e := (Semantics.kernelOperations env).lt a x) (v := kernelOperations.lt b y)
     .CC .LT .lt (fun k => (Semantics.scalarNum k).lt) (fun i => int_order i false)
-    (fun _ _ _ _ h => h) da dx left right (fun _ => rfl) rfl
+    (fun _ _ _ _ h => h) da dx left right (fun _ => rfl) (by cases k with | int i => cases i <;> rfl | _ => rfl)
 
 theorem Expression.gt (da : Derives R (.exp σ (.scalar k)) a b)
     (dx : Derives R (.exp σ (.scalar k)) x y) (left : Expression R a b) (right : Expression R x y) :
@@ -78,7 +78,7 @@ theorem Expression.gt (da : Derives R (.exp σ (.scalar k)) a b)
       rw [flip]
       intro _ _ _ _ _ _ hx hy
       exact int_order i true hx hy)
-    (fun _ _ _ _ h => h) da dx left right (fun _ => rfl) rfl
+    (fun _ _ _ _ h => h) da dx left right (fun _ => rfl) (by cases k with | int i => cases i <;> rfl | _ => rfl)
 
 end Preservation
 end LeanGen.AArch64

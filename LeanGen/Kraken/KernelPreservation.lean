@@ -15,7 +15,7 @@ variable {ps : List Param} {r : Cde.Scalar} {name : String} {fs : Module}
 The agreement covers all valid calls, including bounds faults and divergence.
 The kernel's construction supplies the induction principle for both backends. -/
 theorem compileKernel_correct (p : Kernel ps r)
-    (compiled : KrakenCde.compileKernel name p = .ok fs) :
+    (compiled : AArch64Cde.compileKernel name p = .ok fs) :
     Agrees (ps := ps) (k := r) name fs (Semantics.evalKernel p) := by
   obtain ⟨f, linked, result⟩ := Preservation.kernel_correct p compiled
   rw [runKernel_of_compileKernel compiled] at linked
@@ -26,7 +26,7 @@ theorem compileKernel_correct (p : Kernel ps r)
 
 /-- Compose a source-level specification proof with compiler correctness. -/
 theorem compileKernel_spec (p : Kernel ps r) (spec : ProcArgs ps → r.denote)
-    (compiled : KrakenCde.compileKernel name p = .ok fs)
+    (compiled : AArch64Cde.compileKernel name p = .ok fs)
     (correct : ∀ xs, Semantics.evalKernel p xs = .ok (spec xs)) :
     Agrees (ps := ps) (k := r) name fs (fun xs => .ok (spec xs)) := by
   rw [← funext correct]

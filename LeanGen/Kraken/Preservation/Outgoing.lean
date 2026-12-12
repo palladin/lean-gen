@@ -9,7 +9,7 @@ namespace LeanGen.AArch64.Preservation
 open Std.ExtHashMap Kraken.AArch64.AAPCS64
 open Cde (Region Ty Dim)
 open CdeTop (Param ProcArgs)
-open KrakenCde (kernelOperations operand expressionAction)
+open AArch64Cde (kernelOperations operand expressionAction)
 
 variable {env : Dim.Env} {R : Relation env} {g : World} {s u z : BuildState} {w w' : Words}
     {σ : Region} {t : Ty} {d : MachineData} {k r : Cde.Scalar} {ps : List Param}
@@ -29,7 +29,7 @@ theorem Contents.readable {a : Dim} {ys : Vector k.denote (a.eval env)}
   let j : Fin (a.eval env) := ⟨i, by simpa using hi⟩
   have child := res.child j
   have step : extent env (.scalar k) = k.width/8 := by
-    simp [extent,cellCount,leafType,nativeType,NativeType.bytes]
+    simp [extent,cellCount,leafType,nativeType,LeanGen.Native.NativeType.bytes]
   have width : Width (k.width/8) := leaf_width (.scalar k)
   have size := child.fits
   have pos := width.pos

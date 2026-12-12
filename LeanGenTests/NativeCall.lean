@@ -160,7 +160,7 @@ private def checkReplay (compiled : Compiled (ArrayArgs UInt32) UInt32) : IO Uni
 /-- Recompile with the same runner in the same directory, then exercise both handles. -/
 def checkNativeCall (directory : System.FilePath) (runner : NativeCall.Runner)
     (squares : Compiled (ArrayArgs UInt32) UInt32) : IO Unit := do
-  let C := KrakenCde.backend
+  let C := runner.compiler.backend
   let xs : List UInt32 := [2, 3]
   let limit := runner.maxIndex
   let high := lastIteration C (limit.val / 2 + 1) (by
@@ -168,7 +168,7 @@ def checkNativeCall (directory : System.FilePath) (runner : NativeCall.Runner)
     have := USize.le_size
     omega)
   let last := lastIteration C limit.val limit.isLt
-  let cases : Array (String × (KrakenCde.ArrayArg 0 .u32 → C.Stm .closed .u32) × UInt32) := #[
+  let cases : Array (String × (runner.compiler.ArrayArg 0 .u32 → C.Stm .closed .u32) × UInt32) := #[
     ("sum", Examples.Strymonas.Benchmarks.Kernel.sum C, xs.sum),
     ("count", count C, UInt32.ofNat xs.length),
     ("constant", fun _ => C.ret (C.u32 42), 42), ("write_only", fun _ => writeOnly C, 42),
@@ -176,7 +176,7 @@ def checkNativeCall (directory : System.FilePath) (runner : NativeCall.Runner)
     ("nested", fun _ => Tests.nested C, 10), ("high_bit", fun _ => high, 1), ("max_index", fun _ => last, 1),
     ("index_boundaries", indexBoundaries C limit, 9), ("word_arithmetic", fun _ => wordArithmetic C, 63),
     ("bound_snapshot", boundSnapshot C, UInt32.ofNat xs.length)]
-  let rejected := (rejectedSizes C limit).map fun (name, body) => (name, fun _ : KrakenCde.ArrayArg 0 .u32 => body)
+  let rejected := (rejectedSizes C limit).map fun (name, body) => (name, fun _ : runner.compiler.ArrayArg 0 .u32 => body)
   let kernels := cases |>.map fun (name, body, _) => (name, body)
   let fixtures ← NativeCall.compileArray directory runner .u32 .u32 (kernels ++ rejected)
   let args := ArrayArgs.ofList 0 xs

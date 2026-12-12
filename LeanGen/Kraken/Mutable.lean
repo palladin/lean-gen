@@ -23,7 +23,7 @@ def mutReturn (ptr : UInt64) (rest : DataMem) (bytes : Nat) (ra : Int64)
 
 def MutArrayKernelCorrect (kernel : CdeTop.MutArrayKernel .u32 .u64)
     (name : String) (bytes : Nat) : Prop :=
-  ∃ p : Program, (KrakenCde.compileMutArray name kernel).map Function.code = .ok p ∧
+  ∃ p : Program, (AArch64Cde.compileMutArray name kernel).map Native.Function.code = .ok p ∧
     ∃ h : name ∈ Kraken.Program.labels p, ∀ [Kraken.WellFormedLayout p] (ra : Int64)
     (xs : Array UInt32) (ptr : UInt64) (rest : DataMem), xs.size * 4 ≤ 2 ^ 64 →
     CallSpec p name ra (mutCall xs ptr rest bytes ra)

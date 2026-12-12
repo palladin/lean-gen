@@ -10,7 +10,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 /-- Number of consecutive leaf cells occupied by one value, before conversion to bytes. -/
 def cellCount (env : Dim.Env) : Ty → Nat
@@ -186,7 +186,7 @@ structure Bindings {env : Dim.Env} (g : World) (R : Relation env) (w : Words) : 
     ∃ x v, a = (fun _ => .ok x) ∧ expressionAction b = pure v ∧
       Protected g v ∧ ∃ raw, Holds g.c w v raw ∧ Raw env g t x raw
   linked {ps k a b} : R.symbol ps k a b → g.c.borrow = .empty ∧
-    Callee g.image g.extra (KrakenCde.callee b).name ps k (Semantics.applyInputs ps a)
+    Callee g.image g.extra (AArch64Cde.callee b).name ps k (Semantics.applyInputs ps a)
 
 /-- Static scope facts can be reused at each iteration. -/
 structure Scope {env : Dim.Env} (g : World) (R : Relation env) (s : BuildState) : Prop where
@@ -195,7 +195,7 @@ structure Scope {env : Dim.Env} (g : World) (R : Relation env) (s : BuildState) 
   vars {σ t a b} : R.exp σ t a b → ∃ v, expressionAction b = pure v ∧ Earlier s v
   dims {i : Nat} {v} : s.dimensions[i]? = some v → Earlier s v
   linked {ps k a b} : R.symbol ps k a b → g.c.borrow = .empty ∧
-    Callee g.image g.extra (KrakenCde.callee b).name ps k (Semantics.applyInputs ps a)
+    Callee g.image g.extra (AArch64Cde.callee b).name ps k (Semantics.applyInputs ps a)
 
 def Dims (env : Dim.Env) (g : World) (ds : Array Slot) (w : Words) : Prop :=
   ∀ i v, ds[i]? = some v → Protected g v ∧ ∃ raw, Holds g.c w v raw ∧ raw.toNat = env i

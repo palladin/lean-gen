@@ -82,15 +82,14 @@ private instance : Plausible.Shrinkable Case := ⟨fun c =>
   c.bound.shrink.map (fun e => {c with bound := e}) ++ c.body.shrink.map (fun e => {c with body := e}) ++
   (Plausible.Shrinkable.shrink (c.x, c.y)).map (fun (x, y) => {c with x, y})⟩
 
-private def Case.kernel (c : Case) (xs : KrakenCde.ArrayArg 0 .u8) : KrakenCde.Stm .closed .u8 :=
-  let C := KrakenCde.backend
+private def Case.kernel (c : Case) (C : Cde) (xs : C.Exp .closed (.array (.param 0) .u8)) : C.Stm .closed .u8 :=
   let x := C.getAtIndex xs (C.index 0)
   let y := C.getAtIndex xs (C.index 1)
   C.letL (c.bound.emit C x y) fun z => C.ret (c.body.emit C z y)
 
 private def runBatch (dir : System.FilePath) (runner : NativeCall.Runner) (cases : Array Case) :
     IO (Array UInt8) := do
-  let kernels := cases.zipIdx.map fun (c, i) => (s!"word_{i}", c.kernel)
+  let kernels := cases.zipIdx.map fun (c, i) => (s!"word_{i}", c.kernel runner.compiler.backend)
   let compiled ← NativeCall.compileArray dir runner .u8 .u8 kernels
   compiled.invokeMany (cases.zipIdx.map fun (c, i) => ⟨i, #[c.x, c.y]⟩)
 
@@ -121,8 +120,8 @@ private def destinations (C : Cde) : Array (String × C.Stm .closed .u8) := Id.r
       C.ret (C.arrayGet' (C.load p) (C.fin (0 : Fin 1))))]
 
 private def checkPredicates (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
-  let C := KrakenCde.backend
-  let pred (which : Nat) (xs : KrakenCde.ArrayArg 0 .u8) :=
+  let C := runner.compiler.backend
+  let pred (which : Nat) (xs : runner.compiler.ArrayArg 0 .u8) :=
     let x := C.getAtIndex xs (C.index 0)
     let invalid := C.equal (C.getAtIndex xs (C.arrayLen xs)) (C.lit 0)
     let disjoint := C.and (C.lt x (C.lit 1)) (C.gt x (C.lit 7))
@@ -131,7 +130,7 @@ private def checkPredicates (dir : System.FilePath) (runner : NativeCall.Runner)
       | 1 => C.or (C.equal x x) invalid
       | _ => C.or disjoint invalid
     C.ret (C.cond p (C.lit (k := .u8) 1) (C.lit 0))
-  let stored := (destinations C).map fun (name, body) => (name, fun _ : KrakenCde.ArrayArg 0 .u8 => body)
+  let stored := (destinations C).map fun (name, body) => (name, fun _ : runner.compiler.ArrayArg 0 .u8 => body)
   let compiled ← NativeCall.compileArray dir runner .u8 .u8 <|
     #[("disjoint", pred 0), ("short_or", pred 1), ("demand_right", pred 2)] ++ stored
   let bytes := (Array.range 256).map Nat.toUInt8

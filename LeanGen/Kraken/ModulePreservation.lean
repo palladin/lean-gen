@@ -8,26 +8,26 @@ by the unary selector. -/
 set_option autoImplicit false
 namespace LeanGen.AArch64
 open CdeTop (Declared Declarations Prototype Symbols References OpenKernel KernelModule)
-open KrakenCde (callee)
+open AArch64Cde (callee)
 namespace Preservation
 
 private structure BindingAgreement (fs : Module) (need : Nat) (p : Prototype)
-    (source : Semantics.Linked p.params p.result) (native : KrakenCde.top.Symbol p.params p.result) : Prop where
+    (source : Semantics.Linked p.params p.result) (native : AArch64Cde.top.Symbol p.params p.result) : Prop where
   definition : source.definition = native.definition
   name : native.definition.name = p.name
   params : native.definition.params = p.params
   result : native.definition.result = p.result
   named : (callee native.value).name = p.name
   exported : fs.any (·.name == p.name) = true
-  inlineBody : Leaf.Inline source.value native.definition.body
+  inlineBody : Native.Leaf.Inline source.value native.definition.body
   correct : Implements fs need p.name p.params p.result source.value
 
 private abbrev ScopeAgreement (fs : Module) (need : Nat) {scope : List Prototype}
-    (source : Symbols Semantics.Linked scope) (native : Symbols KrakenCde.top.Symbol scope) :=
+    (source : Symbols Semantics.Linked scope) (native : Symbols AArch64Cde.top.Symbol scope) :=
   ∀ {p : Prototype} (i : Declared scope p), BindingAgreement fs need p (source i) (native i)
 
 private theorem contains_eq {scope : List Prototype} (source : Symbols Semantics.Linked scope)
-    (native : Symbols KrakenCde.top.Symbol scope)
+    (native : Symbols AArch64Cde.top.Symbol scope)
     (same : ∀ {p} (i : Declared scope p), (source i).definition = (native i).definition) :
     CdeTop.Link.contains (Symbols.entries scope source) = CdeTop.Link.contains (Symbols.entries scope native) := by
   funext key
@@ -44,13 +44,13 @@ private theorem located_of_mem {fs : Module} {f : Function} (h : f ∈ fs) : Loc
 
 private theorem open_implements {scope : List Prototype} {q : Prototype} {fs : Module} {need : Nat}
     (body : OpenKernel scope q.params q.result) {source : Symbols Semantics.Linked scope}
-    {native : Symbols KrakenCde.top.Symbol scope} (prior : ScopeAgreement fs need source native)
+    {native : Symbols AArch64Cde.top.Symbol scope} (prior : ScopeAgreement fs need source native)
     {f : Function} (loc : Located fs f)
-    (selected : leaf? ⟨q.name,q.params,q.result,(body.build KrakenCde.top native).describe {}⟩ = some f ∨
+    (selected : leaf? ⟨q.name,q.params,q.result,(body.build AArch64Cde.top native).describe {}⟩ = some f ∨
       Build.function q.name (.scalar q.result)
-        (KrakenCde.procedureAction (body.build KrakenCde.kernelOperations (fun {_} i => (native i).value))) =
+        (AArch64Cde.procedureAction (body.build AArch64Cde.kernelOperations (fun {_} i => (native i).value))) =
           .ok f)
-    (inlined : Leaf.Inline (Semantics.openFunction body source) ((body.build KrakenCde.top native).describe {})) :
+    (inlined : Native.Leaf.Inline (Semantics.openFunction body source) ((body.build AArch64Cde.top native).describe {})) :
     ∃ cost, cost ≤ 32784 ∧ cost % 16 = 0 ∧
       Implements fs (need+cost) q.name q.params q.result (Semantics.openFunction body source) := by
   rcases selected with fast | regular
@@ -58,7 +58,7 @@ private theorem open_implements {scope : List Prototype} {q : Prototype} {fs : M
   refine regular_implements regular ?_ loc
   intro xs ret mid built
   let env := dimensions q.params xs
-  have paired := body.construction (Semantics.kernelOperations env) KrakenCde.kernelOperations
+  have paired := body.construction (Semantics.kernelOperations env) AArch64Cde.kernelOperations
     (imports env fs need) (fun {_} i => (source i).value) (fun {_} i => (native i).value)
     (fun i => by
       change Implements fs need (callee (native i).value).name _ _ _
@@ -69,15 +69,15 @@ private theorem open_implements {scope : List Prototype} {q : Prototype} {fs : M
   exact procedure_entry paired xs #[] rfl (fun _ => rfl) built
 
 private theorem linked_export {scope exports : List Prototype} {p : Prototype} {α : Type}
-    (m : Declarations scope exports) (entry : Declared exports p) (select : References KrakenCde.top exports → α)
+    (m : Declarations scope exports) (entry : Declared exports p) (select : References AArch64Cde.top exports → α)
     (program : Semantics.ExportBuilder p) {fs : Module}
-    (srcRefs : Semantics.SourceRefs scope) (refs : References KrakenCde.top scope)
+    (srcRefs : Semantics.SourceRefs scope) (refs : References AArch64Cde.top scope)
     (cur : Semantics.LinkCursor program m entry srcRefs)
     (refNames : ∀ {q} (i : Declared scope q), (srcRefs i).name = q.name)
     (need : Nat) (bounded : need ≤ scope.length * 32784) (aligned : need % 16 = 0)
     (prior : ScopeAgreement fs need (References.symbols srcRefs) (References.symbols refs))
-    {out : α} {all : Array (CdeTop.Entry KrakenCde.top.Symbol)}
-    (run : CdeTop.Module.linkWith.visit @KrakenCde.top.bindProc (m.build KrakenCde.top refs select)
+    {out : α} {all : Array (CdeTop.Entry AArch64Cde.top.Symbol)}
+    (run : CdeTop.Module.linkWith.visit @AArch64Cde.top.bindProc (m.build AArch64Cde.top refs select)
       (Symbols.entries scope (References.symbols refs)) = .ok (out,all))
     (layout : fs = all.map (fun e => callee e.symbol.value)) :
     fs.any (·.name == p.name) = true ∧
@@ -92,12 +92,12 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
       need,bounded,aligned,e.correct⟩
   | define q body rest ih =>
     let source : Symbols Semantics.Linked _ := References.symbols srcRefs
-    let native : Symbols KrakenCde.top.Symbol _ := References.symbols refs
-    obtain ⟨fresh,nf,_,bound,tail⟩ := Declarations.visit_define_ok KrakenCde.top body rest @refs select
-      @KrakenCde.top.bindProc run
-    obtain ⟨checked,key,named,selected⟩ := KrakenCde.bound_open body @native bound
+    let native : Symbols AArch64Cde.top.Symbol _ := References.symbols refs
+    obtain ⟨fresh,nf,_,bound,tail⟩ := Declarations.visit_define_ok AArch64Cde.top body rest @refs select
+      @AArch64Cde.top.bindProc run
+    obtain ⟨checked,key,named,selected⟩ := AArch64Cde.bound_open body @native bound
     have mem : ⟨q.name,nf.symbol⟩ ∈ all := by
-      obtain ⟨suffix,append⟩ := CdeTop.Module.visit_extends _ @KrakenCde.top.bindProc tail
+      obtain ⟨suffix,append⟩ := CdeTop.Module.visit_extends _ @AArch64Cde.top.bindProc tail
       rw [References.symbols_push,Symbols.entries_push] at append
       rw [append]
       exact Array.mem_append.mpr (.inl (Array.mem_push.mpr (.inr rfl)))
@@ -106,7 +106,7 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
       exact Array.mem_map.mpr ⟨_,mem,rfl⟩
     have loc := located_of_mem member
     have same : (body.build (Semantics.moduleFrame (fun _ => 0)) source).describe =
-        (body.build KrakenCde.top native).describe :=
+        (body.build AArch64Cde.top native).describe :=
       funext (Semantics.describeOpen_eq body @source @native (fun i => (prior i).definition))
     have checkedSource : CdeTop.Link.validate (CdeTop.Link.contains (Symbols.entries _ source)) q.name q.params q.result
         (body.build (Semantics.moduleFrame (fun _ => 0)) source).describe = .ok () := by
@@ -117,7 +117,7 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
     obtain ⟨ref,refName,refValue,_⟩ := CdeTop.Module.ref_of_binding (Semantics.moduleFrame (fun _ => 0))
       q.name (body.build _ source) (@Semantics.bindDefinition _ program) _ srcFresh linked
     have next := cur.next srcFresh ref refName (by rwa [refValue])
-    have inlined := Leaf.inline_open body @source @native
+    have inlined := Native.Leaf.inline_open generator body @source @native
       (fun i => ⟨(prior i).params,(prior i).result,(prior i).inlineBody⟩)
     obtain ⟨cost,maxCost,align,impl⟩ := open_implements (q := q) body prior loc selected inlined
     have agreement : BindingAgreement fs (need+cost) q sf nf.symbol := {
@@ -146,24 +146,24 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
 end Preservation
 
 private theorem compileModule_result {exports : List Prototype} (m : KernelModule exports) {p : Prototype}
-    (entry : Declared exports p) {α : Type} (select : References KrakenCde.top exports → α)
-    [CdeTop.CheckExport KrakenCde.top α] {fs : Module}
-    (compiled : KrakenCde.compileModule (m.toModule KrakenCde.top select) = .ok fs) :
+    (entry : Declared exports p) {α : Type} (select : References AArch64Cde.top exports → α)
+    [CdeTop.CheckExport AArch64Cde.top α] {fs : Module}
+    (compiled : AArch64Cde.compileModule (m.toModule AArch64Cde.top select) = .ok fs) :
     fs.any (·.name == p.name) = true ∧
     ∃ fn, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C p.params p.result)
         (m.exportProcedure entry)).map (fun ref => (ref.name, ref.symbol.value))) = .ok (p.name,fn) ∧
       ∃ bytes, bytes ≤ exports.length * 32784 ∧ bytes % 16 = 0 ∧
         Preservation.ModuleAgrees fs bytes p.name p.params p.result (Semantics.applyInputs p.params fn) := by
-  obtain ⟨_,_,run,layout⟩ := KrakenCde.entries_of_compileModule _ compiled
+  obtain ⟨_,_,run,layout⟩ := AArch64Cde.entries_of_compileModule _ compiled
   exact Preservation.linked_export m entry select (m.exportProcedure entry)
     (Symbols.empty _) (Symbols.empty _) (Semantics.LinkCursor.start m entry)
     (fun i => nomatch i) 0 (Nat.zero_le _) rfl (fun i => nomatch i) run layout
 
 /-- A declared procedure is present in the runner's entry table. -/
 theorem compileModule_exported {exports : List Prototype} (m : KernelModule exports) {p : Prototype}
-    (entry : Declared exports p) {α : Type} (select : References KrakenCde.top exports → α)
-    [CdeTop.CheckExport KrakenCde.top α] {fs : Module}
-    (compiled : KrakenCde.compileModule (m.toModule KrakenCde.top select) = .ok fs) :
+    (entry : Declared exports p) {α : Type} (select : References AArch64Cde.top exports → α)
+    [CdeTop.CheckExport AArch64Cde.top α] {fs : Module}
+    (compiled : AArch64Cde.compileModule (m.toModule AArch64Cde.top select) = .ok fs) :
     fs.any (·.name == p.name) = true :=
   (compileModule_result m entry select compiled).1
 
@@ -171,9 +171,9 @@ theorem compileModule_exported {exports : List Prototype} (m : KernelModule expo
 directly linked semantic function for every valid invocation. A safe stack
 allowance is bounded by the number of declarations times the maximum frame. -/
 theorem compileModule_correct {exports : List Prototype} (m : KernelModule exports) {p : Prototype}
-    (entry : Declared exports p) {α : Type} (select : References KrakenCde.top exports → α)
-    [CdeTop.CheckExport KrakenCde.top α] {fs : Module}
-    (compiled : KrakenCde.compileModule (m.toModule KrakenCde.top select) = .ok fs) :
+    (entry : Declared exports p) {α : Type} (select : References AArch64Cde.top exports → α)
+    [CdeTop.CheckExport AArch64Cde.top α] {fs : Module}
+    (compiled : AArch64Cde.compileModule (m.toModule AArch64Cde.top select) = .ok fs) :
     ∃ fn, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C p.params p.result)
         (m.exportProcedure entry)).map (fun ref => (ref.name, ref.symbol.value))) = .ok (p.name,fn) ∧
       ∃ bytes, bytes ≤ exports.length * 32784 ∧ bytes % 16 = 0 ∧
@@ -183,10 +183,10 @@ theorem compileModule_correct {exports : List Prototype} (m : KernelModule expor
 /-- Transfer a specification for one named procedure through compilation
 of the entire module, independently of how the exports are packaged. -/
 theorem compileModule_spec {exports : List Prototype} (m : KernelModule exports) {p : Prototype}
-    (entry : Declared exports p) {α : Type} (select : References KrakenCde.top exports → α)
-    [CdeTop.CheckExport KrakenCde.top α] {fs : Module}
+    (entry : Declared exports p) {α : Type} (select : References AArch64Cde.top exports → α)
+    [CdeTop.CheckExport AArch64Cde.top α] {fs : Module}
     (spec : CdeTop.ProcArgs p.params → p.result.denote)
-    (compiled : KrakenCde.compileModule (m.toModule KrakenCde.top select) = .ok fs)
+    (compiled : AArch64Cde.compileModule (m.toModule AArch64Cde.top select) = .ok fs)
     (correct : ∀ xs, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C p.params p.result)
       (m.exportProcedure entry)).map (fun ref => Semantics.applyInputs p.params ref.symbol.value xs)) =
         .ok (.ok (spec xs))) :

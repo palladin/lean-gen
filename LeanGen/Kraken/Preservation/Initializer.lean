@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -22,8 +22,8 @@ abbrev TargetInit (σ : Region) (t : Ty) := Cde.Initializer (kernelOperations.Ex
 
 structure Initializer {env : Dim.Env} (R : Relation env) {σ : Region} {t : Ty}
     (a : SourceInit env σ t) (b : TargetInit σ t) : Prop where
-  forward : ∀ {g s}, Scope g R s → Forward (KrakenCde.flatten b)
-  run : ∀ {g s u vs}, Scope g R s → (KrakenCde.flatten b).run s = .ok (vs,u) →
+  forward : ∀ {g s}, Scope g R s → Forward (AArch64Cde.flatten b)
+  run : ∀ {g s u vs}, Scope g R s → (AArch64Cde.flatten b).run s = .ok (vs,u) →
     Placed g u → depth σ ≤ g.level → ∀ st w,
     Simulates g.image g.origin s u (Semantics.evalInitializer (env := env) (memory := Unit) st a)
       (State g R s σ st w) (fun x d => ∃ w', State g R s σ st w' d ∧ Kept s w w' ∧ Flat env g u w' t x vs)
@@ -34,10 +34,10 @@ theorem Initializer.value [Cde.ByValue t]
     Initializer R (σ := σ) (.value a) (.value b) := by
   constructor
   · intro g s ctx
-    rw [KrakenCde.flatten]
+    rw [AArch64Cde.flatten, Native.Generator.flatten]
     exact (ctx.expr da).bind fun _ => Forward.pure _
   intro g s u vs ctx built pl lev st w
-  rw [KrakenCde.flatten] at built
+  rw [AArch64Cde.flatten, Native.Generator.flatten] at built
   obtain ⟨i,z,run,eq⟩ := Build.bind_ok built
   obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj eq)
   rw [Semantics.evalInitializer]
@@ -48,7 +48,7 @@ theorem Initializer.value [Cde.ByValue t]
 theorem Initializer.vector {a : Fin n → SourceInit env σ t} {b : Fin n → TargetInit σ t}
     (each : ∀ i, Initializer R (a i) (b i)) {vs : Vector (Array Slot) n}
     (ctx : Scope g R s)
-    (built : (Vector.ofFnM fun i => KrakenCde.flatten (b i)).run s = .ok (vs,u))
+    (built : (Vector.ofFnM fun i => AArch64Cde.flatten (b i)).run s = .ok (vs,u))
     (pl : Placed g u) (lev : depth σ ≤ g.level) :
     Simulates g.image g.origin s u
       (Vector.ofFnM fun i => Semantics.evalInitializer (env := env) (memory := Unit) st (a i))
@@ -66,7 +66,7 @@ theorem Initializer.vector {a : Fin n → SourceInit env σ t} {b : Fin n → Ta
     obtain ⟨prefixSlots,m,prefixRun,tail⟩ := Build.bind_ok built
     obtain ⟨lastSlots,z,lastRun,eq⟩ := Build.bind_ok tail
     obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj eq)
-    have e := Forward.ofFn (f := fun i : Fin n => KrakenCde.flatten (b i.castSucc))
+    have e := Forward.ofFn (f := fun i : Fin n => AArch64Cde.flatten (b i.castSucc))
       (fun i => (each _).forward ctx) prefixRun
     have h := (each (Fin.last n)).forward ctx lastRun
     rw [Vector.ofFnM_succ]
@@ -89,10 +89,10 @@ theorem Initializer.array {a : Fin (n+1) → SourceInit env σ t} {b : Fin (n+1)
     (each : ∀ i, Initializer R (a i) (b i)) : Initializer R (.array a) (.array b) := by
   constructor
   · intro g s ctx
-    rw [KrakenCde.flatten]
+    rw [AArch64Cde.flatten, Native.Generator.flatten]
     exact (Forward.ofFn (fun i => (each i).forward ctx)).bind fun _ => Forward.pure _
   intro g s u vs ctx built pl lev st w
-  rw [KrakenCde.flatten] at built
+  rw [AArch64Cde.flatten, Native.Generator.flatten] at built
   obtain ⟨rows,z,run,eq⟩ := Build.bind_ok built
   obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj eq)
   rw [Semantics.evalInitializer]

@@ -1,11 +1,11 @@
 import LeanGen.Cde.Scalar
 
-/-! The pinned Kraken AArch64 instruction set has no floating-point operations.
+/-! Both targets use the same Lean runtime for floating-point arithmetic and casts.
 These external functions take and return raw bits in integer argument registers. -/
 
 set_option autoImplicit false
 
-namespace LeanGen.AArch64.Runtime
+namespace LeanGen.Runtime
 
 def scalarTag : Cde.Scalar → Nat
   | .u8 => 0 | .u16 => 1 | .u32 => 2 | .u64 => 3
@@ -57,4 +57,4 @@ def f64 (op x y : UInt64) : UInt64 :=
   | 5 => if a < b then 1 else 0
   | _ => if a > b then 1 else 0
 
-end LeanGen.AArch64.Runtime
+end LeanGen.Runtime

@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -24,7 +24,7 @@ def boundedResult (n limit : Nat) : Cde.SizeOverflow → Except Semantics.Fault 
 
 theorem Evaluates.bounded (mul : Bool) (policy : Cde.SizeOverflow)
     (a : Operand g s w i x) (b : Operand g s w j y) (lim : Operand g s w l z') :
-    Evaluates g R s w st .index (KrakenCde.bounded mul i j l policy)
+    Evaluates g R s w st .index (AArch64Cde.bounded mul i j l policy)
       (boundedResult (value mul x.toNat y.toNat) z'.toNat policy) := by
   let op : Build.Binary := if mul then .mul else .add
   let n := value mul x.toNat y.toNat
@@ -38,8 +38,8 @@ theorem Evaluates.bounded (mul : Bool) (policy : Cde.SizeOverflow)
     split
     · exact Forward.choose (Forward.bin ..) (Forward.pure _)
     · exact (Forward.check (Forward.load ..)).bind fun _ => Forward.bin ..
-  have code : KrakenCde.bounded mul i j l policy = (Preservation.fits mul i j l >>= tail) := by
-    cases mul <;> cases policy <;> simp [KrakenCde.bounded, Preservation.fits, tail, compute, op, bind_assoc]
+  have code : AArch64Cde.bounded mul i j l policy = (Preservation.fits mul i j l >>= tail) := by
+    cases mul <;> cases policy <;> simp [AArch64Cde.bounded, Native.Generator.bounded, condition, Preservation.fits, tail, compute, op, bind_assoc]
   rw [code]
   refine (Evaluates.fits mul a b lim).let_ (Forward.fits ..) fw ?_
   intro m w' p r e k ok h
@@ -78,7 +78,7 @@ theorem Expression.bounded (mul : Bool) (da : Derives R (.exp σ .index) a x)
     (left : Expression R a x) (right : Expression R b y) (limit : Expression R c z)
     (ctx : Scope g R s) (lev : depth σ ≤ g.level) :
     Evaluates g R s w st .index (do
-      KrakenCde.bounded mul (← expressionAction x) (← expressionAction y) (← expressionAction z) policy)
+      AArch64Cde.bounded mul (← expressionAction x) (← expressionAction y) (← expressionAction z) policy)
       (do boundedResult (value mul (← a st) (← b st)) (← c st) policy) := by
   have last (i j : Slot) := (ctx.expr dc).bind fun l => Forward.bounded mul i j l policy
   refine (left.eval lev).bind (ctx.expr da) (fun i => (ctx.expr db).bind (last i)) ?_
@@ -99,7 +99,7 @@ theorem Expression.sizeAdd (da : Derives R (.exp σ .index) a x)
     Expression R ((Semantics.kernelOperations env).sizeOps.add a b c policy)
       (kernelOperations.sizeOps.add x y z policy) := by
   refine Expression.of_eval (act := do
-    KrakenCde.bounded false (← expressionAction x) (← expressionAction y) (← expressionAction z) policy) rfl ?_
+    AArch64Cde.bounded false (← expressionAction x) (← expressionAction y) (← expressionAction z) policy) rfl ?_
   intro g s w st ctx lev
   cases policy <;> exact Expression.bounded false da db dc left right limit ctx lev
 
@@ -109,7 +109,7 @@ theorem Expression.sizeMul (da : Derives R (.exp σ .index) a x)
     Expression R ((Semantics.kernelOperations env).sizeOps.mul a b c policy)
       (kernelOperations.sizeOps.mul x y z policy) := by
   refine Expression.of_eval (act := do
-    KrakenCde.bounded true (← expressionAction x) (← expressionAction y) (← expressionAction z) policy) rfl ?_
+    AArch64Cde.bounded true (← expressionAction x) (← expressionAction y) (← expressionAction z) policy) rfl ?_
   intro g s w st ctx lev
   cases policy <;> exact Expression.bounded true da db dc left right limit ctx lev
 

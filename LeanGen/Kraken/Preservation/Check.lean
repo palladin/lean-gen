@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -20,7 +20,7 @@ theorem Operand.flag {b : Bool} (o : Operand g s w v raw) (rep : Raw env g .bool
     Operand g s w v (bit b) := (show raw = bit b from rep) ▸ o
 
 theorem Evaluates.dim (n : Dim) :
-    Evaluates g R s w st .index (KrakenCde.dimension n) (.ok (n.eval env)) := by
+    Evaluates g R s w st .index (AArch64Cde.dimension n) (.ok (n.eval env)) := by
   constructor
   intro a z out w0 e k ctx built placed d pre
   obtain ⟨rfl, early, safe, bits, read, val⟩ := dimension_ok (n := n) ctx pre built
@@ -32,7 +32,7 @@ theorem Expression.checkFin {n : Dim} {a : (Semantics.kernelOperations env).Exp 
     Expression R ((Semantics.kernelOperations env).checkFin n a) (kernelOperations.checkFin n b) := by
   refine Expression.of_eval (act := do
       let i ← expressionAction b
-      let limit ← KrakenCde.dimension n
+      let limit ← AArch64Cde.dimension n
       Build.check (← Build.cmp .size .CC i limit)
       pure i) rfl ?_
   intro g s w st ctx lev

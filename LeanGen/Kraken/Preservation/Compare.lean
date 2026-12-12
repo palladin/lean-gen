@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -212,7 +212,7 @@ theorem int_order (k : Cde.IntType) (flip : Bool) :
     change a.toBitVec.toNat = _
     rw [int_iff.mp h, BitVec.toNat_setWidth, Nat.mod_eq_of_lt (BitVec.toNat_lt_twoPow_of_le le)]
   have signed {x : k.denote} {a : UInt64} (h : Raw env g (.scalar (.int k)) x a) :
-      (extend ((NativeType.scalar (.int k)).bytes * 8) a.toBitVec).toInt = (k.toBitVec x).toInt := by
+      (extend ((LeanGen.Native.NativeType.scalar (.int k)).bytes * 8) a.toBitVec).toInt = (k.toBitVec x).toInt := by
     rw [nativeWidth, Cde.Scalar.width, extend_eq pos le, int_iff.mp h,
       BitVec.setWidth_setWidth_of_le _ le, BitVec.setWidth_eq, BitVec.toInt_signExtend_of_le le]
   cases eq : k.isSigned <;> cases flip <;>

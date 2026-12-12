@@ -106,23 +106,23 @@ private def mixedLocals (C : Cde) : C.Stm .closed .f64 :=
   | .error _ => false
 
 section
-open KrakenCde (backend)
+open AArch64Cde (backend)
 
 -- The native signature checks both the array element and the result against the kernel.
-example (kernel : KrakenCde.ArrayArg 0 .u64 → backend.Stm .closed .u64) : Except String AArch64.Function := by
-  fail_if_success exact KrakenCde.compileArray .i64 .u64 "squares" kernel
-  fail_if_success exact KrakenCde.compileArray .u64 .i64 "squares" kernel
-  exact KrakenCde.compileArray .u64 .u64 "squares" kernel
+example (kernel : AArch64Cde.ArrayArg 0 .u64 → backend.Stm .closed .u64) : Except String AArch64.Function := by
+  fail_if_success exact AArch64Cde.compileArray .i64 .u64 "squares" kernel
+  fail_if_success exact AArch64Cde.compileArray .u64 .i64 "squares" kernel
+  exact AArch64Cde.compileArray .u64 .u64 "squares" kernel
 
 -- These conversions must stay ill-typed after specializing a kernel to the Kraken backend.
 example (_p : backend.Exp .closed .bool) (_x : backend.Exp .closed .u32)
     (_r : backend.Local .closed .u32) (_s : backend.Stm .closed .bool)
-    (_a : KrakenCde.ArrayArg 0 .bool) : True := by
+    (_a : AArch64Cde.ArrayArg 0 .bool) : True := by
   fail_if_success have _ : backend.Exp .closed .u32 := _p
   fail_if_success have _ : backend.Local .closed .u32 := _x
   fail_if_success have _ : backend.Exp .closed .u32 := _r
   fail_if_success have _ : backend.Stm .closed .u32 := _s
-  fail_if_success have _ : KrakenCde.ArrayArg 0 .u32 := _a
+  fail_if_success have _ : AArch64Cde.ArrayArg 0 .u32 := _a
   fail_if_success have _ : backend.Exp (.local .u32 .closed) .u32 := _x
   fail_if_success have _ : backend.Local (.local .u32 .closed) .u32 := _r
   fail_if_success have _ : backend.Stm (.local .u32 .closed) .bool := _s

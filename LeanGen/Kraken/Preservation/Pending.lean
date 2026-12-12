@@ -8,7 +8,7 @@ namespace LeanGen.AArch64.Preservation
 open Cde (Region Ty Dim)
 open CdeTop (Param Call)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction applyCall)
+open AArch64Cde (kernelOperations operand expressionAction applyCall)
 
 variable {env : Dim.Env} {R : Relation env} {σ : Region} {k r : Cde.Scalar} {ps : List Param}
     {f : AArch64.Function} {args : Build (Array Slot)}
@@ -32,7 +32,7 @@ def Applied (R : Relation env) (σ : Region) (ps : List Param) (r : Cde.Scalar)
 theorem Applied.invoke {a : (Semantics.kernelOperations env).Symbol ps r}
     {b : kernelOperations.Symbol ps r} (h : R.symbol ps r a b) :
     Applied R σ ps r ((Semantics.kernelOperations env).call a) (kernelOperations.call b) := by
-  refine ⟨fun _ => .ok (Semantics.enter ps a),KrakenCde.callee b,pure #[],rfl,rfl,
+  refine ⟨fun _ => .ok (Semantics.enter ps a),AArch64Cde.callee b,pure #[],rfl,rfl,
     fun _ => Forward.pure _,?_⟩
   intro g s u vs ctx built _ _ st w
   obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj built)
@@ -75,7 +75,7 @@ theorem Applied.array {n : Dim}
     Applied R σ ps r (a x) (b y) := by
   obtain ⟨fn,f,args,rfl,rfl,ready⟩ := prior
   refine ⟨fun st => do return (← fn st) (← x st).toArray,f,
-    (do return ((← args).push (← KrakenCde.dimension n)).push (← expressionAction y)),rfl,rfl,?_,?_⟩
+    (do return ((← args).push (← AArch64Cde.dimension n)).push (← expressionAction y)),rfl,rfl,?_,?_⟩
   · intro g s ctx
     exact (ready.forward ctx).bind fun _ => (Forward.dimension n).bind fun _ =>
       (ctx.expr dx).bind fun _ => Forward.pure _

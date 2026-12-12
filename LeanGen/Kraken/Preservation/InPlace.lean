@@ -7,7 +7,7 @@ set_option autoImplicit false
 namespace LeanGen.AArch64.Preservation.Writable
 open Cde (Ty Dim Region)
 open CdeTop (MutArrayKernel)
-open KrakenCde (statementAction operand)
+open AArch64Cde (statementAction operand)
 open Kraken.AArch64.AAPCS64 Std.ExtHashMap
 
 variable {k r : Cde.Scalar} {name : String} {env : Dim.Env}
@@ -24,7 +24,7 @@ theorem scope (rt : RuntimeLinked m extra)
   apply Scope.bind (v := .stack 8)
   · refine ⟨by rfl',fun h => Or.inr h,fun h => False.elim h,?_,fun h => False.elim h⟩
     intro i v h
-    change #[Slot.stack 0][i]? = some v at h
+    change #[LeanGen.Native.Slot.stack 0][i]? = some v at h
     cases i with
     | zero => obtain rfl : v = .stack 0 := (Option.some.inj h).symm; exact (by decide : 0 < 16)
     | succ i => rw [Array.getElem?_eq_none (by simp)] at h; contradiction
@@ -60,7 +60,7 @@ theorem initial {d : MachineData} (rt : RuntimeLinked m extra)
   refine ⟨inside, w, hw, bs.bind (v := .stack 8) (by exact (by decide : ¬8192 ≤ 1))
     (.slot (i := 1) (by exact room)) addr, ?_, ?_⟩
   · intro i v found
-    change #[Slot.stack 0][i]? = some v at found
+    change #[LeanGen.Native.Slot.stack 0][i]? = some v at found
     cases i with
     | zero =>
       obtain rfl : v = .stack 0 := (Option.some.inj found).symm
@@ -69,7 +69,7 @@ theorem initial {d : MachineData} (rt : RuntimeLinked m extra)
     | succ i => rw [Array.getElem?_eq_none (by simp)] at found; contradiction
   · have size : extent env (cell k) = c.borrow.size := by
       rw [input.size]
-      simp only [extent,cellCount,leafType,nativeType,NativeType.bytes, Nat.mul_one]
+      simp only [extent,cellCount,leafType,nativeType,LeanGen.Native.NativeType.bytes, Nat.mul_one]
       rfl
     refine ⟨trivial,?_,Nat.zero_le _,by exact (by decide : bufferStart % 8 = 0),.inr ⟨Nat.le_refl _,?_⟩,?_,inferInstance,
       inferInstance,Or.inr (Nat.le_refl _)⟩

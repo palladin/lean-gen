@@ -13,7 +13,7 @@ open Kraken.AArch64.AAPCS64
 open Std.ExtHashMap
 open CdeTop (Param ProcArgs Kernel)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations resultAction)
+open AArch64Cde (kernelOperations resultAction)
 
 def helper (m : Image) (bytes : Nat) (name : String) (fn : UInt64 → UInt64 → UInt64 → UInt64) : Prop :=
   ∀ i, m.program[i]? = some (instr (.BL (.label name))) →
@@ -57,7 +57,7 @@ def Agrees {ps : List Param} {k : Cde.Scalar} (name : String) (fs : Module)
       RunsKernel (ps := ps) (k := k) m bytes extra source
 
 def KernelCorrect {ps : List Param} {k : Cde.Scalar} (p : Kernel ps k) : Prop :=
-  ∀ {name : String} {fs : Module}, KrakenCde.compileKernel name p = .ok fs →
+  ∀ {name : String} {fs : Module}, AArch64Cde.compileKernel name p = .ok fs →
     ∃ f, Semantics.runKernel name p = .ok f ∧
       Agrees (ps := ps) (k := k) name fs (Semantics.applyInputs ps f)
 
@@ -86,7 +86,7 @@ theorem selector_signature {name : String} {ps : List Param} {k : Cde.Scalar}
   exact ⟨sig.1, sig.2.1⟩
 
 private theorem leaf_agrees {name : String} {p : Kernel [.base .u64] .u64} {f : AArch64.Function}
-    (selected : leaf? ⟨name, [.base .u64], .u64, (p KrakenCde.top).describe {}⟩ = some f) :
+    (selected : leaf? ⟨name, [.base .u64], .u64, (p AArch64Cde.top).describe {}⟩ = some f) :
     Agrees (ps := [.base .u64]) (k := .u64) name #[f] (Semantics.evalKernel p) := by
   refine ⟨0, by decide, rfl, ?_⟩
   intro m tail linked
@@ -148,8 +148,8 @@ theorem has_inputs (ps : List Param) : Nonempty (ProcArgs ps) := by
     | array k => exact ⟨ProcArgs.cons _ _ #[] args⟩
 
 private theorem regular_agrees {ps : List Param} {k : Cde.Scalar} {p : Kernel ps k}
-    {name : String} {fs : Module} (compiled : KrakenCde.compileKernel name p = .ok fs)
-    (regular : leaf? ⟨name, ps, k, (p KrakenCde.top).describe {}⟩ = none)
+    {name : String} {fs : Module} (compiled : AArch64Cde.compileKernel name p = .ok fs)
+    (regular : leaf? ⟨name, ps, k, (p AArch64Cde.top).describe {}⟩ = none)
     (bodies : BodyCorrect) :
     Agrees (ps := ps) (k := k) name fs (Semantics.evalKernel p) := by
   obtain ⟨ret, mid, final, entry, last, rfl⟩ := kernel_entry compiled regular
@@ -195,12 +195,12 @@ theorem kernel_correct_of_body (bodies : BodyCorrect) {ps : List Param} {k : Cde
   refine ⟨_, runKernel_of_compileKernel compiled, ?_⟩
   rw [show Semantics.applyInputs ps (Semantics.kernelFunction p) = Semantics.evalKernel p from
     funext (Semantics.applyInputs_kernelFunction p)]
-  cases chosen : leaf? ⟨name, ps, k, (p KrakenCde.top).describe {}⟩ with
+  cases chosen : leaf? ⟨name, ps, k, (p AArch64Cde.top).describe {}⟩ with
   | none => exact regular_agrees compiled chosen bodies
   | some f =>
     obtain ⟨rfl, rfl⟩ := selector_signature chosen
-    have eq := KrakenCde.compileKernel_of_leaf (p := p)
-      (KrakenCde.validate_of_compileKernel compiled) chosen
+    have eq := AArch64Cde.compileKernel_of_leaf (p := p)
+      (AArch64Cde.validate_of_compileKernel compiled) chosen
     obtain rfl := Except.ok.inj (compiled.symm.trans eq)
     exact leaf_agrees chosen
 

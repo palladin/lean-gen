@@ -3,11 +3,11 @@ import LeanGen.Semantics
 import LeanGen.Cde.ScalarRepresentation
 
 /-! Value contracts for external helpers. These cover the Lean functions called
-by the model runner. A proof about a BL instruction also needs a linked callee
+by the model runner. A proof about a call instruction also needs a linked callee
 that implements the corresponding contract and preserves the caller's state. -/
 
 set_option autoImplicit false
-namespace LeanGen.AArch64.Runtime
+namespace LeanGen.Runtime
 
 /-- Raw register words denote Lean values. Decoding the result allows for
 different bit patterns representing the same floating-point NaN. -/
@@ -63,4 +63,4 @@ theorem f64_correct (op : FloatOp) (x y : UInt64) :
   cases op <;> simp [FloatOp.matches, FloatOp.tag, f64, decoded64] <;>
     simp [decode, Cde.Scalar.ofBits]
 
-end LeanGen.AArch64.Runtime
+end LeanGen.Runtime

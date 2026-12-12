@@ -66,11 +66,11 @@ private theorem checkedCycle_source : Semantics.evalKernel checkedCycle =
     rw [eq]
     rfl
 
-private theorem checkedCycle_agrees : ∃ fs, KrakenCde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
+private theorem checkedCycle_agrees : ∃ fs, AArch64Cde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
     AArch64.Preservation.Agrees (ps := [.base .u8]) (k := .u32) "checked_cycle" fs
       (fun x => .error (if x = 0 then .diverged else .outOfBounds)) := by
-  have success : (KrakenCde.compileKernel "checked_cycle" checkedCycle).isOk := by rfl'
-  cases h : KrakenCde.compileKernel "checked_cycle" checkedCycle with
+  have success : (AArch64Cde.compileKernel "checked_cycle" checkedCycle).isOk := by rfl'
+  cases h : AArch64Cde.compileKernel "checked_cycle" checkedCycle with
   | error msg => rw [h] at success; contradiction
   | ok fs =>
     rw [← checkedCycle_source]
@@ -79,7 +79,7 @@ private theorem checkedCycle_agrees : ∃ fs, KrakenCde.compileKernel "checked_c
 -- The same source proof also controls the concrete runner for every fuel
 -- budget. A finite failed check is distinguishable from an infinite loop.
 open AArch64 in
-example : ∃ fs, KrakenCde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
+example : ∃ fs, AArch64Cde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
     ∃ bytes, ∀ (x : UInt8) (d : MachineData) (rest : DataMem),
       let args := Preservation.actuals [.base .u8] x
       Preservation.Passed d.regs 0 args →
@@ -151,11 +151,11 @@ example (comparison : Bool) : ((Semantics.runModule (fun C => ordered C comparis
 
 -- One fuel budget covers all calls. Both comparisons and arithmetic evaluate left to right.
 #guard [false, true].all fun comparison => (do
-  let p ← KrakenCde.compileModule (ordered KrakenCde.top comparison)
+  let p ← AArch64Cde.compileModule (ordered AArch64Cde.top comparison)
   p.execute "order_probe" (AArch64.machine { X0 := 1 }) 128) matches .error "aborted"
 
 #guard (do
-  let p ← KrakenCde.compileModule (caller KrakenCde.top)
+  let p ← AArch64Cde.compileModule (caller AArch64Cde.top)
   p.execute "ignore_cycle_result" (AArch64.machine { X0 := 1 }) 128) matches .error "out of fuel"
 
 /-- The guard rereads a mutable counter. Skipped operands and branches would fault. -/
@@ -187,27 +187,33 @@ private def checkCycle {α : Type} (compiled : NativeCall.Compiled α UInt32)
   return even.size + 1
 
 def check (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
-  let direct ← NativeCall.compileProc dir runner "byte_cycle" (loopProc KrakenCde.top)
-  let indirect ← NativeCall.compileModule dir runner (caller KrakenCde.top)
+  -- A timeout and a bounds failure are distinct observations of the same code.
+  let cycle ← IO.ofExcept (X64Cde.compileKernel "checked_cycle" checkedCycle)
+  for (x, expected) in [(0, X64.Outcome.outOfFuel), (1, .aborted)] do
+    let result ← X64.execute cycle { entry := "checked_cycle", args := #[x], fuel := 256 }
+    unless result == expected do
+      throw <| IO.userError s!"Kraken x86-64 checked_cycle({x}) returned {repr result}"
+  let direct ← NativeCall.compileProc dir runner "byte_cycle" (loopProc runner.compiler.top)
+  let indirect ← NativeCall.compileModule dir runner (caller runner.compiler.top)
   let scalar c := checkCycle c #[0, 2, 254] 1
   let mut count := (← scalar direct 7) + (← scalar indirect 17)
   for comparison in [false, true] do
-    let target ← NativeCall.compileModule dir runner (ordered KrakenCde.top comparison)
+    let target ← NativeCall.compileModule dir runner (ordered runner.compiler.top comparison)
     unless (← target.invokeMany #[0]) == #[10] do throw (IO.userError "Incorrect ordered call result")
     checkRejected target "left-fault-before-right-loop" 1
     count := count + 2
-  let guarded ← NativeCall.compileModule dir runner (guardedCalls KrakenCde.top)
+  let guarded ← NativeCall.compileModule dir runner (guardedCalls runner.compiler.top)
   let inputs := #[0, 1, 2, 3, 10, 0xffffffff]
   unless (← guarded.invokeMany inputs) == inputs.map (min · 3) do
     throw (IO.userError "Incorrect condition evaluation in guarded_calls")
   count := count + inputs.size
   for element in [false, true] do
-    let store ← NativeCall.compileModule dir runner (checkedStore KrakenCde.top element)
+    let store ← NativeCall.compileModule dir runner (checkedStore runner.compiler.top element)
     unless (← store.invokeMany #[0]) == #[7] do throw (IO.userError "Incorrect value in checked store")
     checkRejected store "store-destination-before-value" 1
     count := count + 2
   for useFin in [false, true] do
-    let compiled ← NativeCall.compileModule dir runner (countedCaller KrakenCde.top useFin)
+    let compiled ← NativeCall.compileModule dir runner (countedCaller runner.compiler.top useFin)
     count := count + (← checkCycle compiled #[#[], #[2], #[0, 254]] #[1] 17)
   return count
 

@@ -1,3 +1,4 @@
+import LeanGen.Kraken.Correctness
 import LeanGen.Kraken.LeafSource
 
 /-! Correctness of the compiler's unary UInt64 instruction selector, including
@@ -7,7 +8,7 @@ set_option autoImplicit false
 set_option maxRecDepth 4096
 set_option maxHeartbeats 600000
 namespace LeanGen.AArch64.Leaf
-open CdeTop CdeTop.Link
+open CdeTop CdeTop.Link Native.Leaf
 open Kraken (WellFormedLayout)
 
 deriving instance LawfulBEq for Cde.Scalar
@@ -134,7 +135,7 @@ private theorem execute_at {fn : UInt64 → Except Semantics.Fault UInt64} {e : 
   exact ⟨rfl, recorded hv, rfl⟩
 
 private theorem execute {p : Kernel [.base .u64] .u64} {e : Term} {code : Program}
-    (name : String) (recorded : (p KrakenCde.top).describe {} = argument e)
+    (name : String) (recorded : (p AArch64Cde.top).describe {} = argument e)
     (compiled : unary e = some code) {image tail : Program} [WellFormedLayout image]
     (linked : image = packaged name code ++ tail)
     (t : MachineData) (ra : Int64) (lr : t.regs.X30.toBitVec = ra.toBitVec) :
@@ -142,7 +143,7 @@ private theorem execute {p : Kernel [.base .u64] .u64} {e : Term} {code : Progra
       s.pc = ra ∧ Semantics.evalKernel p t.regs.X0 = .ok s.data.regs.X0 ∧
       s.data = { t with regs := { t.regs with X0 := s.data.regs.X0 } })
       ⟨t, image.toExecutable.addrOf 0⟩ := by
-  exact execute_at name (fun h => source_correct p recorded h) compiled
+  exact execute_at name (fun h => source_correct generator p recorded h) compiled
     (idx := 0) (tail := tail) (by rwa [List.drop_zero]) t ra lr
 
 /-- An inlined body runs at its own label in a larger module. -/
@@ -163,7 +164,7 @@ theorem inline_exec {name : String} {f : AArch64.Function} {term : Term}
 
 /-- The register selector remains correct in a larger linked image. -/
 theorem selected_exec {p : Kernel [.base .u64] .u64} {name : String} {f : AArch64.Function}
-    (selected : leaf? ⟨name, [.base .u64], .u64, (p KrakenCde.top).describe {}⟩ = some f)
+    (selected : leaf? ⟨name, [.base .u64], .u64, (p AArch64Cde.top).describe {}⟩ = some f)
     {image tail : Program} [WellFormedLayout image] (linked : image = f.code ++ tail)
     (t : MachineData) (ra : Int64) (lr : t.regs.X30.toBitVec = ra.toBitVec) :
     Eventually (step1 image.toExecutable) (fun s =>
@@ -175,7 +176,7 @@ theorem selected_exec {p : Kernel [.base .u64] .u64} {name : String} {f : AArch6
   exact execute name recorded built linked t ra lr
 
 private theorem correct_entry {p : Kernel [.base .u64] .u64} {e : Term} {code : Program}
-    (name : String) (recorded : (p KrakenCde.top).describe {} = argument e)
+    (name : String) (recorded : (p AArch64Cde.top).describe {} = argument e)
     (compiled : unary e = some code) :
     Agrees (packaged name code) name (Semantics.evalKernel p) := by
   have member : name ∈ Kraken.Program.labels (packaged name code) := List.Mem.head _
@@ -192,17 +193,17 @@ links. Its generated instructions agree for every input and every well-formed
 Kraken placement. Neither compilation success nor a semantic premise about
 the source program is assumed. -/
 theorem kernel_correct (p : Kernel [.base .u64] .u64) (name : String) (fast : Selected name p) :
-    ∃ fs, KrakenCde.compileKernel name p = .ok fs ∧
+    ∃ fs, AArch64Cde.compileKernel name p = .ok fs ∧
       Semantics.runKernel name p = .ok (Semantics.kernelFunction p) ∧
       Agrees fs.program name (Semantics.evalKernel p) := by
-  have same : Semantics.describeKernel p (fun _ => 0) = (p KrakenCde.top).describe :=
+  have same : Semantics.describeKernel p (fun _ => 0) = (p AArch64Cde.top).describe :=
     funext (Semantics.describeKernel_eq p (fun _ => 0))
   unfold Selected at fast
   rw [same] at fast
   obtain ⟨valid, fast⟩ := fast
   obtain ⟨f, selected⟩ := Option.isSome_iff_exists.mp fast
   obtain ⟨e, code, recorded, built, shape⟩ := selected_shape selected
-  have compiled := KrakenCde.compileKernel_of_leaf (p := p) valid selected
+  have compiled := AArch64Cde.compileKernel_of_leaf (p := p) valid selected
   refine ⟨_, compiled, runKernel_of_compileKernel compiled, ?_⟩
   rw [show Module.program #[f] = f.code by simp [Module.program], shape]
   exact correct_entry name recorded built

@@ -7,7 +7,7 @@ earlier definition with the stack space left below its own frame. -/
 set_option autoImplicit false
 namespace LeanGen.AArch64.Preservation
 open CdeTop (Param ProcArgs)
-open KrakenCde (kernelOperations callee procedureAction)
+open AArch64Cde (kernelOperations callee procedureAction)
 open Kraken.AArch64.AAPCS64 Kraken.Stack Std.ExtHashMap
 
 variable {env : Cde.Dim.Env} {ps : List Param} {r : Cde.Scalar} {name : String}
@@ -53,7 +53,7 @@ theorem Located.place {m : Image} {front tail : Program} (h : Located fs f)
   rw [← List.drop_drop,link,found]
   simp only [List.append_assoc,List.drop_left]
 
-theorem selected_implements {t : CdeTop.Link.Term} (valid : Leaf.Inline fn t)
+theorem selected_implements {t : CdeTop.Link.Term} (valid : Native.Leaf.Inline fn t)
     (selected : leaf? ⟨name,ps,r,t⟩ = some f) (loc : Located fs f) :
     Implements fs need name ps r fn := by
   obtain ⟨rfl,rfl⟩ := selector_signature selected
@@ -136,7 +136,7 @@ theorem regular_implements {body : kernelOperations.Proc ps r}
   obtain ⟨bindings,ds⟩ := formals.inputs (g := g) inputs (fun _ h => h) rfl size values
     ⟨fun h => False.elim h,prior.linked⟩ (by simp [Dims])
   have pre : Invariant g R s.dimensions .closed () data' := ⟨inside,w,hw,bindings,ds,trivial⟩
-  unfold KrakenCde.resultAction KrakenCde.result at run
+  unfold AArch64Cde.resultAction AArch64Cde.result Native.Generator.result at run
   obtain ⟨v,t,act,done⟩ := Build.bind_ok run
   cases v with
   | none => contradiction

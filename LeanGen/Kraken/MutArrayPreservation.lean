@@ -37,7 +37,7 @@ def MutArrayAgrees (k r : Cde.Scalar) (name : String) (f : Function)
 /-- Compilation preserves the result, writes, checked faults and divergence
 of every kernel built with the writable-array interface. -/
 theorem compileMutArray_correct (p : MutArrayKernel k r)
-    (compiled : KrakenCde.compileMutArray name p = .ok f) :
+    (compiled : AArch64Cde.compileMutArray name p = .ok f) :
     MutArrayAgrees k r name f (Semantics.runMutArray p) := by
   obtain ⟨v,mid,final,act,last,rfl⟩ := Preservation.Writable.extract compiled
   obtain ⟨_,_,bound⟩ := Preservation.Writable.limits act last
@@ -63,7 +63,7 @@ theorem compileMutArray_correct (p : MutArrayKernel k r)
 to the instructions that update the caller's buffer. -/
 theorem compileMutArray_spec (p : MutArrayKernel k r)
     (spec : Array k.denote → r.denote × Array k.denote)
-    (compiled : KrakenCde.compileMutArray name p = .ok f)
+    (compiled : AArch64Cde.compileMutArray name p = .ok f)
     (correct : ∀ xs, Semantics.runMutArray p xs = .ok (spec xs)) :
     MutArrayAgrees k r name f (fun xs => .ok (spec xs)) := by
   rw [← funext correct]

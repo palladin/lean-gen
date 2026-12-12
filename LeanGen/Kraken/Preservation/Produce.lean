@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -57,7 +57,7 @@ theorem save_exec {out : Slot} {x : XReg}
   let slot := s.size/8
   let after := {s with size := s.size + 8}
   let store := instr (.STR (reg x) (mem .SP s.size))
-  have eq : (.ok (Slot.stack s.size, push after store) : Except String (Slot × BuildState)) =
+  have eq : (.ok (LeanGen.Native.Slot.stack s.size, push after store) : Except String (Slot × BuildState)) =
       .ok (out,u) := save
   cases eq
   have align : slot*8 = s.size := by unfold slot; have := ctx.aligned; omega

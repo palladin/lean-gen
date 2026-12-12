@@ -125,7 +125,7 @@ private def checkPairs (directory : System.FilePath) (runner : NativeCall.Runner
     (inputs : Array (List element.denote × List element.denote)) : IO Nat := do
   let _ : Plausible.Arbitrary (List element.denote × List element.denote) :=
     ⟨do return (← generator, ← generator)⟩
-  let compiled ← examples |>.map (fun e => (e.name, e.program KrakenCde.backend))
+  let compiled ← examples |>.map (fun e => (e.name, e.program runner.compiler.backend))
     |> NativeCall.compileArrays directory runner element element .u32
   let mut count := 0
   for (e, i) in examples.zipIdx do
@@ -168,6 +168,7 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
   let runner ← NativeCall.runner
   KrakenModel.checkExecutable
   let _ : Plausible.Arbitrary (List UInt32) := ⟨inputGenerator⟩
+  let arrayExamples := arrayExamples runner.compiler
   let compiled ← arrayExamples |>.map (fun e => (e.name, e.program))
     |> NativeCall.compileArray directory runner .u32 .u32
   checkNativeCall directory runner compiled
@@ -181,7 +182,7 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
     count := count + checked
   let closedConfig := { config with numTests := 0 }
   for sample in closedExamples do
-    let entry ← NativeCall.compileProc directory runner sample.name (sample.program KrakenCde.top)
+    let entry ← NativeCall.compileProc directory runner sample.name (sample.program runner.compiler.top)
     let test : Differential Unit UInt32 Unit UInt32 := {
       spec := sample.spec
       adapter := { lower := id, liftResult := .ok }

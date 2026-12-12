@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -105,7 +105,7 @@ theorem Evaluates.choose [Cde.ByValue t] {p : Slot} {b : Bool} {yes no : Build S
   change (do
       let off ← Build.reserve 8
       Build.ifThenElse p (selectBranch off yes) (selectBranch off no)
-      return Slot.stack off : Build Slot).run a = _ at built
+      return LeanGen.Native.Slot.stack off : Build Slot).run a = _ at built
   obtain ⟨off, m, reserve, rest⟩ := Build.bind_ok built
   obtain ⟨_, j, branches, endEq⟩ := Build.bind_ok rest
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj endEq)

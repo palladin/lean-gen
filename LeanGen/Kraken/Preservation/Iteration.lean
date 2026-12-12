@@ -8,7 +8,7 @@ namespace Preservation
 
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
-open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+open AArch64Cde (kernelOperations operand expressionAction statementAction resultAction)
 
 variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
     {σ : Region} {t : Ty} {d : MachineData}
@@ -183,7 +183,7 @@ theorem Statement.forFin {n : Dim}
   let work : Nat → σ.denoteIn env → Except Semantics.Fault (Unit × σ.denoteIn env) :=
     fun i x => if h : i < n.eval env then f (fixed ⟨i,h⟩) x else .error .outOfBounds
   have zero (w : Words) : Evaluates g R s w st .index (Build.literal .size 0) (.ok 0) := by
-    rw [show Build.literal .size 0 = pure (.literal 0) by simp [Build.literal, NativeType.bytes]]
+    rw [show Build.literal .size 0 = pure (.literal 0) by simp [Build.literal, LeanGen.Native.NativeType.bytes]]
     exact Evaluates.operand (raw := 0) ⟨trivial,trivial,.lit (by decide)⟩ rfl
   refine Statement.counted (work := work) df ok ctx lev (Forward.literal ..) (Forward.dimension n)
     zero (fun _ => Evaluates.dim n) ?_ built placed

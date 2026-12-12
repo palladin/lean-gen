@@ -20,7 +20,7 @@ example {A B : CdeTop.Operations} {R : CdeTop.Operations.Relation A B} {σ : Cde
 private def checkEntry {ps : List CdeTop.Param} {Input : Type} [Repr Input]
     [Plausible.Arbitrary Input] [Plausible.Shrinkable Input] (dir : System.FilePath)
     (runner : NativeCall.Runner) (config : Configuration) (name : String)
-    (program : KrakenCde.top.Module (CdeTop.Ref KrakenCde.top ps .u64))
+    (program : runner.compiler.top.Module (CdeTop.Ref runner.compiler.top ps .u64))
     (spec : Input → UInt64) (lower : Input → NativeCall.ProcArgs ps) (edges : Array Input) : IO Nat := do
   let compiled ← NativeCall.compileModule dir runner program
   let test : Differential Input UInt64 (NativeCall.ProcArgs ps) UInt64 := {
@@ -35,29 +35,29 @@ example (C : CdeTop) (square : Unary C) (_xs : C.Exp .closed (.array 2 .u64))
   fail_if_success exact square x
   exact C.ret (square x)
 
-example (f : KrakenCde.top.Symbol [.base .u64] .u64) : KrakenCde.top.Symbol [.base .u64] .u64 := by
-  fail_if_success have _ : KrakenCde.top.Symbol [.array .u32] .u64 := f
+example (f : AArch64Cde.top.Symbol [.base .u64] .u64) : AArch64Cde.top.Symbol [.base .u64] .u64 := by
+  fail_if_success have _ : AArch64Cde.top.Symbol [.array .u32] .u64 := f
   exact f
 
-#guard !(KrakenCde.compileModule (do
-  let _ ← KrakenCde.top.define "square" (Kernel.square KrakenCde.top)
-  KrakenCde.top.define "square" (Kernel.square KrakenCde.top))).isOk
+#guard !(AArch64Cde.compileModule (do
+  let _ ← AArch64Cde.top.define "square" (Kernel.square AArch64Cde.top)
+  AArch64Cde.top.define "square" (Kernel.square AArch64Cde.top))).isOk
 
 -- A reference from another module must resolve to the definition its caller used.
 private def foreignCaller : Except String AArch64.Module := do
-  let square ← (KrakenCde.top.define "square" (Kernel.square KrakenCde.top)).run
-  KrakenCde.compileModule (do
-    let _ ← KrakenCde.top.define "square" <| KrakenCde.top.argBase (k := .u64) "x" fun x =>
-      KrakenCde.top.procBody (KrakenCde.top.ret x)
-    KrakenCde.top.define "caller" (Kernel.squarePlusOne KrakenCde.top square))
+  let square ← (AArch64Cde.top.define "square" (Kernel.square AArch64Cde.top)).run
+  AArch64Cde.compileModule (do
+    let _ ← AArch64Cde.top.define "square" <| AArch64Cde.top.argBase (k := .u64) "x" fun x =>
+      AArch64Cde.top.procBody (AArch64Cde.top.ret x)
+    AArch64Cde.top.define "caller" (Kernel.squarePlusOne AArch64Cde.top square))
 
 #guard !foreignCaller.isOk
 private def checkProc {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
-    (proc : KrakenCde.top.Proc ps r) := KrakenCde.compileModule (KrakenCde.top.define name proc)
+    (proc : AArch64Cde.top.Proc ps r) := AArch64Cde.compileModule (AArch64Cde.top.define name proc)
 
-#guard !(checkProc "" (Kernel.square KrakenCde.top)).isOk
-#guard (checkProc "return" (Kernel.square KrakenCde.top)).isOk
-#guard (checkProc "PTRDIFF_MAX" (Kernel.square KrakenCde.top)).isOk
+#guard !(checkProc "" (Kernel.square AArch64Cde.top)).isOk
+#guard (checkProc "return" (Kernel.square AArch64Cde.top)).isOk
+#guard (checkProc "PTRDIFF_MAX" (Kernel.square AArch64Cde.top)).isOk
 
 private def floatEcho (C : CdeTop) : C.Proc [.base .f64] .f64 :=
   C.argBase "DECIMAL_DIG" fun x => C.procBody (C.ret x)
@@ -68,24 +68,24 @@ private def namedEcho (C : CdeTop) : C.Module (CdeTop.Ref C [.base .f64] .f64) :
   let forward ← C.define "strided_echo" (C.argBase "x" fun x => C.procBody (C.ret (echo x)))
   C.define "return" (C.argBase "x" fun x => C.procBody (C.ret (forward x)))
 
-#guard (checkProc "DECIMAL_DIG" (floatEcho KrakenCde.top)).isOk
+#guard (checkProc "DECIMAL_DIG" (floatEcho AArch64Cde.top)).isOk
 #guard (Semantics.runProc "DECIMAL_DIG" floatEcho).isOk
-#guard !(checkProc "bad_capture" <| KrakenCde.top.argArray (k := .u32) "xs" fun xs =>
+#guard !(checkProc "bad_capture" <| AArch64Cde.top.argArray (k := .u32) "xs" fun xs =>
   let free := CdeTop.Link.external "unbound" (xs.lower {})
-  KrakenCde.top.procBody (KrakenCde.top.ret (KrakenCde.top.getAtIndex free (KrakenCde.top.index 0)))).isOk
+  AArch64Cde.top.procBody (AArch64Cde.top.ret (AArch64Cde.top.getAtIndex free (AArch64Cde.top.index 0)))).isOk
 
 -- Keep hosted runtime symbols available for linking.
 private def plusTwo (C : CdeTop) : C.Proc [.base .i32] .i32 :=
   C.argBase "x" fun x => C.procBody (C.ret (C.add x (C.lit 2)))
 
-#guard !(checkProc "abs" (plusTwo KrakenCde.top)).isOk
-#guard !(checkProc "div" (plusTwo KrakenCde.top)).isOk
-#guard !(checkProc "sqrtf" (plusTwo KrakenCde.top)).isOk
-#guard !(checkProc "memcpy" (plusTwo KrakenCde.top)).isOk
+#guard !(checkProc "abs" (plusTwo AArch64Cde.top)).isOk
+#guard !(checkProc "div" (plusTwo AArch64Cde.top)).isOk
+#guard !(checkProc "sqrtf" (plusTwo AArch64Cde.top)).isOk
+#guard !(checkProc "memcpy" (plusTwo AArch64Cde.top)).isOk
 #guard !(Semantics.runProc "abs" plusTwo).isOk
 #guard (Semantics.runProc "total" plusTwo).isOk
-#guard (checkProc "abs_offset" (plusTwo KrakenCde.top)).isOk
-#guard !(KrakenCde.compileArray .u32 .u32 "abs" fun _ => KrakenCde.backend.ret (KrakenCde.backend.u32 7)).isOk
+#guard (checkProc "abs_offset" (plusTwo AArch64Cde.top)).isOk
+#guard !(AArch64Cde.compileArray .u32 .u32 "abs" fun _ => AArch64Cde.backend.ret (AArch64Cde.backend.u32 7)).isOk
 
 private abbrev Mixed : List CdeTop.Param := [.base .i16, .array .u64, .base .f32, .array .u64]
 
@@ -140,11 +140,11 @@ example : ((Semantics.runModule aliasEntry).map (·.symbol ())) = .ok (.ok 10) :
 
 -- The compiled call chain passes the same array to both read-only
 -- parameters of read_pair.
-private theorem aliasEntry_agrees : ∃ fs, KrakenCde.compileModule (aliasEntry KrakenCde.top) = .ok fs ∧
+private theorem aliasEntry_agrees : ∃ fs, AArch64Cde.compileModule (aliasEntry AArch64Cde.top) = .ok fs ∧
     ∃ bytes, bytes ≤ 3 * 32784 ∧ bytes % 16 = 0 ∧
       AArch64.Preservation.ModuleAgrees fs bytes "nested_pair" [] .u64 (fun _ => .ok 10) := by
-  have success : (KrakenCde.compileModule (aliasEntry KrakenCde.top)).isOk := by rfl'
-  cases h : KrakenCde.compileModule (aliasEntry KrakenCde.top) with
+  have success : (AArch64Cde.compileModule (aliasEntry AArch64Cde.top)).isOk := by rfl'
+  cases h : AArch64Cde.compileModule (aliasEntry AArch64Cde.top) with
   | error msg => rw [h] at success; contradiction
   | ok fs =>
     refine ⟨fs,rfl,AArch64.compileModule_spec aliasModule (p := nestedPair) .here
@@ -155,7 +155,7 @@ private theorem aliasEntry_agrees : ∃ fs, KrakenCde.compileModule (aliasEntry 
 -- Follow the same three calls through Module.execute, including the two
 -- aliased reads, with no external linking or entry-lookup assumptions.
 open AArch64 in
-example : ∃ fs, KrakenCde.compileModule (aliasEntry KrakenCde.top) = .ok fs ∧
+example : ∃ fs, AArch64Cde.compileModule (aliasEntry AArch64Cde.top) = .ok fs ∧
     ∃ bytes, bytes ≤ 3 * 32784 ∧ ∀ (d : MachineData) (P : DataMem → Prop),
       Runner.Ready bytes P d → ∃ final, Finishes (fs.execute "nested_pair" d) (.ok final) ∧
         Runner.Restores bytes P d final ∧ final.regs.X0 = 10 := by
@@ -180,12 +180,12 @@ example : ∃ fs, KrakenCde.compileModule (aliasEntry KrakenCde.top) = .ok fs �
 
 -- The selector inlines square. The same proof also applies when the native
 -- export is a record containing procedures of different signatures.
-example {fs : AArch64.Module} (h : KrakenCde.compileModule (procedures KrakenCde.top) = .ok fs) :
+example {fs : AArch64.Module} (h : AArch64Cde.compileModule (procedures AArch64Cde.top) = .ok fs) :
     ∃ bytes, bytes ≤ 4 * 32784 ∧ bytes % 16 = 0 ∧
       AArch64.Preservation.ModuleAgrees fs bytes "square_plus_one" [.base .u64] .u64
         (fun x => .ok (Spec.squarePlusOne x)) := by
   apply AArch64.compileModule_spec procedureModule (p := plusDecl) (.there (.there .here))
-    (selectExports KrakenCde.top) Spec.squarePlusOne h
+    (selectExports AArch64Cde.top) Spec.squarePlusOne h
   intro x
   rfl'
 
@@ -208,10 +208,10 @@ private def hostedMain (C : CdeTop) : C.Module (CdeTop.Ref C [] .i32) := do
 private def wrongMainResult (C : CdeTop) : C.Proc [] .u64 := C.procBody (C.ret (C.lit 7))
 
 #guard !(Semantics.runProc "main" wrongMainResult).isOk
-#guard !(checkProc "main" (wrongMainResult KrakenCde.top)).isOk
+#guard !(checkProc "main" (wrongMainResult AArch64Cde.top)).isOk
 #guard !(Semantics.runProc "main" plusTwo).isOk
-#guard !(checkProc "main" (plusTwo KrakenCde.top)).isOk
-#guard !(KrakenCde.compileArray .u32 .u32 "main" fun _ => KrakenCde.backend.ret (KrakenCde.backend.u32 7)).isOk
+#guard !(checkProc "main" (plusTwo AArch64Cde.top)).isOk
+#guard !(AArch64Cde.compileArray .u32 .u32 "main" fun _ => AArch64Cde.backend.ret (AArch64Cde.backend.u32 7)).isOk
 
 private def shapeDecl : CdeTop.Prototype := ⟨"shape", [.array .u8, .base .u32, .array .u8], .u64⟩
 private def swapDecl : CdeTop.Prototype := ⟨"swapped_dimensions", [.array .u8, .array .u8], .u64⟩
@@ -334,17 +334,17 @@ private def entryExport (C : CdeTop) (name : String) (outside : Bool) : C.Module
   return ⟨name, ← rawExport C outside⟩
 
 #guard !(Semantics.runModule (fun C => entryExport C "chosen" true)).isOk
-#guard !(KrakenCde.compileModule (some <$> entryExport KrakenCde.top "chosen" true)).isOk
-#guard !(KrakenCde.compileModule (entryExport KrakenCde.top "other" false)).isOk
-#guard (KrakenCde.compileModule (entryExport KrakenCde.top "chosen" false)).isOk
+#guard !(AArch64Cde.compileModule (some <$> entryExport AArch64Cde.top "chosen" true)).isOk
+#guard !(AArch64Cde.compileModule (entryExport AArch64Cde.top "other" false)).isOk
+#guard (AArch64Cde.compileModule (entryExport AArch64Cde.top "chosen" false)).isOk
 #guard (Semantics.runModule (fun C => entryExport C "chosen" false)).isOk
 
 #guard !(Semantics.runModule renamedExport).isOk
-#guard !(KrakenCde.moduleEntry (renamedExport KrakenCde.top)).isOk
+#guard !(AArch64Cde.moduleEntry (renamedExport AArch64Cde.top)).isOk
 #guard !(Semantics.runModule (fun C => rawExport C true)).isOk
-#guard !(KrakenCde.compileModule (rawExport KrakenCde.top true)).isOk
-#guard !(KrakenCde.compileModule (some <$> rawExport KrakenCde.top true)).isOk
-#guard (KrakenCde.compileModule (rawExport KrakenCde.top false)).isOk
+#guard !(AArch64Cde.compileModule (rawExport AArch64Cde.top true)).isOk
+#guard !(AArch64Cde.compileModule (some <$> rawExport AArch64Cde.top true)).isOk
+#guard (AArch64Cde.compileModule (rawExport AArch64Cde.top false)).isOk
 example : ((Semantics.runModule (fun C => rawExport C false)).map (·.value ())) = .ok (.ok 1) := by rfl'
 
 private def wrongPair (C : CdeTop) : C.Module (Bool × CdeTop.Ref C [] .u32) := do
@@ -357,9 +357,9 @@ private def optionalExport (C : CdeTop) (outside : Bool) : C.Module (Option (Cde
 private def groupedExports (C : CdeTop) : C.Module (List (Array (Option (CdeTop.Ref C [] .u32)))) := do
   return [#[], #[none, ← optionalExport C true]]
 
-private def linksWrapped {α : Type} [CdeTop.CheckExport KrakenCde.top α]
-    (wrap : CdeTop.Ref KrakenCde.top [] .u32 → α) : Bool :=
-  (KrakenCde.compileModule (wrap <$> wrongExport KrakenCde.top)).isOk
+private def linksWrapped {α : Type} [CdeTop.CheckExport AArch64Cde.top α]
+    (wrap : CdeTop.Ref AArch64Cde.top [] .u32 → α) : Bool :=
+  (AArch64Cde.compileModule (wrap <$> wrongExport AArch64Cde.top)).isOk
 
 /-- Both independently bound formals start at level zero. A nested definition
 can return its own formal, while capturing the outer one would leave it unbound in the compiled function. -/
@@ -381,16 +381,16 @@ example : ((Semantics.runModule (fun C => copied C false false)).map (·.symbol 
 #guard !(Semantics.runModule (fun C => copied C false true)).isOk
 #guard !(Semantics.runModule wrongExport).isOk
 #guard !(Semantics.runModule wrongPair).isOk
-#guard !(KrakenCde.compileModule (wrongPair KrakenCde.top)).isOk
-#guard !(KrakenCde.compileModule (wrongExport KrakenCde.top)).isOk
-#guard !(KrakenCde.moduleEntry (wrongExport KrakenCde.top)).isOk
+#guard !(AArch64Cde.compileModule (wrongPair AArch64Cde.top)).isOk
+#guard !(AArch64Cde.compileModule (wrongExport AArch64Cde.top)).isOk
+#guard !(AArch64Cde.moduleEntry (wrongExport AArch64Cde.top)).isOk
 #guard !(Semantics.runModule (fun C => optionalExport C true)).isOk
-#guard !(KrakenCde.compileModule (optionalExport KrakenCde.top true)).isOk
+#guard !(AArch64Cde.compileModule (optionalExport AArch64Cde.top true)).isOk
 #guard !(Semantics.runModule groupedExports).isOk
-#guard !(KrakenCde.compileModule (groupedExports KrakenCde.top)).isOk
+#guard !(AArch64Cde.compileModule (groupedExports AArch64Cde.top)).isOk
 #guard !linksWrapped (fun f => (Except.ok #v[f] : Except String _))
 #guard !linksWrapped (fun f => (Except.error (Sum.inr f) : Except (Sum Unit _) Unit))
-#guard linksWrapped (fun _ => (none : Option (CdeTop.Ref KrakenCde.top [] .u32)))
+#guard linksWrapped (fun _ => (none : Option (CdeTop.Ref AArch64Cde.top [] .u32)))
 example : ((Semantics.runModule (fun C => optionalExport C false)).map (fun f => f.map (·.symbol ()))) =
     .ok (some (.ok 1)) := by rfl'
 example (x : UInt32) : ((Semantics.runProc "capture_probe" captureProbe).map (· x)) =
@@ -398,62 +398,99 @@ example (x : UInt32) : ((Semantics.runProc "capture_probe" captureProbe).map (·
 example : ((Semantics.runProc "copy_probe" copyProbe).map (· ())) = .ok (.ok 7) := by rfl'
 
 private def checkCopies (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
-  let c ← NativeCall.compileModule dir runner (copied KrakenCde.top false false)
-  let probe ← NativeCall.compileProc dir runner "copy_probe" (copyProbe KrakenCde.top)
-  let capture ← NativeCall.compileProc dir runner "capture_probe" (captureProbe KrakenCde.top)
+  let c ← NativeCall.compileModule dir runner (copied runner.compiler.top false false)
+  let probe ← NativeCall.compileProc dir runner "copy_probe" (copyProbe runner.compiler.top)
+  let capture ← NativeCall.compileProc dir runner "capture_probe" (captureProbe runner.compiler.top)
   let inputs := #[0, 34, 0xffffffff]
   unless (← c.invokeMany #[()]) == #[23] && (← probe.invokeMany #[()]) == #[7] &&
       (← capture.invokeMany inputs) == inputs do
     throw (IO.userError s!"Native procedure identity disagrees with the Lean examples ({runner.name})")
   return 2 + inputs.size
 
+private abbrev Eight := [CdeTop.Param.base .u64, .base .u64, .base .u64, .base .u64,
+  .base .u64, .base .u64, .base .u64, .base .u64]
+
+-- System V passes words seven and eight on the stack. Exercise both an
+-- eight-word adapter call and a nested seven-word call with alignment padding.
+private def wideCall (C : CdeTop) : C.Module (CdeTop.Ref C Eight .u64) := do
+  let seven ← C.define "seven" <|
+    C.argBase (k := .u64) "a" fun a => C.argBase "b" fun b => C.argBase "c" fun c =>
+    C.argBase "d" fun d => C.argBase "e" fun e => C.argBase "f" fun f => C.argBase "g" fun g =>
+      C.procBody <| cde { return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g }
+  C.define "eight" <|
+    C.argBase "a" fun a => C.argBase "b" fun b => C.argBase "c" fun c => C.argBase "d" fun d =>
+    C.argBase "e" fun e => C.argBase "f" fun f => C.argBase "g" fun g => C.argBase "h" fun h =>
+      C.procBody <| cde { return seven a b c d e f h - g }
+
+private def wideSpec : CdeTop.ProcArgs Eight → UInt64
+  | (a, b, c, d, e, f, g, h) => a + 2*b + 3*c + 4*d + 5*e + 6*f + 7*h - g
+
+private def checkWide (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
+  let program := wideCall runner.compiler.top
+  let model ← IO.ofExcept (Semantics.runModule wideCall)
+  let native ← NativeCall.compileModule dir runner program
+  let inputs : Array (CdeTop.ProcArgs Eight) :=
+    #[(1, 2, 3, 4, 5, 6, 7, 8), (9, 0, 8, 3, 0, 1, 0xffffffffffffffff, 0x8000000000000000)]
+  unless (← native.invokeMany inputs) == inputs.map wideSpec do
+    throw <| IO.userError s!"Incorrect eight-word call on {runner.name}"
+  let fs ← IO.ofExcept (X64Cde.compileModule (wideCall X64Cde.top))
+  for xs in inputs do
+    let (a, b, c, d, e, f, g, h) := xs
+    unless (model.symbol a b c d e f g h).toOption == some (wideSpec xs) do
+      throw <| IO.userError "Incorrect eight-word call in Lean"
+    let actual ← X64.execute fs { entry := "eight", args := #[a, b, c, d, e, f, g, h] }
+    unless actual == .returned (wideSpec xs) #[] do
+      throw <| IO.userError s!"Incorrect eight-word call in Kraken x86-64: {repr actual}"
+  return inputs.size
+
 def check (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) : IO Nat := do
+  let wide ← checkWide dir runner
   let cycles ← While.check dir runner
   let copies ← checkCopies dir runner
-  let echo ← NativeCall.compileModule dir runner (namedEcho KrakenCde.top)
+  let echo ← NativeCall.compileModule dir runner (namedEcho runner.compiler.top)
   let floating := #[0.0, -0.0, 7.5]
   unless (← echo.invokeMany floating).map Float.toBits == floating.map Float.toBits do
     throw (IO.userError "Incorrect result from a keyword-named Kraken export")
-  let entry ← NativeCall.compileModule dir runner (hostedMain KrakenCde.top)
+  let entry ← NativeCall.compileModule dir runner (hostedMain runner.compiler.top)
   unless (← entry.invokeMany #[()]) == #[-513] do
     throw (IO.userError "The compiled main procedure returned the wrong scalar")
-  let checked ← NativeCall.compileModule dir runner (checkedCall KrakenCde.top)
+  let checked ← NativeCall.compileModule dir runner (checkedCall runner.compiler.top)
   checkRejected checked "empty-call-argument" #[]
-  let program := procedures KrakenCde.top
+  let program := procedures runner.compiler.top
   let scalars := #[0, 3, 0xffffffffffffffff]
   let sq ← checkEntry dir runner config "square" (Exports.square <$> program) Spec.square id scalars
   let plus ← checkEntry dir runner config "square_plus_one" (Exports.squarePlusOne <$> program)
     Spec.squarePlusOne id scalars
   let sum ← checkEntry dir runner config "sum_of_squares" (Exports.sumOfSquares <$> program)
     Spec.sumOfSquares List.toArray #[[], [1, 2, 3], [0xffffffffffffffff, 1]]
-  let localArray ← checkEntry dir runner { config with numTests := 0 } "from_local" (fromLocal KrakenCde.top)
+  let localArray ← checkEntry dir runner { config with numTests := 0 } "from_local" (fromLocal runner.compiler.top)
     (fun () => 13) id #[()]
-  let aliases ← checkEntry dir runner { config with numTests := 0 } "nested_pair" (aliasEntry KrakenCde.top)
+  let aliases ← checkEntry dir runner { config with numTests := 0 } "nested_pair" (aliasEntry runner.compiler.top)
     (fun () => 10) id #[()]
-  let slots ← checkEntry dir runner config "swapped_dimensions" (swappedDimensions KrakenCde.top)
+  let slots ← checkEntry dir runner config "swapped_dimensions" (swappedDimensions runner.compiler.top)
     (fun (xs, ys) => 100 * ys.length.toUInt64 + xs.length.toUInt64)
     (fun (xs, ys) => (xs.toArray, ys.toArray))
     (#[(List.replicate 3 0, [0]), ([4, 5], []), ([], [1, 2]), ([], [])] :
       Array (List UInt8 × List UInt8))
   let arrays : Array (List UInt8) := #[[], [2, 4, 6], List.replicate 17 1]
-  let probe ← checkEntry dir runner config "probe" (independentModule KrakenCde.top)
+  let probe ← checkEntry dir runner config "probe" (independentModule runner.compiler.top)
     (fun _ => 7) List.toArray arrays
-  let lengths ← checkEntry dir runner config "array_length" (exportedLength KrakenCde.top)
+  let lengths ← checkEntry dir runner config "array_length" (exportedLength runner.compiler.top)
     (fun xs => xs.length.toUInt64) List.toArray arrays
-  let shared ← checkEntry dir runner config "shared_length" (sharedLength KrakenCde.top)
+  let shared ← checkEntry dir runner config "shared_length" (sharedLength runner.compiler.top)
     (fun (_, ys) => 2 + ys.length.toUInt64) (fun (xs, ys) => (xs.toArray, ys.toArray))
     (#[(List.replicate 3 0, [0]), ([4, 5], []), ([], [1, 2, 3])] : Array (List UInt8 × List UInt8))
   -- Generate ordinary integer gains with an exact binary32 representation.
   let _ : Plausible.Arbitrary Int16 := ⟨UInt16.toInt16 <$> Plausible.Arbitrary.arbitrary⟩
   let _ : Plausible.Shrinkable Int16 := ⟨fun x =>
     Plausible.Shrinkable.shrink x.toUInt16 |>.map UInt16.toInt16⟩
-  let mixedCases ← checkEntry dir runner config "forward" (mixed KrakenCde.top)
+  let mixedCases ← checkEntry dir runner config "forward" (mixed runner.compiler.top)
     (fun (offset, left, gain, right_) =>
       Spec.sumOfSquares left - Spec.sumOfSquares right_ + offset.toInt64.toUInt64 + gain.toUInt64 + 3)
     (fun (offset, left, gain, right_) =>
       (offset, left.toArray, gain.toUInt32.toFloat32, right_.toArray))
     (#[(0, [], 0, []), (-3, [2, 3], 5, []), (7, [], 2, [0xffffffffffffffff])]
       : Array (Int16 × List UInt64 × UInt8 × List UInt64))
-  return cycles + copies + floating.size + sq + plus + sum + localArray + aliases + slots + probe + lengths + shared + mixedCases
+  return wide + cycles + copies + floating.size + sq + plus + sum + localArray + aliases + slots + probe + lengths + shared + mixedCases
 
 end LeanGenTests.Procedures

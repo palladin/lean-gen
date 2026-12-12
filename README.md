@@ -8,67 +8,64 @@ Tagless-final low-level code generation in Lean, following
 [Oleg Kiselyov's approach](https://okmij.org/ftp/meta-programming/tutorial/genc.html#tf).
 
 You write a kernel once against an abstract interface. One interpretation
-evaluates the kernel in Lean, where you can prove that it agrees with a
-specification written as an ordinary Lean function. The other compiles the same
-kernel to AArch64 using [Kraken](https://github.com/AeneasVerif/kraken).
+evaluates it in Lean, where you can prove that it agrees with a specification
+written as an ordinary Lean function. Two others compile the same kernel for
+AArch64 and x86-64 using [Kraken](https://github.com/AeneasVerif/kraken).
 Differential tests compare the native result with the specification on generated inputs.
 
 ![Sum of squares. The middle equals sign connects Lean evaluation and execution of the generated AArch64 instructions in Kraken.](docs/lean-gen-overview.png)
 
 ## From a kernel to machine instructions
 
-[KrakenCde](LeanGen/KrakenCde.lean) builds Kraken programs directly.
-Kraken supplies the instruction model, execution semantics, proof tactics and
-assembly printer. You can [step through the instructions](LeanGen/Kraken/Execute.lean)
-in Lean or assemble the same program for native execution.
+The [semantic interpreter](LeanGen/Semantics.lean), [AArch64Cde](LeanGen/AArch64Cde.lean)
+and [X64Cde](LeanGen/X64Cde.lean) interpret the same `Cde` and `CdeTop` operations.
+The two compilers share [binding and storage rules](LeanGen/Kraken/Compiler.lean).
+Each chooses its own instructions and calling convention. Kraken executes
+and prints the resulting program for each target.
 
-The middle **=** is the [compiler correctness theorem](LeanGen/Kraken/KernelPreservation.lean).
-For every `CdeTop.Kernel` that compiles successfully, executing the generated
-AArch64 instructions in Kraken agrees with evaluating the kernel in Lean.
+### Compiler correctness
+
+The middle **=** in the diagram stands for `compileKernel_correct`.
+For every successfully compiled kernel, executing the generated instructions
+in Kraken agrees with evaluating the kernel in Lean. Each target has its own
+proof against its own instruction semantics.
+
+| Theorem | Scope | AArch64 | System V x86-64 |
+| --- | --- | --- | --- |
+| `compileKernel_correct` | Every `CdeTop.Kernel` | [Proof](LeanGen/Kraken/KernelPreservation.lean) | [Proof](LeanGenX64/KernelPreservation.lean) |
+| `compileMutArray_correct` | Every `MutArrayKernel`, including the final buffer contents | [Proof](LeanGen/Kraken/MutArrayPreservation.lean) | [Proof](LeanGenX64/MutArrayPreservation.lean) |
+| `compileModule_correct` | Every declared procedure in a `KernelModule` | [Proof](LeanGen/Kraken/ModulePreservation.lean) | [Proof](LeanGenX64/ModulePreservation.lean) |
+
+For example, the x86-64 theorem relates the final Kraken program to the
+direct evaluator.
 
 ```lean
 theorem compileKernel_correct (p : Kernel ps r)
-    (compiled : KrakenCde.compileKernel name p = .ok fs) :
-    Agrees (ps := ps) (k := r) name fs (Semantics.evalKernel p)
+    (compiled : X64Cde.kernelProgram name p = .ok program) :
+    Agrees (ps := ps) (r := r) name program (Semantics.evalKernel p)
 ```
 
-[Agreement](LeanGen/Kraken/Preservation/Kernel.lean) covers every valid call
-in a well-formed Kraken image with the required runtime helpers linked.
-On return, the decoded result matches Lean and the caller’s memory, stack
-pointer and callee-saved registers are preserved. A failed bounds check
-reaches `abort`. A divergent kernel can take arbitrarily many machine steps.
+Agreement covers every valid call with sufficient stack in a well-formed
+Kraken image with the required runtime helpers linked. On return, the decoded
+result matches Lean. The procedure restores the stack and callee-saved
+registers and preserves caller memory outside any writable buffer.
+A failed bounds check reaches `abort`. A divergent kernel can take
+arbitrarily many machine steps.
 
-The [proof](LeanGen/Kraken/Preservation/Sound.lean) follows the construction
-of the kernel. With a proof that the Lean interpretation meets a specification,
-`compileKernel_spec` gives the same guarantee for the generated instructions.
-For the [loop above](LeanGen/Examples/Strymonas/Benchmarks/Kraken.lean),
-`sumOfSquares_machine_spec` gives the result for every input array with
-an explicit 96-byte stack requirement.
+A proof that the Lean evaluator meets a specification transfers to the
+generated program via `compileKernel_spec`, `compileMutArray_spec` or
+`compileModule_spec`. See the sum-of-squares loop on
+[AArch64](LeanGen/Examples/Strymonas/Benchmarks/Kraken.lean) and
+[x86-64](LeanGenX64/Examples.lean).
 
-Two more theorems extend this agreement to writable arrays and named procedures.
+### Running generated code with a fuel budget
 
-- [`compileMutArray_correct`](LeanGen/Kraken/MutArrayPreservation.lean) covers
-  every successfully compiled `MutArrayKernel`. On return, the scalar result
-  and every element of the borrowed array match Lean. The rest of the caller’s
-  memory is preserved.
-- [`compileModule_correct`](LeanGen/Kraken/ModulePreservation.lean) covers
-  every declared procedure in a successfully compiled `KernelModule`.
-  Calls to earlier definitions may be inlined or use a branch and return.
-  Read-only arguments may share storage.
-
-### Running with a fuel budget
-
-Successful compilation checks procedure signatures and [code layout](LeanGen/Kraken/Layout.lean).
-Labels are unique and the program fits in the 64-bit address space, including
-the entries added by `Module.execute`. The [image theorems](LeanGen/Kraken/LayoutPreservation.lean)
-apply Kraken’s semantics at the addresses the runner uses.
-
-[`Module.execute_correct`](LeanGen/Kraken/Execution.lean) connects those semantics
-to the Lean runner. The [three compiler theorems](LeanGen/Kraken/ExecutePreservation.lean)
-cover every valid call with enough stack, including kernels that use casts and
-floating-point operations. Each AArch64 instruction costs one unit of fuel.
-At a numeric helper entry, one more unit computes the result and returns to
-the caller.
+The [AArch64](LeanGen/Kraken/ExecutePreservation.lean) and
+[x86-64](LeanGenX64/ExecutePreservation.lean) execution theorems cover
+the same three cases for every fuel budget. Successful compilation checks
+the code layout, including the runner’s entry points. Each instruction
+costs one unit of fuel. At a numeric helper entry, one more unit computes
+the result and returns to the caller.
 
 Every terminating call has a minimum fuel budget. Smaller budgets give
 `out of fuel`. With enough fuel, a successful call always returns the same
@@ -80,14 +77,15 @@ kernel diverges, every finite budget gives `out of fuel`.
 | Guide | What it shows |
 | --- | --- |
 | [Sum of squares](docs/examples/sum-of-squares.md) | Follow the kernel through desugaring, the source proof, the emitted AArch64 loop, and a differential test. |
-| [Named procedures](LeanGen/Examples/Procedures/Kernel.lean) | Define `square` once and call it from `square_plus_one` and the loop in `sum_of_squares`. [Source proofs](LeanGen/Examples/Procedures/Correctness.lean) · [Kraken proof](LeanGen/Examples/Procedures/Kraken.lean) · [Native tests](LeanGenTests/Procedures.lean) |
+| [Named procedures](LeanGen/Examples/Procedures/Kernel.lean) | Define `square` once and call it from `square_plus_one` and the loop in `sum_of_squares`. [Source proofs](LeanGen/Examples/Procedures/Correctness.lean) · [AArch64 proof](LeanGen/Examples/Procedures/Kraken.lean) · [x86-64 proofs](LeanGenX64/Examples.lean) · [Native tests](LeanGenTests/Procedures.lean) |
 | [Strymonas v2 examples](docs/examples/strymonas.md) | Explore 11 microbenchmarks, from dot products to decoding, plus introductory kernels and signal-processing specs. |
-| [Arrays and pointers](LeanGen/Examples/Memory/Kernel.lean) | Read a matrix with `a[i][j]` and update a caller-owned array with `xs[i] := x * x`. Each index carries its dimension’s bound. The examples also cover ragged rows, inline arrays, and pointer-to-pointer writes. [Lean proofs](LeanGen/Examples/Memory/Correctness.lean) · [Kraken proof](LeanGen/Examples/Memory/Kraken.lean) · [Native tests](LeanGenTests/Memory.lean) |
+| [Arrays and pointers](LeanGen/Examples/Memory/Kernel.lean) | Read a matrix with `a[i][j]` and update a caller-owned array with `xs[i] := x * x`. Each index carries its dimension’s bound. The examples also cover ragged rows, inline arrays, and pointer-to-pointer writes. [Lean proofs](LeanGen/Examples/Memory/Correctness.lean) · [AArch64 proof](LeanGen/Examples/Memory/Kraken.lean) · [x86-64 proof](LeanGenX64/Examples.lean) · [Native tests](LeanGenTests/Memory.lean) |
 
 ## Building and running
 
-Lake fetches the pinned dependencies. Native tests require a 64-bit AArch64
-host with a system assembler and linker. CI runs on Apple silicon.
+Lake fetches the pinned dependencies. The demo and native tests select the
+host architecture. CI builds the library, assembles the examples and runs
+the test suite on Linux x86-64, Linux ARM64 and Apple silicon.
 
 ```sh
 lake build
@@ -95,16 +93,34 @@ lake exe lean-gen-demo  # writes build/example/kernel.s
 lake test
 ```
 
-The current backend supports up to eight argument words and a 32 KiB local
-frame. Scalars travel as raw bits in integer registers. An array takes a length
-and a pointer. The pinned Kraken model lacks floating-point instructions, so
-floating-point arithmetic, comparisons and conversions call
-[Lean runtime helpers](LeanGen/Kraken/Runtime.lean).
+To inspect either target on the same host, select the instruction set and
+an output directory. Both use the host’s object format.
+
+```sh
+lake exe lean-gen-demo --target aarch64 build/arm
+lake exe lean-gen-demo --target x86_64 build/x64
+```
+
+In Lean, [`NativeTarget.render`](LeanGen/Kraken/Target.lean) accepts a module
+compiled for that target. Kraken's models define overlapping names, so Lake
+builds the x86-64 model and printer in a separate executable. The worker takes
+[typed x86-64 operations](LeanGen/Kraken/X64/Plan.lean) and expands them into
+the same [Kraken instructions](LeanGenX64/Lower.lean) for evaluation and printing.
+Import `LeanGenX64` to work with the x86-64 AST and its proofs directly.
+
+Each backend supports up to eight argument words and a 32 KiB local
+frame. Scalars travel as raw bits. An array takes a length and a pointer.
+AArch64 passes all eight words in registers. System V x86-64 passes the
+first six in registers and the remaining two on the stack.
+
+Both targets implement floating-point arithmetic, comparisons and conversions
+through [Lean runtime helpers](LeanGen/Kraken/Runtime.lean).
 The [helper proofs](LeanGen/Kraken/RuntimeCorrectness.lean) compare decoded
-values with Lean arithmetic. For `Module.execute`, Lean also proves that each
-[helper call](LeanGen/Kraken/LayoutPreservation.lean) returns through X30
-and preserves caller memory and saved registers. For native execution, the
-proof still assumes the linked machine code meets the [call contract](LeanGen/Kraken/Call.lean).
-Differential tests exercise the linked helpers against Lean specifications.
+values with Lean arithmetic. Lean proves that the runners implement the
+helper contracts, including the return through
+[X30 on AArch64](LeanGen/Kraken/LayoutPreservation.lean) or
+[the stack on x86-64](LeanGenX64/LayoutPreservation.lean).
+The native tests exercise the printer, assembler and linked runtime
+against Lean specifications. These steps lie outside the machine proofs.
 
 [MIT license](LICENSE) · [Upstream attribution](NOTICE)

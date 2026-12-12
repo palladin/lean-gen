@@ -5,7 +5,8 @@ https://github.com/leanprover-community/plausible
 Plausible is distributed under Apache-2.0; its license is supplied with the
 fetched dependency. No Plausible implementation source is vendored here.
 
-The AArch64 instruction model, semantics, tactics and printer come from Kraken.
+Kraken supplies the AArch64 and x86-64 instruction models, semantics, tactics
+and assembly printers. The x86-64 proof follows Kraken’s SysVInc example.
 https://github.com/AeneasVerif/kraken
 
 MIT License
