@@ -25,5 +25,12 @@ jobs:
       - run: lake build
       - run: lake exe lean-gen-demo
       - run: cc -c build/example/kernel.s -o build/example/kernel.o
-      - run: lake test
+      - name: Run lake test
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            # Bounds tests expect SIGABRT within five seconds. Linux skips
+            # even piped core dump handlers when RLIMIT_CORE is one byte.
+            exec prlimit --core=1:1 -- lake test
+          fi
+          lake test
       - run: git diff --check
