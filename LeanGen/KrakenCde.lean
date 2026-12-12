@@ -356,7 +356,7 @@ abbrev top := CdeTop.Link.top target variables @interpret
 abbrev Proc := top.Proc
 
 private def compileEntries (entries : Array (CdeTop.Entry top.Symbol)) : Except String AArch64.Module :=
-  AArch64.CodeLayout.verify AArch64.Module.program (entries.map (·.symbol.value.function))
+  AArch64.Module.verify id (entries.map (·.symbol.value.function))
 
 /-- Link the generated procedure bodies in definition order and validate the
 whole image, including collisions between labels in different procedures. -/
@@ -370,13 +370,18 @@ def compileKernel {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
     (kernel : CdeTop.Kernel ps r) : Except String AArch64.Module :=
   compileModule (kernel.define name top)
 
+theorem compileModule_check {α : Type} {m : top.Module α} [CdeTop.CheckExport top α]
+    {fs : AArch64.Module} (compiled : compileModule m = .ok fs) :
+    fs.check = .ok () := by
+  obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok compiled
+  exact (AArch64.Module.verify_ok.mp out).2
+
 /-- Every successfully compiled module admits a Kraken layout, both alone
 and with the runtime entries used for concrete execution. -/
 theorem compileModule_layout {α : Type} {m : top.Module α} [CdeTop.CheckExport top α]
     {fs : AArch64.Module} (compiled : compileModule m = .ok fs) :
-    AArch64.CodeLayout.Checked fs.program := by
-  obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok compiled
-  exact (AArch64.CodeLayout.verify_ok.mp out).2
+    AArch64.CodeLayout.Checked fs.program :=
+  AArch64.Module.checked_layout (compileModule_check compiled)
 
 theorem compileKernel_layout {ps : List CdeTop.Param} {r : Cde.Scalar} {name : String}
     {p : CdeTop.Kernel ps r} {fs : AArch64.Module} (compiled : compileKernel name p = .ok fs) :
@@ -396,7 +401,7 @@ private theorem symbol_of_compileModule_define {ps : List CdeTop.Param} {r : Cde
   cases exports
   obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok checked
   cases out
-  have eq := (AArch64.CodeLayout.verify_ok.mp result).1
+  have eq := (AArch64.Module.verify_ok.mp result).1
   exact ⟨sym, bound, by rw [← eq]; simp⟩
 
 /-- Successful code generation checks the standalone name and lexical body. -/
@@ -436,8 +441,7 @@ theorem compileKernel_of_leaf {ps : List CdeTop.Param} {r : Cde.Scalar} {name : 
   dsimp only [CdeTop.CheckExport.check]
   rw [ite_eq_left registered]
   simp [pure, Except.pure, value, compileEntries]
-  exact AArch64.CodeLayout.verify_ok.mpr ⟨rfl, by simpa [AArch64.Module.program] using
-    (AArch64.Leaf.of_selected selected).2⟩
+  exact AArch64.Module.verify_ok.mpr ⟨rfl, AArch64.Leaf.check_of_selected selected⟩
 
 /-- The operations beneath the named linker. A kernel's derivation can be
 instantiated here without replaying the source or inspecting native output. -/
@@ -468,7 +472,7 @@ theorem entries_of_compileModule {α : Type} (m : top.Module α) [CdeTop.CheckEx
   obtain ⟨⟨v,all⟩,built,result⟩ := CdeTop.exists_of_bind_eq_ok linked
   obtain ⟨_,_,eq⟩ := CdeTop.exists_of_bind_eq_ok result
   cases eq
-  exact ⟨_, _, built, (AArch64.CodeLayout.verify_ok.mp out).1.symm⟩
+  exact ⟨_, _, built, (AArch64.Module.verify_ok.mp out).1.symm⟩
 
 /-- The selected function comes from the same validated open body, either
 by the unary selector or by running the general instruction builder. -/
@@ -537,18 +541,25 @@ theorem function_of_compileKernel {ps : List CdeTop.Param} {r : Cde.Scalar} {nam
 def compileMutArray {k r : Cde.Scalar} (name : String) (p : CdeTop.MutArrayKernel k r) :
     Except String AArch64.Function := do
   NativeABI.validateProcedure name false
-  Build.function name (.scalar r) do
+  let f ← Build.function name (.scalar r) do
     let len ← Build.parameter .size
     let ptr ← Build.parameter .ptr
     modify fun s => { s with dimensions := s.dimensions.push len }
     let t := Cde.Ty.array (.param 0) (.scalar k)
     result (p.body emitter (n := .param 0) (σ := .local t .closed) (.here ⟨pure ptr⟩)).run
+  AArch64.Module.verify (fun g => #[g]) f
+
+theorem compileMutArray_check {k r : Cde.Scalar} {name : String}
+    {p : CdeTop.MutArrayKernel k r} {f : AArch64.Function}
+    (compiled : compileMutArray name p = .ok f) : AArch64.Module.check #[f] = .ok () := by
+  obtain ⟨_, _, emit⟩ := CdeTop.exists_of_bind_eq_ok compiled
+  obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok emit
+  exact (AArch64.Module.verify_ok.mp out).2
 
 theorem compileMutArray_layout {k r : Cde.Scalar} {name : String}
     {p : CdeTop.MutArrayKernel k r} {f : AArch64.Function}
     (compiled : compileMutArray name p = .ok f) : AArch64.CodeLayout.Checked f.code := by
-  obtain ⟨_, _, built⟩ := CdeTop.exists_of_bind_eq_ok compiled
-  exact Build.function_layout built
+  simpa [AArch64.Module.program] using AArch64.Module.checked_layout (compileMutArray_check compiled)
 
 def ppModule {α : Type} (program : top.Module α) [CdeTop.CheckExport top α] : IO String := do
   IO.ofExcept (← IO.ofExcept (compileModule program)).render

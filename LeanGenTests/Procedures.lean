@@ -1,5 +1,5 @@
 import LeanGen.Examples.Procedures.Correctness
-import LeanGen.Kraken.ModulePreservation
+import LeanGen.Kraken.ExecutePreservation
 import LeanGenTests.While
 
 set_option autoImplicit false
@@ -151,6 +151,35 @@ example : ∃ fs, KrakenCde.compileModule (aliasEntry KrakenCde.top) = .ok fs �
       (fun refs => refs (p := nestedPair) .here) (fun _ => (10 : UInt64)) h ?_⟩
     rintro ⟨⟩
     rfl'
+
+-- Follow the same three calls through Module.execute, including the two
+-- aliased reads, with no external linking or entry-lookup assumptions.
+open AArch64 in
+example : ∃ fs, KrakenCde.compileModule (aliasEntry KrakenCde.top) = .ok fs ∧
+    ∃ bytes, bytes ≤ 3 * 32784 ∧ ∀ (d : MachineData) (P : DataMem → Prop),
+      Runner.Ready bytes P d → ∃ final, Finishes (fs.execute "nested_pair" d) (.ok final) ∧
+        Runner.Restores bytes P d final ∧ final.regs.X0 = 10 := by
+  have ok : (KrakenCde.compileModule (aliasEntry KrakenCde.top) >>= fun fs =>
+      pure (decide (NoNumericCalls fs.program))) = .ok true := by rfl'
+  obtain ⟨fs, compiled, closed⟩ := CdeTop.exists_of_bind_eq_ok ok
+  obtain ⟨fn, linked, bytes, bound, _, run⟩ := compileModule_execute_correct aliasModule
+    (q := nestedPair) .here (fun refs => refs (p := nestedPair) .here) compiled
+    (of_decide_eq_true (Except.ok.inj closed))
+  have value : Semantics.applyInputs nestedPair.params fn () = .ok (10 : UInt64) := by
+    apply Except.ok.inj (ε := String)
+    change (Except.ok (nestedPair.name, fn) : Except String _).map
+      (fun p => Semantics.applyInputs nestedPair.params p.2 ()) = _
+    rw [← linked]
+    rfl'
+  change bytes ≤ 3 * 32784 at bound
+  refine ⟨fs, compiled, bytes, bound, ?_⟩
+  intro d P ready
+  have obs := run bytes (Nat.le_refl _) (by omega) () d P trivial ready
+  rw [value] at obs
+  obtain ⟨final, ⟨saved, _, result⟩, done⟩ := obs
+  change Runtime.decode .u64 final.regs.X0 = (10 : UInt64) at result
+  rw [Runtime.decode, ← Cde.Scalar.toBits_u64, Cde.Scalar.ofBits_toBits] at result
+  exact ⟨final, done, saved, result⟩
 
 -- The selector inlines square. The same proof also applies when the native
 -- export is a record containing procedures of different signatures.

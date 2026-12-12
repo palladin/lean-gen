@@ -52,7 +52,7 @@ abbrev Module := Array Function
 def Module.program (fs : Module) : Program := fs.toList.flatMap (·.code)
 
 private def Module.checkSignatures (fs : Module) : Except String Unit := do
-  let mut seen : Std.HashMap String Signature := {}
+  let mut seen : Std.TreeMap String Signature := {}
   for f in fs do
     NativeABI.validateProcedure f.name (f.signature.args.isEmpty && f.signature.result == .scalar .i32)
     if seen.contains f.name then throw s!"Duplicate procedure '{f.name}'"
@@ -70,6 +70,15 @@ theorem Module.checked_layout {fs : Module} (h : fs.check = .ok ()) :
     CodeLayout.Checked fs.program := by
   obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok h
   exact CodeLayout.check_ok.mp out
+
+/-- Return the emitted value only when its module passes the same checks
+as the concrete runner, including cross-procedure call signatures. -/
+def Module.verify {α : Type} (project : α → Module) (x : α) : Except String α :=
+  (project x).check.map fun _ => x
+
+theorem Module.verify_ok {α : Type} {project : α → Module} {x y : α} :
+    Module.verify project x = .ok y ↔ x = y ∧ (project y).check = .ok () :=
+  verify_result (check := fun x => (project x).check)
 
 def instr (op : Operation .W64) : Directive := .instr ⟨.W64, op⟩
 

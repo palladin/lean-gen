@@ -56,13 +56,22 @@ Two more theorems extend this agreement to writable arrays and named procedures.
   Calls to earlier definitions may be inlined or use a branch and return.
   Read-only arguments may share storage.
 
-All three compilers [check the layout](LeanGen/Kraken/Layout.lean).
-Successful compilation proves that labels are unique and the program fits
-in the 64-bit address space, including the external entries added by
-`Module.execute`. For code without calls to the numeric helpers, the
-[image theorems](LeanGen/Kraken/LayoutPreservation.lean) give agreement
-at the runner’s actual addresses for every valid call with enough stack.
-They use Kraken’s unbounded execution semantics.
+### Running with a fuel budget
+
+Successful compilation checks procedure signatures and [code layout](LeanGen/Kraken/Layout.lean).
+Labels are unique and the program fits in the 64-bit address space, including
+the entries added by `Module.execute`. The [image theorems](LeanGen/Kraken/LayoutPreservation.lean)
+apply Kraken’s semantics at the addresses the runner uses.
+
+[`Module.execute_correct`](LeanGen/Kraken/Execution.lean) connects those semantics
+to the Lean runner. For valid calls with enough stack and no external numeric
+helper calls, the [three compiler theorems](LeanGen/Kraken/ExecutePreservation.lean)
+cover every fuel budget. Each machine step costs one unit.
+
+Every terminating call has a minimum fuel budget. Smaller budgets give
+`out of fuel`. With enough fuel, a successful call always returns the same
+machine state and a failed bounds check always reports `aborted`. If the
+kernel diverges, every finite budget gives `out of fuel`.
 
 ## Examples
 

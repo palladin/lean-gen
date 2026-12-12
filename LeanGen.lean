@@ -8,4 +8,6 @@ import LeanGen.Kraken.KernelPreservation
 import LeanGen.Kraken.MutArrayPreservation
 import LeanGen.Kraken.ModulePreservation
 import LeanGen.Kraken.LayoutPreservation
+import LeanGen.Kraken.Execution
+import LeanGen.Kraken.ExecutePreservation
 import LeanGen.Examples

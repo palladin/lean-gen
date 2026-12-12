@@ -18,6 +18,7 @@ private structure BindingAgreement (fs : Module) (need : Nat) (p : Prototype)
   params : native.definition.params = p.params
   result : native.definition.result = p.result
   named : (callee native.value).name = p.name
+  exported : fs.any (·.name == p.name) = true
   inlineBody : Leaf.Inline source.value native.definition.body
   correct : Implements fs need p.name p.params p.result source.value
 
@@ -79,6 +80,7 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
     (run : CdeTop.Module.linkWith.visit @KrakenCde.top.bindProc (m.build KrakenCde.top refs select)
       (Symbols.entries scope (References.symbols refs)) = .ok (out,all))
     (layout : fs = all.map (fun e => callee e.symbol.value)) :
+    fs.any (·.name == p.name) = true ∧
     ∃ fn, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C p.params p.result) program).map
       (fun ref => (ref.name,ref.symbol.value))) = .ok (p.name,fn) ∧
       ∃ bytes, bytes ≤ exports.length * 32784 ∧ bytes % 16 = 0 ∧
@@ -86,7 +88,7 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
   induction m generalizing need with
   | done =>
     have e := prior entry
-    exact ⟨_,cur.finish (refNames entry) ((congrArg CdeTop.Link.Definition.name e.definition).trans e.name),
+    exact ⟨e.exported, _, cur.finish (refNames entry) ((congrArg CdeTop.Link.Definition.name e.definition).trans e.name),
       need,bounded,aligned,e.correct⟩
   | define q body rest ih =>
     let source : Symbols Semantics.Linked _ := References.symbols srcRefs
@@ -99,9 +101,10 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
       rw [References.symbols_push,Symbols.entries_push] at append
       rw [append]
       exact Array.mem_append.mpr (.inl (Array.mem_push.mpr (.inr rfl)))
-    have loc : Located fs (callee nf.symbol.value) := located_of_mem (by
+    have member : callee nf.symbol.value ∈ fs := by
       rw [layout]
-      exact Array.mem_map.mpr ⟨_,mem,rfl⟩)
+      exact Array.mem_map.mpr ⟨_,mem,rfl⟩
+    have loc := located_of_mem member
     have same : (body.build (Semantics.moduleFrame (fun _ => 0)) source).describe =
         (body.build KrakenCde.top native).describe :=
       funext (Semantics.describeOpen_eq body @source @native (fun i => (prior i).definition))
@@ -123,6 +126,7 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
       params := congrArg CdeTop.Link.Definition.params key
       result := congrArg CdeTop.Link.Definition.result key
       named := named
+      exported := Array.any_eq_true'.mpr ⟨_, member, beq_iff_eq.mpr named⟩
       inlineBody := by rw [value,key]; exact inlined
       correct := by rw [value]; exact impl }
     apply ih entry select (Symbols.push (p := q) srcRefs ref) (Symbols.push (p := q) refs nf)
@@ -141,6 +145,28 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
 
 end Preservation
 
+private theorem compileModule_result {exports : List Prototype} (m : KernelModule exports) {p : Prototype}
+    (entry : Declared exports p) {α : Type} (select : References KrakenCde.top exports → α)
+    [CdeTop.CheckExport KrakenCde.top α] {fs : Module}
+    (compiled : KrakenCde.compileModule (m.toModule KrakenCde.top select) = .ok fs) :
+    fs.any (·.name == p.name) = true ∧
+    ∃ fn, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C p.params p.result)
+        (m.exportProcedure entry)).map (fun ref => (ref.name, ref.symbol.value))) = .ok (p.name,fn) ∧
+      ∃ bytes, bytes ≤ exports.length * 32784 ∧ bytes % 16 = 0 ∧
+        Preservation.ModuleAgrees fs bytes p.name p.params p.result (Semantics.applyInputs p.params fn) := by
+  obtain ⟨_,_,run,layout⟩ := KrakenCde.entries_of_compileModule _ compiled
+  exact Preservation.linked_export m entry select (m.exportProcedure entry)
+    (Symbols.empty _) (Symbols.empty _) (Semantics.LinkCursor.start m entry)
+    (fun i => nomatch i) 0 (Nat.zero_le _) rfl (fun i => nomatch i) run layout
+
+/-- A declared procedure is present in the runner's entry table. -/
+theorem compileModule_exported {exports : List Prototype} (m : KernelModule exports) {p : Prototype}
+    (entry : Declared exports p) {α : Type} (select : References KrakenCde.top exports → α)
+    [CdeTop.CheckExport KrakenCde.top α] {fs : Module}
+    (compiled : KrakenCde.compileModule (m.toModule KrakenCde.top select) = .ok fs) :
+    fs.any (·.name == p.name) = true :=
+  (compileModule_result m entry select compiled).1
+
 /-- Each typed procedure of a successfully compiled module agrees with the
 directly linked semantic function for every valid invocation. A safe stack
 allowance is bounded by the number of declarations times the maximum frame. -/
@@ -151,11 +177,8 @@ theorem compileModule_correct {exports : List Prototype} (m : KernelModule expor
     ∃ fn, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C p.params p.result)
         (m.exportProcedure entry)).map (fun ref => (ref.name, ref.symbol.value))) = .ok (p.name,fn) ∧
       ∃ bytes, bytes ≤ exports.length * 32784 ∧ bytes % 16 = 0 ∧
-        Preservation.ModuleAgrees fs bytes p.name p.params p.result (Semantics.applyInputs p.params fn) := by
-  obtain ⟨_,_,run,layout⟩ := KrakenCde.entries_of_compileModule _ compiled
-  exact Preservation.linked_export m entry select (m.exportProcedure entry)
-    (Symbols.empty _) (Symbols.empty _) (Semantics.LinkCursor.start m entry)
-    (fun i => nomatch i) 0 (Nat.zero_le _) rfl (fun i => nomatch i) run layout
+        Preservation.ModuleAgrees fs bytes p.name p.params p.result (Semantics.applyInputs p.params fn) :=
+  (compileModule_result m entry select compiled).2
 
 /-- Transfer a specification for one named procedure through compilation
 of the entire module, independently of how the exports are packaged. -/

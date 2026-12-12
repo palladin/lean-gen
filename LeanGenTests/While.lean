@@ -1,4 +1,4 @@
-import LeanGen.Kraken.Execute
+import LeanGen.Kraken.ExecutePreservation
 import LeanGen.Kraken.KernelPreservation
 import LeanGenTests.NativeCall
 import Std.Tactic.BVDecide
@@ -51,29 +51,57 @@ private def checkedCycle : CdeTop.Kernel [.base .u8] .u32 := .of fun C =>
   C.argBase "x" fun x =>
     C.procBody (kernel C (C.check (C.equal x (C.lit 0)) (C.lit 1)))
 
+private theorem checkedCycle_source : Semantics.evalKernel checkedCycle =
+    fun x => .error (if x = 0 then .diverged else .outOfBounds) := by
+  funext x
+  change UInt8 at x
+  by_cases hx : x = 0
+  · subst x
+    exact odd_diverges
+  · rw [ite_eq_right hx]
+    have eq : (x == 0) = false := beq_eq_false_iff_ne.mpr hx
+    with_unfolding_all
+      change Semantics.execute (kernel Semantics.backend
+        (fun _ => if x == 0 then .ok 1 else .error .outOfBounds)) = _
+    rw [eq]
+    rfl
+
 example : ∃ fs, KrakenCde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
     AArch64.Preservation.Agrees (ps := [.base .u8]) (k := .u32) "checked_cycle" fs
       (fun x => .error (if x = 0 then .diverged else .outOfBounds)) := by
-  have source : Semantics.evalKernel checkedCycle =
-      fun x => .error (if x = 0 then .diverged else .outOfBounds) := by
-    funext x
-    change UInt8 at x
-    by_cases hx : x = 0
-    · subst x
-      exact odd_diverges
-    · rw [ite_eq_right hx]
-      have eq : (x == 0) = false := beq_eq_false_iff_ne.mpr hx
-      with_unfolding_all
-        change Semantics.execute (kernel Semantics.backend
-          (fun _ => if x == 0 then .ok 1 else .error .outOfBounds)) = _
-      rw [eq]
-      rfl
   have success : (KrakenCde.compileKernel "checked_cycle" checkedCycle).isOk := by rfl'
   cases h : KrakenCde.compileKernel "checked_cycle" checkedCycle with
   | error msg => rw [h] at success; contradiction
   | ok fs =>
-    rw [← source]
+    rw [← checkedCycle_source]
     exact ⟨fs, rfl, AArch64.compileKernel_correct checkedCycle h⟩
+
+-- The same source proof also controls the concrete runner for every fuel
+-- budget. A finite failed check is distinguishable from an infinite loop.
+open AArch64 in
+example : ∃ fs, KrakenCde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
+    ∃ bytes, ∀ (x : UInt8) (d : MachineData) (rest : DataMem),
+      let args := Preservation.actuals [.base .u8] x
+      Preservation.Passed d.regs 0 args →
+      Runner.Ready bytes (Preservation.caller d.regs rest 0 args) d →
+      if x = 0 then ∀ fuel, fs.execute "checked_cycle" d fuel = .error "out of fuel"
+      else Finishes (fs.execute "checked_cycle" d) (.error "aborted") := by
+  have ready : (KrakenCde.compileKernel "checked_cycle" checkedCycle >>= fun fs =>
+      pure (decide (NoNumericCalls fs.program))) = .ok true := by rfl'
+  obtain ⟨fs, compiled, closed⟩ := CdeTop.exists_of_bind_eq_ok ready
+  obtain ⟨bytes, _, _, proof⟩ := compileKernel_execute_correct checkedCycle compiled
+    (of_decide_eq_true (Except.ok.inj closed))
+  refine ⟨fs, compiled, bytes, ?_⟩
+  intro x d rest args passed stack
+  have obs := proof x d rest passed stack
+  simp only [checkedCycle_source] at obs
+  by_cases hx : x = 0
+  · rw [ite_eq_left hx]
+    rw [ite_eq_left hx] at obs
+    exact obs
+  · rw [ite_eq_right hx]
+    rw [ite_eq_right hx] at obs
+    exact obs
 
 private def loopProc (C : CdeTop) : C.Proc [.base .u8] .u32 :=
   C.argBase "x" fun x => C.procBody (kernel C x)

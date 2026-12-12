@@ -12,33 +12,61 @@ def machine (regs : Reg64s := {}) (memory : DataMem := ∅) (stackBytes : Nat :=
   { regs := { regs with SP := 0x100000 }
     dmem := Mem.storeBytes memory (.ofNat 64 (0x100000 - stackBytes)) (List.replicate stackBytes 0) }
 
-/-- Step the linked module with one shared fuel budget. The stop address is
-outside the program so recursive branches never masquerade as returns. -/
+/-- All host entry addresses are looked up once per invocation. The return
+address follows the abort label and its guard word in `runtimeStubs`. -/
+structure Runner where
+  exe : Executable
+  stop : Int64
+  abort : Option Int64
+  cast : Option Int64
+  f32 : Option Int64
+  f64 : Option Int64
+
+namespace Runner
+
+def make (exe : Executable) (endIndex : Nat) : Runner :=
+  let labels := exe.labels
+  ⟨exe, exe.addrOf (endIndex + 2), labels.label? "abort", labels.label? "lean_gen_cast",
+    labels.label? "lean_gen_f32", labels.label? "lean_gen_f64"⟩
+
+def enter (data : MachineData) (ra : Int64) : MachineData :=
+  { data with regs := { data.regs with X30 := ra.toUInt64 } }
+
+/-- A numeric helper consumes one step and returns through the link register.
+All ordinary instructions use Kraken's step and concrete effects evaluator. -/
+def next (r : Runner) (s : MachineState) : Except String MachineState :=
+  let regs := s.data.regs
+  let helper := if r.cast = some s.pc then some Runtime.cast
+    else if r.f32 = some s.pc then some Runtime.f32
+    else if r.f64 = some s.pc then some Runtime.f64 else none
+  match helper with
+  | some f =>
+    let value := f regs.X0 regs.X1 regs.X2
+    .ok ⟨{ s.data with regs := { regs with X0 := value } }, regs.X30.toInt64⟩
+  | none => (Executable.step r.exe s .done).run (hash regs)
+
+/-- Fuel counts steps. Observing a return or an abort costs no additional
+step, including when the preceding instruction used the last unit of fuel. -/
+def run (r : Runner) (s : MachineState) (fuel : Nat) : Except String MachineData :=
+  if s.pc = r.stop then .ok s.data
+  else if r.abort = some s.pc then .error "aborted"
+  else match fuel with
+    | 0 => .error "out of fuel"
+    | n + 1 => match r.next s with
+      | .error msg => .error msg
+      | .ok t => r.run t n
+
+end Runner
+
+/-- Step the linked module with one shared fuel budget across all calls. -/
 def Module.execute (fs : Module) (entry : String) (data : MachineData) (fuel : Nat) :
     Except String MachineData := do
   fs.check
   unless fs.any (·.name == entry) do throw s!"Unknown procedure '{entry}'"
-  let p := fs.program ++ runtimeStubs
-  let exe := Program.fakeLayout p
-  let labels := exe.labels
-  let some pc := labels.label? entry | throw "Missing entry point"
-  let stop := exe.addrOf p.length
-  let mut state : MachineState := ⟨{ data with regs := { data.regs with X30 := stop.toUInt64 } }, pc⟩
-  let abort := labels.label? "abort"
-  let cast := labels.label? "lean_gen_cast"
-  let f32 := labels.label? "lean_gen_f32"
-  let f64 := labels.label? "lean_gen_f64"
-  for _ in [0:fuel] do
-    if state.pc == stop then return state.data
-    if some state.pc == abort then throw "aborted"
-    let r := state.data.regs
-    let helper := if some state.pc == cast then some Runtime.cast
-      else if some state.pc == f32 then some Runtime.f32
-      else if some state.pc == f64 then some Runtime.f64 else none
-    if let some f := helper then
-      state := { state with data.regs.X0 := f r.X0 r.X1 r.X2 }
-    state ← (Executable.step exe state .done).run (hash r)
-  if state.pc == stop then return state.data
-  throw "out of fuel"
+  let code := fs.program
+  let exe := Program.fakeLayout (code ++ runtimeStubs)
+  let some pc := exe.labels.label? entry | throw "Missing entry point"
+  let r := Runner.make exe code.length
+  r.run ⟨Runner.enter data r.stop, pc⟩ fuel
 
 end LeanGen.AArch64

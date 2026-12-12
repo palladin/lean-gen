@@ -31,15 +31,19 @@ def Leaf.candidate? (d : Definition) : Option Function := do
 /-- A selected leaf can be emitted as a standalone function. Check the
 final size after inlining, which can duplicate a callee's instructions. -/
 def leaf? (d : Definition) : Option Function :=
-  (Leaf.candidate? d).filter fun f => (CodeLayout.check f.code).isOk
+  (Leaf.candidate? d).filter fun f => (Module.check #[f]).isOk
+
+theorem Leaf.check_of_selected {d : Definition} {f : Function} (h : leaf? d = some f) :
+    Module.check #[f] = .ok () := by
+  have checked := (Option.filter_eq_some_iff.mp h).2
+  cases h : Module.check #[f] with
+  | error msg => rw [h] at checked; contradiction
+  | ok u => cases u; rfl
 
 theorem Leaf.of_selected {d : Definition} {f : Function} (h : leaf? d = some f) :
     candidate? d = some f ∧ CodeLayout.Checked f.code := by
-  obtain ⟨chosen, checked⟩ := Option.filter_eq_some_iff.mp h
-  refine ⟨chosen, CodeLayout.check_ok.mp ?_⟩
-  cases h : CodeLayout.check f.code with
-  | error msg => rw [h] at checked; contradiction
-  | ok u => cases u; rfl
+  refine ⟨(Option.filter_eq_some_iff.mp h).1, ?_⟩
+  simpa [Module.program] using Module.checked_layout (check_of_selected h)
 
 /-- Recover the entry label, signature and instructions from a successful
 selection without exposing the layout check to the execution proof. -/

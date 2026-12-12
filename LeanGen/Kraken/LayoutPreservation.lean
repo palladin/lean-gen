@@ -4,7 +4,7 @@ import LeanGen.Kraken.MutArrayPreservation
 
 /-! Specialize compiler correctness to the actual Kraken image constructed by
 the bounded runner. Execution here uses Kraken's unbounded step relation.
-The numeric helper stubs need the runner's interception, so the direct
+The runner handles numeric helpers at their entry points, so the direct
 machine corollaries cover code without calls to those three helpers. -/
 
 set_option autoImplicit false
@@ -41,7 +41,7 @@ theorem CodeLayout.Checked.runtime (h : CodeLayout.Checked p) (closed : NoNumeri
   have absent {name : String} (none : instr (.BL (.label name)) ∉ p) :
       instr (.BL (.label name)) ∉ h.runnerImage.program := by
     change instr (.BL (.label name)) ∉ p ++ runtimeStubs
-    exact fun mem => (List.mem_append.mp mem).elim none (by simp [runtimeStubs, instr])
+    exact fun mem => (List.mem_append.mp mem).elim none (by simp [runtimeStubs, boundaryWord, instr])
   refine ⟨?_, fun _ hit => (absent closed.1 (List.mem_of_getElem? hit)).elim,
     fun _ hit => (absent closed.2.1 (List.mem_of_getElem? hit)).elim,
     fun _ hit => (absent closed.2.2 (List.mem_of_getElem? hit)).elim⟩

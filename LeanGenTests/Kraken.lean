@@ -2,7 +2,7 @@ import LeanGen.Examples
 import LeanGen.Kraken.Execute
 import LeanGen.Kraken.KernelPreservation
 import LeanGen.Kraken.MutArrayPreservation
-import LeanGen.Kraken.LayoutPreservation
+import LeanGen.Kraken.ExecutePreservation
 import LeanGen.Testing.NativeCall
 
 set_option autoImplicit false
@@ -45,6 +45,31 @@ example : ∃ f, KrakenCde.compileMutArray "square_in_place" Examples.Memory.Ker
       (fun xs => ((Examples.Memory.Spec.squareInPlace xs).1.toUInt64, (Examples.Memory.Spec.squareInPlace xs).2))
       h Examples.Memory.squareInPlace_correct⟩
 
+-- The returned machine state contains both the result and the caller's
+-- updated buffer, for every input and every sufficient fuel budget.
+open Std.ExtHashMap Examples.Memory in
+example : ∃ f, KrakenCde.compileMutArray "square_in_place" Kernel.squareInPlace = .ok f ∧
+    ∃ bytes, ∀ (xs : Array UInt32) (d : MachineData) (rest : DataMem),
+      let addr := d.regs.X1.toBitVec
+      d.regs.X0.toNat = xs.size → xs.size * 4 ≤ 2^64 →
+      Runner.Ready bytes (Eq ((Preservation.packed .u32 xs).At addr) ⋆ Eq rest) d →
+      ∃ final bs, Finishes (Module.execute #[f] "square_in_place" d) (.ok final) ∧
+        final.regs.X0 = (Spec.squareInPlace xs).1.toUInt64 ∧
+        Preservation.representsArray .u32 (Spec.squareInPlace xs).2 bs ∧
+        Runner.Restores bytes (Eq (bs.At addr) ⋆ Eq rest) d final := by
+  have ok : (KrakenCde.compileMutArray "square_in_place" Kernel.squareInPlace >>= fun f =>
+      pure (decide (NoNumericCalls f.code))) = .ok true := by rfl'
+  obtain ⟨f, compiled, closed⟩ := CdeTop.exists_of_bind_eq_ok ok
+  obtain ⟨bytes, _, _, proof⟩ := compileMutArray_execute_correct Kernel.squareInPlace compiled
+    (of_decide_eq_true (Except.ok.inj closed))
+  refine ⟨f, compiled, bytes, ?_⟩
+  intro xs d rest addr len fit ready
+  have obs := proof xs d rest len fit ready
+  rw [squareInPlace_correct] at obs
+  obtain ⟨final, ⟨bs, _, contents, saved, value⟩, done⟩ := obs
+  rw [Runtime.decode, ← Cde.Scalar.toBits_u64, Cde.Scalar.ofBits_toBits] at value
+  exact ⟨final, bs, done, value, contents, saved⟩
+
 -- Internal labels must remain unique across functions and disjoint from
 -- the four external entries, even if the public procedure names are valid.
 private def labelled (name localName : String) : AArch64.Function :=
@@ -55,12 +80,28 @@ private def labelled (name localName : String) : AArch64.Function :=
 #guard !(Module.check #[labelled "first" "abort"]).isOk
 #guard !(Module.check #[labelled "first" "lean_gen_f32"]).isOk
 
--- The four RETs occupy sixteen bytes. A word directive lets us test the
+-- The five host boundaries occupy twenty bytes. A word lets us test the
 -- exact bound without allocating an enormous byte array.
-#guard CodeLayout.byteSize runtimeStubs == 16
+#guard CodeLayout.byteSize runtimeStubs == 20
 #guard CodeLayout.byteSize [.label "x", .byteArray ⟨#[1, 2, 3]⟩, instr (.RET .X30)] == 7
-#guard (CodeLayout.check [.word (2^64 - 17) (.int64 0)]).isOk
-#guard !(CodeLayout.check [.word (2^64 - 16) (.int64 0)]).isOk
+#guard (CodeLayout.check [.word (2^64 - 21) (.int64 0)]).isOk
+#guard !(CodeLayout.check [.word (2^64 - 20) (.int64 0)]).isOk
+
+-- One instruction uses exactly one fuel unit. Reaching abort on the last
+-- step must be observable, and falling through cannot count as a return.
+private def runOne (op : Operation .W64) (fuel : Nat) : Except String UInt64 := do
+  let f : AArch64.Function :=
+    ⟨"single", ⟨#[.scalar .u64], .scalar .u64⟩, [.label "single", instr op], #[]⟩
+  let result ← Module.execute #[f] "single" (machine { X0 := 17, X30 := 42 } ∅ 0) fuel
+  return result.regs.X0
+
+#guard runOne (.RET .X30) 0 matches .error "out of fuel"
+#guard (runOne (.RET .X30) 1).toOption == some 17
+#guard runOne (.BL (.label "abort")) 0 matches .error "out of fuel"
+#guard runOne (.BL (.label "abort")) 1 matches .error "aborted"
+#guard runOne (.BL (.label "abort")) 50 matches .error "aborted"
+#guard runOne (.ADD_e .X0 .X0 1) 1 matches .error "aborted"
+#guard [0, 1, 2, 1000].all fun n => runOne (.B (.label "single")) n matches .error "out of fuel"
 
 private def readFirst : CdeTop.Kernel [.array .u64] .u64 := .of fun C =>
   C.argArray "xs" fun xs => C.procBody (C.ret (C.getAtIndex xs (C.index 0)))
@@ -177,6 +218,19 @@ private def quotient (a b : UInt64) : Option UInt64 := do
   let final ← Module.execute #[f] "sum_levels" start 500
   return final.regs.X0
   ).toOption == some 3
+
+-- The runner still intercepts all three helpers. This program falls outside
+-- the NoNumericCalls premise of the execution theorems.
+private def mixed : CdeTop.Kernel [.base .f64] .f64 := .of fun C =>
+  C.argBase "x" fun x =>
+    let y := C.cast .f32 x
+    C.procBody (C.ret (C.mul x (C.cast .f64 (C.add y y))))
+
+#guard (do
+  let fs ← KrakenCde.compileKernel "mixed" mixed
+  let final ← fs.execute "mixed" (machine { X0 := (1.5 : Float).toBits }) 200
+  return !decide (NoNumericCalls fs.program) && final.regs.X0 == (4.5 : Float).toBits
+  ).toOption == some true
 
 private def narrow (C : CdeTop) : C.Module (CdeTop.Ref C [.base .i8] .u16) := do
   let widen ← C.define "widen" <| C.argBase "x" fun x => C.procBody (C.ret (C.cast .u16 x))

@@ -7,11 +7,32 @@ and construct Kraken layouts for both the emitted code and the runner. -/
 set_option autoImplicit false
 namespace LeanGen.AArch64
 
-/-- The runner interprets these symbols at entry and steps the return.
-Their space and names are reserved even when the kernel never calls them. -/
+/-- A non-executable word in the model marks a host boundary. Kraken cannot
+step over it, so a proof of further instruction steps excludes that address.
+These words are never included in the assembly sent to the native linker. -/
+def boundaryWord : Directive := .word 4 (.int64 0)
+
+/-- Fallthrough reaches abort. The next word is the top-level return
+address, followed by the three numeric helper entries. -/
 def runtimeStubs : Program :=
-  ["abort", "lean_gen_cast", "lean_gen_f32", "lean_gen_f64"].flatMap fun name =>
-    [.label name, .instr ⟨.W64, .RET .X30⟩]
+  [.label "abort", boundaryWord, boundaryWord] ++
+    ["lean_gen_cast", "lean_gen_f32", "lean_gen_f64"].flatMap
+      (fun name => [.label name, boundaryWord])
+
+/-- Recover both the original output and its successful validation. -/
+theorem verify_result {α : Type} {check : α → Except String Unit} {x y : α} :
+    ((check x).map fun _ => x) = .ok y ↔ x = y ∧ check y = .ok () := by
+  constructor
+  · intro eq
+    cases h : check x with
+    | ok u =>
+      rw [h] at eq
+      obtain rfl := Except.ok.inj eq
+      exact ⟨rfl, h⟩
+    | error msg => rw [h] at eq; contradiction
+  · rintro ⟨rfl, valid⟩
+    rw [valid]
+    rfl
 
 namespace CodeLayout
 
@@ -92,7 +113,7 @@ private theorem uniqueLabels_iff (xs : List String) (seen : Std.TreeSet String) 
       · exact rest y hy mem
 
 /-- The compiler certifies both the standalone code and the program
-with the four external entries used by `Module.execute`. -/
+with the return address and four external entries used by `Module.execute`. -/
 structure Checked (p : Program) : Prop where
   code : Valid p
   runner : Valid (p ++ runtimeStubs)
@@ -130,21 +151,7 @@ def verify {α : Type} (code : α → Program) (x : α) : Except String α :=
 theorem verify_ok {α : Type} {code : α → Program} {x y : α} :
     verify code x = .ok y ↔ x = y ∧ Checked (code y) := by
   unfold verify
-  cases h : check (code x) with
-  | ok u =>
-    cases u
-    constructor
-    · intro eq
-      obtain rfl := Except.ok.inj eq
-      exact ⟨rfl, check_ok.mp h⟩
-    · rintro ⟨rfl, _⟩
-      rfl
-  | error msg =>
-    constructor
-    · intro eq; contradiction
-    · rintro ⟨rfl, valid⟩
-      rw [check_ok.mpr valid] at h
-      contradiction
+  rw [verify_result (check := fun x => check (code x)), check_ok]
 
 /-- Projecting the emitted instructions out of an `Except` result preserves
 the compiler's certificate, including for a reified example program. -/

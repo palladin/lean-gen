@@ -47,7 +47,9 @@ theorem extract (ok : KrakenCde.compileMutArray name p = .ok f) :
     ∃ v mid final, (statementAction (target p)).run (beginBody name) = .ok (some v,mid) ∧
       (Build.load .X0 v).run mid = .ok ((),final) ∧ f = Build.finish name (.scalar r) final := by
   unfold KrakenCde.compileMutArray at ok
-  obtain ⟨_,_,built⟩ := CdeTop.exists_of_bind_eq_ok ok
+  obtain ⟨_, _, emit⟩ := CdeTop.exists_of_bind_eq_ok ok
+  obtain ⟨_, built, out⟩ := CdeTop.exists_of_bind_eq_ok emit
+  obtain ⟨rfl, _⟩ := Module.verify_ok.mp out
   obtain ⟨v,mid,final,run,last,rfl⟩ := Build.function_ok built
   change (resultAction (target p)).run (beginBody name) = .ok (v,mid) at run
   unfold resultAction KrakenCde.result at run
