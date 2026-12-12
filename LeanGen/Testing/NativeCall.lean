@@ -61,7 +61,7 @@ private def encodeIndexed (k : Cde.Scalar) {count : Nat} (args : Array (IndexedA
     String :=
   encodeWithIndices (fun a => s!"{a.kernel}{encodeArray (toString ∘ k.toBits) a.values}") args
 
-/-- Array elements supported by the test runner. A target index travels as a native size_t. -/
+/-- Array elements supported by the test runner. Indices use Lean's native `USize`. -/
 inductive InputElement where
   | scalar (kind : Cde.Scalar)
   /-- Each supplied scalar initializes a writable cell. The read-only table holds its address. -/
@@ -201,6 +201,8 @@ def runner : IO Runner := do
   let arch ← IO.Process.output { cmd := "uname", args := #["-m"] }
   unless ["arm64", "aarch64"].contains arch.stdout.trimAscii.toString do
     throw <| IO.userError "Native Kraken tests require an AArch64 host"
+  -- Lake places the Lean runner and runtime objects under build/ir.
+  -- Kraken supplies the kernel and its calling adapter as AArch64 assembly.
   let localBuild := (← IO.currentDir) / ".lake" / "build" / "ir"
   let adjacent := (← IO.appDir) / ".." / "ir"
   let root := if ← (adjacent / "LeanGenRunner.c.o.export").pathExists then adjacent else localBuild

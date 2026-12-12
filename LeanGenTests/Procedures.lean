@@ -199,7 +199,7 @@ private def checkedCall (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u64] .u64
 example : ((Semantics.runModule checkedCall).map (·.symbol #[])) = .ok (.error .outOfBounds) := by
   rfl'
 
-/-- The kernel may export EOF and main. Its parameter hint also names a stdint.h macro. -/
+/-- The module exports `EOF` and `main`. Parameter hints do not enter the linker namespace. -/
 private def hostedMain (C : CdeTop) : C.Module (CdeTop.Ref C [] .i32) := do
   let echo ← C.define "EOF" <| C.argBase (k := .i32) "PTRDIFF_MAX" fun x =>
     C.procBody (C.ret x)

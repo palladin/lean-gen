@@ -34,7 +34,7 @@ def raggedAt (C : Cde) {n m} (data : C.Exp .closed (.array n .u64))
     return C.getAtIndex data pos
   }
 
-/-- The same lookup in an initialized inline uint64_t[2][3]. -/
+/-- Read a cell of an initialized 2 × 3 inline array of UInt64 values. -/
 def inlineAt (C : Cde) (cell : Fin 2 → Fin 3 → C.Exp .closed .u64)
     (i : C.Exp .closed (.fin 2)) (j : C.Exp .closed (.fin 3)) : C.Stm .closed .u64 :=
   let init := Cde.Initializer.array fun r =>
