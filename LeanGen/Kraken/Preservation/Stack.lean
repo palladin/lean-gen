@@ -181,7 +181,7 @@ theorem prologue (plain : c.borrow = .empty) (h : c.linked m name k tail) :
   obtain ⟨w, hw⟩ := c.enter plain
   let post := At m (c.origin name) {name} c.start
   suffices Reaches m.program c.frame post c.index c.initial.regs c.initial.status w from
-    this _ hw
+    m.lift (this _ hw)
   have prog := h
   unfold linked Build.finish Build.prologue at prog
   simp only [List.append_assoc, List.cons_append, List.nil_append] at prog
@@ -212,7 +212,7 @@ theorem epilogue_register (h : c.linked m name k tail) {x : k.denote} {d : Machi
   have fpEq : d.regs.X29 = c.fp := saved.2.2.2.2.2.2.2.2.2.2
   suffices Reaches m.program c.frame (fun q => c.withMemory (c.borrow.attach w c.caller) (k := k) x q ∧
       q.data.regs.X0 = d.regs.X0)
-      (pos (c.origin name) c.final) d.regs d.status w from this _ hw
+      (pos (c.origin name) c.final) d.regs d.status w from m.lift (this _ hw)
   unfold Build.epilogue at prog
   simp only [List.cons_append, List.nil_append] at prog
   refine Reaches.add .SP .X29 0 (at_head prog) ?_

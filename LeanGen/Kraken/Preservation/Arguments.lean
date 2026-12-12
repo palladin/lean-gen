@@ -238,7 +238,7 @@ theorem parameter_exec (c : Activation) (h : (Build.parameter ty).run s = .ok (v
     change r = _ at regs
     change flags = _ at status
     subst r flags
-    exact this _ hw
+    exact m.lift (this _ hw)
   let mid := if ty.bytes*8 < 64 then push s (instr (.UBFM (reg x) (reg x) 0 (ty.bytes*8-1))) else s
   have store : Loaded m o (push mid (instr (.STR (reg x) (mem .SP s.size)))) := by
     unfold mid

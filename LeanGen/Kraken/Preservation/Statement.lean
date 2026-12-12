@@ -135,6 +135,7 @@ theorem read_flag {g : World} {s u start mid : BuildState} {σ : Region} {st : �
   intro d hd
   obtain ⟨w, pre, kept, earlier, safe, raw, held, bits⟩ := hd
   obtain ⟨memory, fp, lr⟩ := pre.2.1
+  apply g.image.lift
   apply load_exec (r := d.regs) (flags := d.status) built placed pre.1.2.1 held _ d.dmem memory
   intro mem hm
   have active := pre.write9 raw

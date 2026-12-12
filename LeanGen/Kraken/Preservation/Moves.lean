@@ -52,9 +52,11 @@ theorem load_args {xs : List Slot} (run : (Build.loadArgs i xs).run s = .ok ((),
     obtain ⟨_,next,first,tail⟩ := Build.bind_ok work
     obtain ⟨v,val⟩ := available 0 (by simp)
     obtain ⟨sp,eq,prior,saved⟩ := set_arg (r := d.regs) hx v
+    apply m.prefix
     apply load_exec (r := d.regs) (flags := d.status) first
       (placed.before (Forward.loadArgs _ _ tail)) inside.2.1 val _ d.dmem storage.1
     intro mem hm
+    apply Eventually.done
     let d' : MachineData := ⟨d.regs.setRegOrZr (reg x) v.toBitVec,d.status,mem⟩
     have store : c.storage w d' := ⟨hm,storage.2⟩
     have valid : c.inside d' := ⟨⟨w,store⟩,sp.trans inside.2.1,saved _ _ _ inside.2.2⟩

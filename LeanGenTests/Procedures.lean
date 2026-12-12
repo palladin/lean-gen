@@ -140,7 +140,7 @@ example : ((Semantics.runModule aliasEntry).map (·.symbol ())) = .ok (.ok 10) :
 
 -- The compiled call chain passes the same array to both read-only
 -- parameters of read_pair.
-example : ∃ fs, KrakenCde.compileModule (aliasEntry KrakenCde.top) = .ok fs ∧
+private theorem aliasEntry_agrees : ∃ fs, KrakenCde.compileModule (aliasEntry KrakenCde.top) = .ok fs ∧
     ∃ bytes, bytes ≤ 3 * 32784 ∧ bytes % 16 = 0 ∧
       AArch64.Preservation.ModuleAgrees fs bytes "nested_pair" [] .u64 (fun _ => .ok 10) := by
   have success : (KrakenCde.compileModule (aliasEntry KrakenCde.top)).isOk := by rfl'
@@ -159,12 +159,9 @@ example : ∃ fs, KrakenCde.compileModule (aliasEntry KrakenCde.top) = .ok fs �
     ∃ bytes, bytes ≤ 3 * 32784 ∧ ∀ (d : MachineData) (P : DataMem → Prop),
       Runner.Ready bytes P d → ∃ final, Finishes (fs.execute "nested_pair" d) (.ok final) ∧
         Runner.Restores bytes P d final ∧ final.regs.X0 = 10 := by
-  have ok : (KrakenCde.compileModule (aliasEntry KrakenCde.top) >>= fun fs =>
-      pure (decide (NoNumericCalls fs.program))) = .ok true := by rfl'
-  obtain ⟨fs, compiled, closed⟩ := CdeTop.exists_of_bind_eq_ok ok
+  obtain ⟨fs, compiled, _⟩ := aliasEntry_agrees
   obtain ⟨fn, linked, bytes, bound, _, run⟩ := compileModule_execute_correct aliasModule
     (q := nestedPair) .here (fun refs => refs (p := nestedPair) .here) compiled
-    (of_decide_eq_true (Except.ok.inj closed))
   have value : Semantics.applyInputs nestedPair.params fn () = .ok (10 : UInt64) := by
     apply Except.ok.inj (ε := String)
     change (Except.ok (nestedPair.name, fn) : Except String _).map

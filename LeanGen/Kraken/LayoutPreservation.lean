@@ -3,48 +3,145 @@ import LeanGen.Kraken.ModulePreservation
 import LeanGen.Kraken.MutArrayPreservation
 
 /-! Specialize compiler correctness to the actual Kraken image constructed by
-the bounded runner. Execution here uses Kraken's unbounded step relation.
-The runner handles numeric helpers at their entry points, so the direct
-machine corollaries cover code without calls to those three helpers. -/
+the bounded runner. The unbounded relation includes the three external
+operations implemented by the runner. Ordinary steps use Kraken. -/
 
 set_option autoImplicit false
 namespace LeanGen.AArch64
 open CdeTop (Param Kernel MutArrayKernel Declared Prototype References KernelModule)
-open Preservation (Image RuntimeLinked RunsKernel Callee)
+open Preservation (Image Mode NumericHelper RuntimeLinked RunsKernel Callee)
+open Kraken.AArch64.AAPCS64
 
 variable {p : Program} {fs : Module} {name : String} {ps : List Param} {k r : Cde.Scalar}
 
 /-- The exact addresses, instructions and labels of the runner's executable. -/
 def CodeLayout.Checked.runnerImage (h : CodeLayout.Checked p) : Image :=
-  ⟨p ++ runtimeStubs, h.runner.layout ((hash (p ++ runtimeStubs)).toInt64 <<< 16)⟩
+  ⟨p ++ runtimeStubs, h.runner.layout ((hash (p ++ runtimeStubs)).toInt64 <<< 16), .runner⟩
 
 theorem CodeLayout.Checked.runner_eq (h : CodeLayout.Checked p) :
     Program.fakeLayout (p ++ runtimeStubs) = h.runnerImage.program.toExecutable :=
   h.runner.fakeLayout_eq
 
-/-- User procedure calls and checked bounds failures are allowed.
-The external arithmetic and conversion routines require separate contracts. -/
-def NoNumericCalls (p : Program) : Prop :=
-  instr (.BL (.label "lean_gen_cast")) ∉ p ∧
-  instr (.BL (.label "lean_gen_f32")) ∉ p ∧
-  instr (.BL (.label "lean_gen_f64")) ∉ p
+namespace CodeLayout.Checked
 
--- Kraken derives BEq and DecidableEq separately for directives. Use the
--- equality decision so the test is justified by Lean's LawfulBEq instance.
-instance (p : Program) : Decidable (NoNumericCalls p) := by
-  letI : BEq Directive := instBEqOfDecidableEq
-  unfold NoNumericCalls
-  infer_instance
+variable {m : Image} {k : Nat} {s : MachineState} {P : MachineState → Prop}
+    (h : CodeLayout.Checked p)
 
-theorem CodeLayout.Checked.runtime (h : CodeLayout.Checked p) (closed : NoNumericCalls p) :
+private theorem next_pc {d : Directive} (atIndex : m.program[k]? = some d) :
+    m.pc (k+1) = m.pc k + .ofNat (m.layout.size k) := by
+  have item : m.program.toExecutable.program[k]? = some
+      { directive := d, size := m.layout.size k } := by
+    simp [Kraken.Layout.apply_getElem?, atIndex]
+  exact m.program.toExecutable.addrOf_succ item
+
+private theorem cannot_step (atIndex : m.program[k]? = some boundaryWord)
+    (step : step1 m.program.toExecutable s P) : s.pc ≠ m.pc k := by
+  rintro pc
+  have size : m.layout.size k = 4 := by rw [Kraken.Layout.size, atIndex]; rfl
+  letI := m.program.toExecutable.labels
+  unfold step1 Executable.step at step
+  dsimp only at step
+  rw [pc, Directives.interp_directivesAtAddress_of_zeroSizePrefix
+    (Kraken.Program.directivesAtAddress_addrOf m.program atIndex (by omega))] at step
+  simp only [Directives.interp, boundaryWord, Directive.interp, Kraken.Effects.All] at step
+
+private theorem label_pc (label : m.program[k]? = some (.label name)) :
+    m.pc (k+1) = m.pc k := by
+  have size : m.layout.size k = 0 := by rw [Kraken.Layout.size, label]
+  rw [next_pc label, size, show Int64.ofNat 0 = 0 from rfl, Int64.add_zero]
+
+private theorem suffix (i : Nat) :
+    h.runnerImage.program[p.length+i]? = runtimeStubs[i]? := by
+  change (p ++ runtimeStubs)[p.length+i]? = _
+  rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
+
+abbrev addr (i : Nat) := h.runnerImage.pc (p.length+i)
+
+theorem boundary {i : Nat} (label : runtimeStubs[i]? = some (.label name)) :
+    h.runnerImage.program.toExecutable.labels.label? name = some (h.addr (i+1)) := by
+  have placed := (h.suffix i).trans label
+  rw [Image.resolve placed, ← label_pc placed]
+  rfl
+
+/-- A nonempty word separates its address from every later directive.
+Kraken's layout bound rules out wrapping back to the same address. -/
+theorem distinct {i j : Nat} (word : runtimeStubs[i]? = some boundaryWord)
+    (lt : i < j) : h.addr i ≠ h.addr j := by
+  intro eq
+  let e := h.runnerImage.program.toExecutable
+  have placed := (h.suffix i).trans word
+  have size : h.runnerImage.layout.size (p.length+i) = 4 := by
+    rw [Kraken.Layout.size, placed]; rfl
+  have item : e.program[p.length+i]? = some { directive := boundaryWord, size := 4 } := by
+    simp [e, Kraken.Layout.apply_getElem?, placed, size]
+  have same := Kraken.Program.sizeBefore_eq_of_addrOf_eq h.runnerImage.program eq
+  have order : e.sizeBefore (p.length+i+1) ≤ e.sizeBefore (p.length+j) :=
+    e.sizeBefore_mono (by omega)
+  rw [e.sizeBefore_succ item] at order
+  change e.sizeBefore (p.length+i) + 4 ≤ e.sizeBefore (p.length+j) at order
+  change e.sizeBefore (p.length+i) = e.sizeBefore (p.length+j) at same
+  omega
+
+theorem blocked {i : Nat} (word : runtimeStubs[i]? = some boundaryWord)
+    (step : step1 h.runnerImage.program.toExecutable s P) : s.pc ≠ h.addr i :=
+  cannot_step ((h.suffix i).trans word) step
+
+theorem inactive {i : Nat} (label : runtimeStubs[i]? = some (.label name))
+    (word : runtimeStubs[i+1]? = some boundaryWord)
+    (step : step1 h.runnerImage.program.toExecutable s P) :
+    h.runnerImage.program.toExecutable.labels.label? name ≠ some s.pc := by
+  rw [h.boundary label]
+  exact fun eq => h.blocked word step (Option.some.inj eq.symm)
+
+end CodeLayout.Checked
+
+namespace Preservation.NumericHelper
+
+/-- Index of the helper label in the runtime suffix. -/
+def index : NumericHelper → Nat
+  | .cast => 3
+  | .f32 => 5
+  | .f64 => 7
+
+theorem label (op : NumericHelper) : runtimeStubs[op.index]? = some (.label op.symbol) := by
+  cases op <;> rfl
+
+theorem word (op : NumericHelper) : runtimeStubs[op.index+1]? = some boundaryWord := by
+  cases op <;> rfl
+
+theorem guarded (op : NumericHelper) (h : CodeLayout.Checked p) :
+    op.Guarded h.runnerImage.program.toExecutable :=
+  fun _ _ st => h.inactive op.label op.word st
+
+/-- The runner's external step satisfies Kraken's call contract with no
+extra stack. X30 returns control to the caller. Memory, SP and the
+callee-saved registers are preserved for every choice of arguments. -/
+theorem callSpec (op : NumericHelper) [Kraken.WellFormedLayout p]
+    (guard : op.Guarded p.toExecutable)
+    (entry : op.symbol ∈ Kraken.Program.labels p) (ra : Int64) (R : DataMem → Prop) :
+    Kraken.CallSpec Mode.runner.step p op.symbol ra (Call 0 R ra)
+      (helperResult op.eval (Ret 0 R ra)) entry := by
+  intro d initial
+  refine Eventually.step _ (Eq (op.resume d)) (Or.inr ⟨op, guard, ?_, rfl⟩) ?_
+  · exact Option.eq_some_of_isSome (Kraken.label?_isSome_of_mem (p := p) entry)
+  rintro _ rfl
+  exact .done _ ⟨Int64.toBitVec_inj.mp initial.2.1,
+    ⟨rfl, ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩, initial.2.2⟩, rfl⟩
+
+end Preservation.NumericHelper
+
+/-- All runtime obligations follow from the runner image itself, including
+when a procedure uses casts or floating-point arithmetic. -/
+theorem CodeLayout.Checked.runtime (h : CodeLayout.Checked p) :
     RuntimeLinked h.runnerImage 0 := by
-  have absent {name : String} (none : instr (.BL (.label name)) ∉ p) :
-      instr (.BL (.label name)) ∉ h.runnerImage.program := by
-    change instr (.BL (.label name)) ∉ p ++ runtimeStubs
-    exact fun mem => (List.mem_append.mp mem).elim none (by simp [runtimeStubs, boundaryWord, instr])
-  refine ⟨?_, fun _ hit => (absent closed.1 (List.mem_of_getElem? hit)).elim,
-    fun _ hit => (absent closed.2.1 (List.mem_of_getElem? hit)).elim,
-    fun _ hit => (absent closed.2.2 (List.mem_of_getElem? hit)).elim⟩
+  have helper (op : NumericHelper) : Preservation.helper h.runnerImage 0 op.symbol op.eval := by
+    intro i _
+    have entry : op.symbol ∈ Kraken.Program.labels h.runnerImage.program := by
+      change op.symbol ∈ Kraken.Program.labels (p ++ runtimeStubs)
+      rw [Kraken.Program.labels, List.filterMap_append]
+      exact List.mem_append.mpr (.inr (by cases op <;> decide))
+    exact ⟨entry, op.callSpec (op.guarded h) entry _⟩
+  refine ⟨?_, helper .cast, helper .f32, helper .f64⟩
   intro _
   change "abort" ∈ Kraken.Program.labels (p ++ runtimeStubs)
   rw [Kraken.Program.labels, List.filterMap_append]
@@ -53,35 +150,32 @@ theorem CodeLayout.Checked.runtime (h : CodeLayout.Checked p) (closed : NoNumeri
 /-- The standalone theorem at the runner's addresses with no external
 layout proof or runtime stack reservation. -/
 theorem compileKernel_image_correct (kernel : Kernel ps r)
-    (compiled : KrakenCde.compileKernel name kernel = .ok fs)
-    (closed : NoNumericCalls fs.program) :
+    (compiled : KrakenCde.compileKernel name kernel = .ok fs) :
     let m := (KrakenCde.compileKernel_layout compiled).runnerImage
     ∃ bytes, bytes ≤ 32784 ∧ bytes % 16 = 0 ∧ m.program[0]? = some (.label name) ∧
       RunsKernel (ps := ps) (k := r) m bytes 0 (Semantics.evalKernel kernel) := by
   have valid := KrakenCde.compileKernel_layout compiled
   obtain ⟨bytes, bound, aligned, run⟩ := compileKernel_correct kernel compiled
   obtain ⟨label, invoke⟩ := run valid.runnerImage runtimeStubs rfl
-  exact ⟨bytes, bound, aligned, label, invoke 0 (valid.runtime closed)⟩
+  exact ⟨bytes, bound, aligned, label, invoke 0 valid.runtime⟩
 
 /-- The same placement for a borrowed array, including its final contents. -/
 theorem compileMutArray_image_correct {f : Function} (kernel : MutArrayKernel k r)
-    (compiled : KrakenCde.compileMutArray name kernel = .ok f)
-    (closed : NoNumericCalls f.code) :
+    (compiled : KrakenCde.compileMutArray name kernel = .ok f) :
     let m := (KrakenCde.compileMutArray_layout compiled).runnerImage
     ∃ bytes, bytes ≤ 32784 ∧ bytes % 16 = 0 ∧ m.program[0]? = some (.label name) ∧
       RunsMutArray k r m 0 bytes 0 (Semantics.runMutArray kernel) := by
   have valid := KrakenCde.compileMutArray_layout compiled
   obtain ⟨bytes, bound, aligned, run⟩ := compileMutArray_correct kernel compiled
   obtain ⟨label, invoke⟩ := run valid.runnerImage 0 runtimeStubs (List.drop_zero ..)
-  exact ⟨bytes, bound, aligned, label, invoke 0 (valid.runtime closed)⟩
+  exact ⟨bytes, bound, aligned, label, invoke 0 valid.runtime⟩
 
 /-- Every named procedure in the runner's image uses the semantic
 definition associated with the same typed declaration. -/
 theorem compileModule_image_correct {exports : List Prototype} (mod : KernelModule exports)
     {q : Prototype} (entry : Declared exports q) {α : Type} (select : References KrakenCde.top exports → α)
     [CdeTop.CheckExport KrakenCde.top α]
-    (compiled : KrakenCde.compileModule (mod.toModule KrakenCde.top select) = .ok fs)
-    (closed : NoNumericCalls fs.program) :
+    (compiled : KrakenCde.compileModule (mod.toModule KrakenCde.top select) = .ok fs) :
     let m := (KrakenCde.compileModule_layout compiled).runnerImage
     ∃ fn, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C q.params q.result)
         (mod.exportProcedure entry)).map (fun ref => (ref.name, ref.symbol.value))) = .ok (q.name, fn) ∧
@@ -92,6 +186,6 @@ theorem compileModule_image_correct {exports : List Prototype} (mod : KernelModu
   obtain ⟨fn, linked, need, bound, aligned, run⟩ := compileModule_correct mod entry select compiled
   refine ⟨fn, linked, need, bound, aligned, ?_⟩
   intro bytes room fit
-  exact run valid.runnerImage [] runtimeStubs rfl 0 bytes (valid.runtime closed) room fit
+  exact run valid.runnerImage [] runtimeStubs rfl 0 bytes valid.runtime room fit
 
 end LeanGen.AArch64

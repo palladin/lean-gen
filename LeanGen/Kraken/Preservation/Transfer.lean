@@ -43,9 +43,11 @@ theorem produces_read (ctx : Scope g R s) (ptr : Holds g.c w p addr)
   have e := (Forward.load _ _ load).trans (Extends.push a (readOp ty.bytes))
   have before := placed.before (Forward.save _ save)
   obtain ⟨⟨_, sp, saved⟩, mem, fp, lr⟩ := pre
+  apply g.image.prefix
   apply load_exec (r := data.regs) (flags := data.status) load before.1.init sp ptr _ data.dmem mem
   refine read_step width before.1.last fit.2 read ?_
   intro m hm
+  apply Eventually.done
   let d : MachineData := ⟨{data.regs with X9 := raw, X10 := addr}, data.status, m⟩
   have held : g.c.storage w d := ⟨hm, fp, lr⟩
   have inside : g.c.inside d := ⟨⟨w, held⟩, sp, saved⟩
@@ -67,6 +69,7 @@ theorem write_range (ptr : Holds g.c w p (g.c.address off)) (val : Holds g.c w i
   obtain ⟨_, a, load, rest⟩ := Build.bind_ok built
   obtain ⟨_, b, read, op⟩ := Build.bind_ok rest
   obtain rfl : push b (writeOp ty.bytes) = u := (Prod.mk.inj (Except.ok.inj op)).2
+  apply g.image.lift
   apply load_exec (r := d.regs) (flags := d.status) load
     (placed.1.init.before (Forward.load _ _ read)) inside.2.1 ptr _ d.dmem storage.1
   refine load_exec read placed.1.init inside.2.1 val ?_
@@ -113,7 +116,7 @@ theorem produces_offset (ctx : Scope g R s) (ptr : Holds g.c w p addr)
     rw [pow]
     rfl
   let regs := {r with X9 := addr, X10 := raw}
-  have result : Eventually m.step post (m.atPC (k+1)
+  have result : Eventually (step1 m.program.toExecutable) post (m.atPC (k+1)
       ⟨regs.setRegOrZr .X9 (regs.getRegOrZr .X9 + (regs.getRegOrZr .X10 <<< ty.bytes.log2)), flags, mem⟩) := by
     rw [Reaches.regZr, Reaches.regZr, show regs.getRegOrZr64 RegOrZr.X10.base = raw.toBitVec from rfl, eq]
     exact next mem hm

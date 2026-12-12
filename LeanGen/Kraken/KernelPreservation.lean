@@ -1,7 +1,7 @@
 import LeanGen.Kraken.Preservation.Sound
 
 /-! Compiler correctness for standalone final kernels. The target semantics
-is Kraken's single-instruction transition on the emitted AArch64 program. -/
+uses Kraken's instructions, with explicit external steps in runner mode. -/
 
 set_option autoImplicit false
 

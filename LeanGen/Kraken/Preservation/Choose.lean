@@ -22,6 +22,7 @@ theorem load_flag {p : Slot} {b : Bool} {a : BuildState} (held : Holds g.c w p (
       (fun _ d => State g R a σ st w d ∧ flag b d) := by
   intro d pre
   obtain ⟨memory, fp, lr⟩ := pre.2.1
+  apply g.image.lift
   apply load_exec (r := d.regs) (flags := d.status) built placed pre.1.2.1 held _ d.dmem memory
   intro mem hm
   have active := pre.write9 (bit b)
@@ -68,6 +69,7 @@ theorem select_exec [Cde.ByValue t] {a : BuildState} {final : BuildState}
   have align : slot*8 = s.size := by unfold slot; have := ctx.aligned; omega
   have cap : slot < g.c.capacity := by have := g.c.space; omega
   have free : ¬g.mutableWord slot := by have := g.c.space; intro h; have := ctx.allocated h; omega
+  apply g.image.lift
   apply load_exec (r := data.regs) (flags := data.status) load pl.1 valid.1.2.1 read _ data.dmem valid.2.1.1
   refine Reaches.str .X9 .SP _ slot placed.1.last (Reaches.aligned_sp ?_)
     (Nat.lt_trans cap (Nat.lt_add_of_pos_right (by decide))) ?_ ?_

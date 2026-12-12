@@ -66,7 +66,7 @@ private theorem checkedCycle_source : Semantics.evalKernel checkedCycle =
     rw [eq]
     rfl
 
-example : ∃ fs, KrakenCde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
+private theorem checkedCycle_agrees : ∃ fs, KrakenCde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
     AArch64.Preservation.Agrees (ps := [.base .u8]) (k := .u32) "checked_cycle" fs
       (fun x => .error (if x = 0 then .diverged else .outOfBounds)) := by
   have success : (KrakenCde.compileKernel "checked_cycle" checkedCycle).isOk := by rfl'
@@ -86,11 +86,8 @@ example : ∃ fs, KrakenCde.compileKernel "checked_cycle" checkedCycle = .ok fs 
       Runner.Ready bytes (Preservation.caller d.regs rest 0 args) d →
       if x = 0 then ∀ fuel, fs.execute "checked_cycle" d fuel = .error "out of fuel"
       else Finishes (fs.execute "checked_cycle" d) (.error "aborted") := by
-  have ready : (KrakenCde.compileKernel "checked_cycle" checkedCycle >>= fun fs =>
-      pure (decide (NoNumericCalls fs.program))) = .ok true := by rfl'
-  obtain ⟨fs, compiled, closed⟩ := CdeTop.exists_of_bind_eq_ok ready
+  obtain ⟨fs, compiled, _⟩ := checkedCycle_agrees
   obtain ⟨bytes, _, _, proof⟩ := compileKernel_execute_correct checkedCycle compiled
-    (of_decide_eq_true (Except.ok.inj closed))
   refine ⟨fs, compiled, bytes, ?_⟩
   intro x d rest args passed stack
   have obs := proof x d rest passed stack

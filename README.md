@@ -64,9 +64,11 @@ the entries added by `Module.execute`. The [image theorems](LeanGen/Kraken/Layou
 apply Kraken’s semantics at the addresses the runner uses.
 
 [`Module.execute_correct`](LeanGen/Kraken/Execution.lean) connects those semantics
-to the Lean runner. For valid calls with enough stack and no external numeric
-helper calls, the [three compiler theorems](LeanGen/Kraken/ExecutePreservation.lean)
-cover every fuel budget. Each machine step costs one unit.
+to the Lean runner. The [three compiler theorems](LeanGen/Kraken/ExecutePreservation.lean)
+cover every valid call with enough stack, including kernels that use casts and
+floating-point operations. Each AArch64 instruction costs one unit of fuel.
+At a numeric helper entry, one more unit computes the result and returns to
+the caller.
 
 Every terminating call has a minimum fuel budget. Smaller budgets give
 `out of fuel`. With enough fuel, a successful call always returns the same
@@ -99,8 +101,10 @@ and a pointer. The pinned Kraken model lacks floating-point instructions, so
 floating-point arithmetic, comparisons and conversions call
 [Lean runtime helpers](LeanGen/Kraken/Runtime.lean).
 The [helper proofs](LeanGen/Kraken/RuntimeCorrectness.lean) compare decoded
-values with Lean arithmetic. Applying them to a generated call requires a
-[contract for the linked helper](LeanGen/Kraken/Call.lean). The native tests
-link the helpers and compare the results with the Lean specs.
+values with Lean arithmetic. For `Module.execute`, Lean also proves that each
+[helper call](LeanGen/Kraken/LayoutPreservation.lean) returns through X30
+and preserves caller memory and saved registers. For native execution, the
+proof still assumes the linked machine code meets the [call contract](LeanGen/Kraken/Call.lean).
+Differential tests exercise the linked helpers against Lean specifications.
 
 [MIT license](LICENSE) · [Upstream attribution](NOTICE)

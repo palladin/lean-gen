@@ -2,7 +2,7 @@ import LeanGen.Kraken.Preservation.Entry
 
 /-! Termination, bounds failures, and nontermination of emitted code are
 three different observations. A stuck instruction satisfies none of them.
-All paths are interpreted using Kraken's unbounded transition semantics. -/
+The runner adds three external calls to Kraken's instruction semantics. -/
 
 set_option autoImplicit false
 namespace LeanGen.AArch64
@@ -10,14 +10,53 @@ open Kraken (WellFormedLayout)
 open Semantics (Fault)
 namespace Preservation
 
+/-- The only external operations interpreted by the Lean runner. -/
+inductive NumericHelper where
+  | cast | f32 | f64
+
+def NumericHelper.symbol : NumericHelper → String
+  | .cast => "lean_gen_cast"
+  | .f32 => "lean_gen_f32"
+  | .f64 => "lean_gen_f64"
+
+def NumericHelper.eval : NumericHelper → UInt64 → UInt64 → UInt64 → UInt64
+  | .cast => Runtime.cast
+  | .f32 => Runtime.f32
+  | .f64 => Runtime.f64
+
+/-- At a helper entry the argument words are in X0 through X2. The only
+data change is the result in X0. The return address is already in X30. -/
+def NumericHelper.resume (op : NumericHelper) (d : MachineData) : MachineState :=
+  let r := d.regs
+  ⟨{ d with regs := { r with X0 := op.eval r.X0 r.X1 r.X2 } }, r.X30.toInt64⟩
+
+/-- An external entry must be non-executable for every register and
+memory state. A label on a real instruction cannot override that instruction. -/
+def NumericHelper.Guarded (op : NumericHelper) (e : Executable) : Prop :=
+  ∀ ⦃s : MachineState⦄ ⦃P : MachineState → Prop⦄, step1 e s P →
+    e.labels.label? op.symbol ≠ some s.pc
+
+def ExternalStep (e : Executable) (s : MachineState) (P : MachineState → Prop) : Prop :=
+  ∃ op : NumericHelper, op.Guarded e ∧ e.labels.label? op.symbol = some s.pc ∧ P (op.resume s.data)
+
+/-- Linked code uses Kraken's step relation directly. The runner also
+interprets numeric helper entries, reserved as non-executable words. -/
+inductive Mode where
+  | linked | runner
+
+def Mode.step : Mode → Executable → MachineState → (MachineState → Prop) → Prop
+  | .linked => step1
+  | .runner => fun e s P => step1 e s P ∨ ExternalStep e s P
+
 /-- A linked program. Code addresses come from the supplied placement. -/
 structure Image where
   program : Program
   layout : WellFormedLayout program
+  mode : Mode := .linked
 
 attribute [instance] Image.layout
 
-abbrev Image.step (m : Image) := step1 m.program.toExecutable
+abbrev Image.step (m : Image) := m.mode.step m.program.toExecutable
 abbrev Image.pc (m : Image) (k : Nat) := m.program.toExecutable.addrOf k
 abbrev Image.atPC (m : Image) (k : Nat) (s : MachineData) : MachineState := ⟨s, m.pc k⟩
 
@@ -30,6 +69,25 @@ def Steps (m : Image) : Nat → MachineState → Prop
   | n+1, s => ∃ q, m.step s q ∧ ∀ t, q t → Steps m n t
 
 variable {m : Image} {s : MachineState} {P Q : MachineState → Prop} {α β : Type}
+
+theorem Image.ordinary (m : Image) (st : step1 m.program.toExecutable s P) :
+    m.step s P := by
+  unfold step
+  cases m.mode
+  · exact st
+  · exact Or.inl st
+
+/-- An instruction-only segment is valid in either calling environment. -/
+theorem Image.lift (m : Image) (run : Eventually (step1 m.program.toExecutable) P s) :
+    Eventually m.step P s := by
+  induction run with
+  | done _ hit => exact .done _ hit
+  | step t q st _ ih => exact .step t q (m.ordinary st) ih
+
+theorem Image.prefix (m : Image)
+    (run : Eventually (step1 m.program.toExecutable) (Eventually m.step P) s) :
+    Eventually m.step P s :=
+  eventually_trans _ _ _ _ (m.lift run) fun _ => id
 
 theorem Steps.weaken {n : Nat} (h : Steps m (n+1) s) : Steps m n s := by
   induction n generalizing s with
@@ -52,14 +110,24 @@ private theorem effect_reaches {e : Effects} (h : e.All P) : ∃ t, P t := by
     exact ih () h
   | _ => exact False.elim h
 
+private theorem step_reaches (st : m.step s P) : ∃ t, P t := by
+  unfold Image.step at st
+  generalize m.mode = mode at st
+  cases mode with
+  | linked => exact effect_reaches st
+  | runner =>
+    rcases st with ordinary | ⟨op, _, _, hit⟩
+    · exact effect_reaches ordinary
+    · exact ⟨_, hit⟩
+
 theorem reached (h : Eventually m.step P s) : ∃ t, P t := by
   induction h with
   | done t ht => exact ⟨t, ht⟩
   | step _ q step _ ih =>
-    obtain ⟨t, ht⟩ := effect_reaches step
+    obtain ⟨t, ht⟩ := step_reaches step
     exact ih t ht
 
-/-- Divergence requires arbitrarily many genuine instruction steps. Labels
+/-- Divergence requires arbitrarily many machine or external steps. Labels
 have zero size, so traversing labels alone can never establish divergence. -/
 def Observes (m : Image) (src : Except Fault α) (post : α → MachineState → Prop)
     (s : MachineState) : Prop :=

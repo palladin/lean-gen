@@ -85,8 +85,7 @@ private theorem mutable_exported {p : MutArrayKernel k r}
 /-- Standalone compiler correctness for every input and fuel budget.
 Only the caller's stack and arguments have to be supplied. -/
 theorem compileKernel_execute_correct (p : Kernel ps r)
-    (compiled : KrakenCde.compileKernel name p = .ok fs)
-    (closed : NoNumericCalls fs.program) :
+    (compiled : KrakenCde.compileKernel name p = .ok fs) :
     ∃ bytes, bytes ≤ 32784 ∧ bytes % 16 = 0 ∧
     ∀ (xs : ProcArgs ps) (d : MachineData) (rest : DataMem),
       let inputs := actuals ps xs
@@ -94,7 +93,7 @@ theorem compileKernel_execute_correct (p : Kernel ps r)
       Passed d.regs 0 inputs → Runner.Ready bytes saved d →
       ExecutionAgrees (fs.execute name d) (Semantics.evalKernel p xs) (fun x final =>
         Runner.Restores bytes saved d final ∧ Runtime.decode r final.regs.X0 = x) := by
-  obtain ⟨n, bound, aligned, label, run⟩ := compileKernel_image_correct p compiled closed
+  obtain ⟨n, bound, aligned, label, run⟩ := compileKernel_image_correct p compiled
   refine ⟨n, bound, aligned, ?_⟩
   intro xs d rest inputs saved passed ready
   have check := KrakenCde.compileModule_check compiled
@@ -121,8 +120,7 @@ private theorem execute_single {i : Nat} {α : Type}
 /-- On success, the actual returned memory contains the final array at the
 original address, with the remaining caller memory unchanged. -/
 theorem compileMutArray_execute_correct (p : MutArrayKernel k r)
-    (compiled : KrakenCde.compileMutArray name p = .ok f)
-    (closed : NoNumericCalls f.code) :
+    (compiled : KrakenCde.compileMutArray name p = .ok f) :
     ∃ bytes, bytes ≤ 32784 ∧ bytes % 16 = 0 ∧
     ∀ (xs : Array k.denote) (d : MachineData) (rest : DataMem),
       let addr := d.regs.X1.toBitVec
@@ -132,7 +130,7 @@ theorem compileMutArray_execute_correct (p : MutArrayKernel k r)
         ∃ bs : List UInt8, bs.length = xs.size * (k.width/8) ∧ representsArray k y.2 bs ∧
           Runner.Restores bytes (Eq (bs.At addr) ⋆ Eq rest) d final ∧
           Runtime.decode r final.regs.X0 = y.1) := by
-  obtain ⟨n, bound, aligned, label, run⟩ := compileMutArray_image_correct p compiled closed
+  obtain ⟨n, bound, aligned, label, run⟩ := compileMutArray_image_correct p compiled
   refine ⟨n, bound, aligned, ?_⟩
   intro xs d rest addr len fit ready
   have valid := KrakenCde.compileMutArray_layout compiled
@@ -149,8 +147,7 @@ from the semantic linker, for all conforming calls and all fuel budgets. -/
 theorem compileModule_execute_correct {exports : List Prototype} (mod : KernelModule exports)
     {q : Prototype} (entry : Declared exports q) {α : Type}
     (select : References KrakenCde.top exports → α) [CdeTop.CheckExport KrakenCde.top α]
-    (compiled : KrakenCde.compileModule (mod.toModule KrakenCde.top select) = .ok fs)
-    (closed : NoNumericCalls fs.program) :
+    (compiled : KrakenCde.compileModule (mod.toModule KrakenCde.top select) = .ok fs) :
     ∃ fn, ((Semantics.runModule (Exports := fun C => CdeTop.Ref C q.params q.result)
         (mod.exportProcedure entry)).map (fun ref => (ref.name, ref.symbol.value))) = .ok (q.name, fn) ∧
       ∃ need, need ≤ exports.length * 32784 ∧ need % 16 = 0 ∧
@@ -162,7 +159,7 @@ theorem compileModule_execute_correct {exports : List Prototype} (mod : KernelMo
               Preservation.Admissible (.scalar q.result) final.regs.X0 ∧
               Runtime.decode q.result final.regs.X0 = x) := by
   obtain ⟨fn, linked, need, bound, aligned, run⟩ :=
-    compileModule_image_correct mod entry select compiled closed
+    compileModule_image_correct mod entry select compiled
   refine ⟨fn, linked, need, bound, aligned, ?_⟩
   intro bytes room fit xs d P args ready
   obtain ⟨i, label, invoke⟩ := run bytes room fit

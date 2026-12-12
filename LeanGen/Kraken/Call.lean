@@ -12,6 +12,33 @@ variable {p : Program} [WellFormedLayout p] {name : String} {ra : Int64}
   {entry : name ∈ Kraken.Program.labels p} {pre : MachineData → Prop}
   {result : MachineData → MachineData → Prop}
 
+/-- Kraken executes the branch instruction. The linked or hosted call
+semantics takes over at the resulting entry address. -/
+theorem Reaches.bl_then {step : Executable → MachineState → (MachineState → Prop) → Prop}
+    {f : Frame} {w : Words} {k : Nat} {r : Reg64s}
+    {flags : StatusFlags} {post : MachineState → Prop}
+    (hd : p[k]? = some (instr (.BL (.label name))))
+    (callee : Kraken.CallSpec step p name (p.toExecutable.addrOf (k+1)) pre result entry)
+    (before : ∀ m, f.holds w m →
+      pre ⟨{r with X30 := (p.toExecutable.addrOf (k+1)).toUInt64}, flags, m⟩)
+    (after : ∀ m, f.holds w m → ∀ out,
+      result ⟨{r with X30 := (p.toExecutable.addrOf (k+1)).toUInt64}, flags, m⟩ out →
+      Eventually (step p.toExecutable) post ⟨out, p.toExecutable.addrOf (k+1)⟩) :
+    Reaches p f (Eventually (step p.toExecutable) post) k r flags w := by
+  intro m hm
+  apply eventually_of_interp hd
+  letI := p.toExecutable.labels
+  have lab := Kraken.Labels.label!_of_label? (Option.eq_some_of_isSome
+    (Kraken.label?_isSome_of_mem (p := p) entry))
+  simp only [instr, Directive.interp, Instr.interp, Operation.interp, ConstExpr.evalBranchTarget,
+    ConstExpr.interp!, lab, MachineData.setRegOrZr, Int64.toInt, BitVec.ofInt_toInt,
+    Kraken.Effects.All]
+  refine eventually_trans _ _ _ _ (callee _ (before m hm)) ?_
+  rintro ⟨out, pc⟩ ⟨hpc, hr⟩
+  change pc = _ at hpc
+  subst pc
+  exact after m hm out hr
+
 /-- Move from the caller to the callee and back. The two premises verify the
 callee's precondition and use its postcondition at the fall-through address. -/
 theorem Reaches.bl {f : Frame} {w : Words} {k : Nat} {r : Reg64s}
@@ -25,18 +52,7 @@ theorem Reaches.bl {f : Frame} {w : Words} {k : Nat} {r : Reg64s}
       Eventually (step1 p.toExecutable) post ⟨out, p.toExecutable.addrOf (k+1)⟩) :
     Reaches p f post k r flags w := by
   intro m hm
-  apply step_at hd
-  letI := p.toExecutable.labels
-  have lab := Kraken.Labels.label!_of_label? (Option.eq_some_of_isSome
-    (Kraken.label?_isSome_of_mem (p := p) entry))
-  simp only [instr, Directive.interp, Instr.interp, Operation.interp, ConstExpr.evalBranchTarget,
-    ConstExpr.interp!, lab, MachineData.setRegOrZr, Int64.toInt, BitVec.ofInt_toInt,
-    Kraken.Effects.All]
-  refine eventually_trans _ _ _ _ (callee _ (before m hm)) ?_
-  rintro ⟨out, pc⟩ ⟨hpc, hr⟩
-  change pc = _ at hpc
-  subst pc
-  exact after m hm out hr
+  exact eventually_trans _ _ _ _ (bl_then hd callee before after m hm) fun _ => id
 
 /-- Raw register result of an external helper. The caller also needs its
 ordinary preservation guarantees, expressed independently by `saved`. -/

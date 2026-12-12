@@ -1,16 +1,15 @@
 import LeanGen.Kraken.Execute
 import LeanGen.Kraken.LayoutPreservation
 
-/-! From Kraken's universal step to the step chosen by the concrete runner.
-Non-executable boundary words prevent a formal trace from passing silently
-through a return, a bounds failure or an external routine. -/
+/-! Relate the runner's concrete execution to Kraken's universal instruction
+steps and the external steps at the three reserved numeric entries.
+Control returns to the caller at a return or a failed bounds check. -/
 
 set_option autoImplicit false
 namespace LeanGen.AArch64
-open Preservation (Image)
+open Preservation (Image NumericHelper)
 
-variable {m : Image} {k : Nat} {s : MachineState} {P : MachineState → Prop}
-    {p : Program} {name : String}
+variable {s : MachineState} {P : MachineState → Prop} {p : Program}
 
 private theorem run_effect {e : Effects} (all : e.All P) (seed : UInt64) :
     ∃ t, e.run seed = .ok t ∧ P t := by
@@ -21,35 +20,6 @@ private theorem run_effect {e : Effects} (all : e.All P) (seed : UInt64) :
     exact ih () all
   | _ => exact False.elim all
 
-private theorem next_pc {d : Directive} (atIndex : m.program[k]? = some d) :
-    m.pc (k+1) = m.pc k + .ofNat (m.layout.size k) := by
-  have item : m.program.toExecutable.program[k]? = some
-      { directive := d, size := m.layout.size k } := by
-    simp [Kraken.Layout.apply_getElem?, atIndex]
-  exact m.program.toExecutable.addrOf_succ item
-
-private theorem cannot_step (atIndex : m.program[k]? = some boundaryWord)
-    (step : m.step s P) : s.pc ≠ m.pc k := by
-  rintro pc
-  have size : m.layout.size k = 4 := by rw [Kraken.Layout.size, atIndex]; rfl
-  letI := m.program.toExecutable.labels
-  unfold Image.step step1 Executable.step at step
-  dsimp only at step
-  rw [pc, Directives.interp_directivesAtAddress_of_zeroSizePrefix
-    (Kraken.Program.directivesAtAddress_addrOf m.program atIndex (by omega))] at step
-  simp only [Directives.interp, boundaryWord, Directive.interp, Kraken.Effects.All] at step
-
-private theorem label_pc (label : m.program[k]? = some (.label name)) :
-    m.pc (k+1) = m.pc k := by
-  have size : m.layout.size k = 0 := by rw [Kraken.Layout.size, label]
-  rw [next_pc label, size, show Int64.ofNat 0 = 0 from rfl, Int64.add_zero]
-
-private theorem cannot_enter (label : m.program[k]? = some (.label name))
-    (guarded : m.program[k+1]? = some boundaryWord) (step : m.step s P) :
-    m.program.toExecutable.labels.label? name ≠ some s.pc := by
-  rw [Image.resolve label, ← label_pc label]
-  exact fun eq => cannot_step guarded step (Option.some.inj eq.symm)
-
 namespace CodeLayout.Checked
 
 /-- Cache the same control addresses as `Module.execute` on a checked image. -/
@@ -58,43 +28,70 @@ def driver (h : CodeLayout.Checked p) : Runner :=
 
 variable (h : CodeLayout.Checked p)
 
-private theorem suffix (i : Nat) :
-    h.runnerImage.program[p.length+i]? = runtimeStubs[i]? := by
-  change (p ++ runtimeStubs)[p.length+i]? = _
-  rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
-
-private theorem stop_word : h.runnerImage.program[p.length+2]? = some boundaryWord :=
-  h.suffix 2
-
 private theorem abort_ne_stop (hit : h.runnerImage.aborts s) : s.pc ≠ h.driver.stop := by
-  have label : h.runnerImage.program[p.length]? = some (.label "abort") := h.suffix 0
-  have guard : h.runnerImage.program[p.length+1]? = some boundaryWord := h.suffix 1
-  have size : h.runnerImage.layout.size (p.length+1) = 4 := by
-    rw [Kraken.Layout.size, guard]; rfl
   unfold Image.aborts at hit
-  rw [Image.resolve label] at hit
-  change s.pc ≠ h.runnerImage.pc (p.length+1+1)
-  rw [← Option.some.inj hit, next_pc guard, size, label_pc label, ne_comm, ne_eq, Int64.add_eq_left]
-  decide
+  rw [h.boundary (i := 0) rfl] at hit
+  rw [← Option.some.inj hit]
+  exact h.distinct (i := 1) (j := 2) rfl (by decide)
 
-/-- Every genuine step in a successful proof consumes one fuel unit.
-The chosen state satisfies the postcondition even for undefined bits. -/
+private theorem ordinary (st : step1 h.runnerImage.program.toExecutable s P) :
+    s.pc ≠ h.driver.stop ∧ h.driver.abort ≠ some s.pc ∧
+    ∃ t, P t ∧ h.driver.next s = .ok t := by
+  have cast : h.driver.cast ≠ some s.pc := NumericHelper.cast.guarded h st
+  have single : h.driver.f32 ≠ some s.pc := NumericHelper.f32.guarded h st
+  have double : h.driver.f64 ≠ some s.pc := NumericHelper.f64.guarded h st
+  obtain ⟨t, run, hit⟩ := run_effect st (hash s.data.regs)
+  refine ⟨h.blocked (i := 2) rfl st, h.inactive (i := 0) rfl rfl st, t, hit, ?_⟩
+  simp only [Runner.next, ite_eq_right cast, ite_eq_right single, ite_eq_right double]
+  exact run
+
+/-- Check the runner's ordered dispatch against the resolved symbol.
+The disjoint addresses exclude both earlier helpers and terminal states. -/
+theorem dispatch (op : NumericHelper)
+    (entry : h.runnerImage.program.toExecutable.labels.label? op.symbol = some s.pc) :
+    s.pc ≠ h.driver.stop ∧ h.driver.abort ≠ some s.pc ∧
+    h.driver.next s = .ok (op.resume s.data) := by
+  have atEntry : s.pc = h.addr (op.index+1) :=
+    Option.some.inj (entry.symm.trans (h.boundary op.label))
+  have earlier {i : Nat} {name : String} (label : runtimeStubs[i]? = some (.label name))
+      (word : runtimeStubs[i+1]? = some boundaryWord) (lt : i+1 < op.index+1) :
+      h.runnerImage.program.toExecutable.labels.label? name ≠ some s.pc := by
+    rw [h.boundary label, atEntry, ne_eq, Option.some.injEq]
+    exact h.distinct word lt
+  refine ⟨?_, earlier (i := 0) rfl rfl (by cases op <;> decide), ?_⟩
+  · rw [atEntry]
+    exact (h.distinct (i := 2) (j := op.index+1) rfl (by cases op <;> decide)).symm
+  cases op with
+  | cast =>
+    change h.driver.cast = some s.pc at entry
+    rw [Runner.next, ite_eq_left entry]
+    rfl
+  | f32 =>
+    have skip : h.driver.cast ≠ some s.pc :=
+      earlier NumericHelper.cast.label NumericHelper.cast.word (by decide)
+    change h.driver.f32 = some s.pc at entry
+    rw [Runner.next, ite_eq_right skip, ite_eq_left entry]
+    rfl
+  | f64 =>
+    have skip : h.driver.cast ≠ some s.pc :=
+      earlier NumericHelper.cast.label NumericHelper.cast.word (by decide)
+    have skip32 : h.driver.f32 ≠ some s.pc :=
+      earlier NumericHelper.f32.label NumericHelper.f32.word (by decide)
+    change h.driver.f64 = some s.pc at entry
+    rw [Runner.next, ite_eq_right skip, ite_eq_right skip32, ite_eq_left entry]
+    rfl
+
+/-- Each instruction or external step consumes one fuel unit. The runner's
+choice satisfies the postcondition even for undefined bits. -/
 theorem step (st : h.runnerImage.step s P) :
     ∃ t, P t ∧ h.driver.run s 0 = .error "out of fuel" ∧
       ∀ n, h.driver.run s (n+1) = h.driver.run t n := by
-  have active : s.pc ≠ h.driver.stop := cannot_step h.stop_word st
-  have ordinary {i : Nat} {l : String} (label : runtimeStubs[i]? = some (.label l))
-      (guarded : runtimeStubs[i+1]? = some boundaryWord) :
-      h.runnerImage.program.toExecutable.labels.label? l ≠ some s.pc :=
-    cannot_enter ((h.suffix i).trans label) ((h.suffix (i+1)).trans guarded) st
-  have live : h.driver.abort ≠ some s.pc := ordinary (i := 0) rfl rfl
-  have cast : h.driver.cast ≠ some s.pc := ordinary (i := 3) rfl rfl
-  have single : h.driver.f32 ≠ some s.pc := ordinary (i := 5) rfl rfl
-  have double : h.driver.f64 ≠ some s.pc := ordinary (i := 7) rfl rfl
-  obtain ⟨t, run, hit⟩ := run_effect st (hash s.data.regs)
-  have next : h.driver.next s = .ok t := by
-    simp only [Runner.next, ite_eq_right cast, ite_eq_right single, ite_eq_right double]
-    exact run
+  obtain ⟨active, live, t, hit, next⟩ : s.pc ≠ h.driver.stop ∧ h.driver.abort ≠ some s.pc ∧
+      ∃ t, P t ∧ h.driver.next s = .ok t := by
+    rcases st with ordinary | ⟨op, _, entry, hit⟩
+    · exact h.ordinary ordinary
+    · obtain ⟨active, live, next⟩ := h.dispatch op entry
+      exact ⟨active, live, _, hit, next⟩
   refine ⟨t, hit, ?_, ?_⟩
   · rw [Runner.run, ite_eq_right active, ite_eq_right live]
   · intro n

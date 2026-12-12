@@ -66,7 +66,7 @@ theorem selected_implements {t : CdeTop.Link.Term} (valid : Leaf.Inline fn t)
   have decode (v : UInt64) : Runtime.decode .u64 v = v := by
     rw [Runtime.decode,← Cde.Scalar.toBits_u64,Cde.Scalar.ofBits_toBits]
   rw [decode] at input
-  have exec := run d ra call.2.1
+  have exec := m.lift (run d ra call.2.1)
   obtain ⟨q,_,val,_⟩ := reached (m := m) exec
   change Observes m (fn xs) _ _
   rw [← input,val]
@@ -155,8 +155,10 @@ theorem regular_implements {body : kernelOperations.Proc ps r}
       apply At.cases hz
       rintro data ⟨w',state,_,_,_,raw,read,adm,decoded⟩
       obtain ⟨⟨_,sp,saved⟩,⟨mem,fp,lr⟩,_⟩ := state
+      apply m.prefix
       apply load_exec (r := data.regs) (flags := data.status) last pl sp read _ data.dmem mem
       intro mem' held
+      apply Eventually.done
       have done := c.epilogue_register link (w := w') (x := y.1)
         (d := ⟨{data.regs with X0 := raw}, data.status,mem'⟩)
         ⟨held,fp,lr⟩ ⟨⟨_,held,fp,lr⟩,sp,saved⟩ decoded

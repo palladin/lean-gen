@@ -126,8 +126,10 @@ theorem execute {tail : Program} {mid : BuildState} {v : Slot}
     have array : Stored env g w (cell k) y.2.1 bufferStart := state.2.2.2.2.2.1
     have repr := (array_storage (k := k) (dim := .param 0) (ys := y.2.1) input.size).mp array
     obtain ⟨⟨_,sp,saved⟩,⟨mem,fp,lr⟩,_⟩ := state
+    apply m.prefix
     apply load_exec (r := data.regs) (flags := data.status) last final sp read _ data.dmem mem
     intro mem' held
+    apply Eventually.done
     have done := c.epilogue link (w := w) (x := y.1)
       (d := ⟨{data.regs with X0 := raw}, data.status,mem'⟩)
       ⟨held,fp,lr⟩ ⟨⟨_,held,fp,lr⟩,sp,saved⟩ decoded

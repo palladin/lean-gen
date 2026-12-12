@@ -33,7 +33,7 @@ example : ∃ fs, KrakenCde.compileKernel "retarget" Examples.Memory.Kernel.reta
     rfl
 
 -- The in-place compiler returns a count and updates exactly the input array.
-example : ∃ f, KrakenCde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace = .ok f ∧
+private theorem squareInPlace_agrees : ∃ f, KrakenCde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace = .ok f ∧
     MutArrayAgrees .u32 .u64 "square_in_place" f (fun xs =>
       .ok ((Examples.Memory.Spec.squareInPlace xs).1.toUInt64, (Examples.Memory.Spec.squareInPlace xs).2)) := by
   have success : (KrakenCde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace).isOk := by
@@ -57,11 +57,8 @@ example : ∃ f, KrakenCde.compileMutArray "square_in_place" Kernel.squareInPlac
         final.regs.X0 = (Spec.squareInPlace xs).1.toUInt64 ∧
         Preservation.representsArray .u32 (Spec.squareInPlace xs).2 bs ∧
         Runner.Restores bytes (Eq (bs.At addr) ⋆ Eq rest) d final := by
-  have ok : (KrakenCde.compileMutArray "square_in_place" Kernel.squareInPlace >>= fun f =>
-      pure (decide (NoNumericCalls f.code))) = .ok true := by rfl'
-  obtain ⟨f, compiled, closed⟩ := CdeTop.exists_of_bind_eq_ok ok
+  obtain ⟨f, compiled, _⟩ := squareInPlace_agrees
   obtain ⟨bytes, _, _, proof⟩ := compileMutArray_execute_correct Kernel.squareInPlace compiled
-    (of_decide_eq_true (Except.ok.inj closed))
   refine ⟨f, compiled, bytes, ?_⟩
   intro xs d rest addr len fit ready
   have obs := proof xs d rest len fit ready
@@ -114,19 +111,17 @@ example : ∃ (fs : AArch64.Module) (h : KrakenCde.compileKernel "read_first" re
       (KrakenCde.compileKernel_layout h).runnerImage bytes 0 (Semantics.evalKernel readFirst) := by
   letI : BEq Directive := instBEqOfDecidableEq
   have checked : (KrakenCde.compileKernel "read_first" readFirst >>= fun fs =>
-      pure (decide (NoNumericCalls fs.program ∧ instr (.BL (.label "abort")) ∈ fs.program))) =
+      pure (decide (instr (.BL (.label "abort")) ∈ fs.program))) =
       .ok true := by rfl'
   obtain ⟨fs, h, hit⟩ := CdeTop.exists_of_bind_eq_ok checked
-  have facts : NoNumericCalls fs.program ∧ instr (.BL (.label "abort")) ∈ fs.program :=
-    of_decide_eq_true (Except.ok.inj hit)
-  obtain ⟨bytes, _, _, _, run⟩ := compileKernel_image_correct readFirst h facts.1
-  exact ⟨fs, h, facts.2, bytes, run⟩
+  obtain ⟨bytes, _, _, _, run⟩ := compileKernel_image_correct readFirst h
+  exact ⟨fs, h, of_decide_eq_true (Except.ok.inj hit), bytes, run⟩
 
 -- The illustrated loop is a concrete well-formed image with no external calls.
 example (base : Int64) :
     Preservation.RuntimeLinked
       ⟨Examples.Strymonas.Benchmarks.KrakenProof.program,
-        Examples.Strymonas.Benchmarks.KrakenProof.layout base⟩ 0 := by
+        Examples.Strymonas.Benchmarks.KrakenProof.layout base, .linked⟩ 0 := by
   apply Preservation.RuntimeLinked.of_no_calls <;>
     simp [Examples.Strymonas.Benchmarks.KrakenProof.program, instr]
 
@@ -219,17 +214,69 @@ private def quotient (a b : UInt64) : Option UInt64 := do
   return final.regs.X0
   ).toOption == some 3
 
--- The runner still intercepts all three helpers. This program falls outside
--- the NoNumericCalls premise of the execution theorems.
+-- At the helper entry BL has already run. One unit of fuel must suffice
+-- to produce the result and return to X30 with caller storage intact.
+private def helperStep (name : String) (a b c expected : UInt64) : Bool := Id.run do
+  let r := Runner.make (Program.fakeLayout runtimeStubs) 0
+  let some pc := r.exe.labels.label? name | return false
+  let mem := ([23] : List UInt8).At (w := 64) 0x100
+  let d := machine { X0 := a, X1 := b, X2 := c, X19 := 42 } mem 0
+  let s : MachineState := ⟨Runner.enter d r.stop, pc⟩
+  let .error "out of fuel" := r.run s 0 | return false
+  let .ok final := r.run s 1 | return false
+  return final.regs.X0 == expected && final.regs.X19 == 42 && final.regs.SP == d.regs.SP &&
+    Mem.loadBytes final.dmem 0x100 1 == some [23]
+
+#guard helperStep "lean_gen_cast" (Runtime.scalarTag .u64).toUInt64 (Runtime.scalarTag .f64).toUInt64
+  7 (7 : Float).toBits
+#guard helperStep "lean_gen_f32" Runtime.FloatOp.add.tag.toUInt64
+  (1.5 : Float32).toBits.toUInt64 (0.25 : Float32).toBits.toUInt64 (1.75 : Float32).toBits.toUInt64
+#guard helperStep "lean_gen_f64" Runtime.FloatOp.mul.tag.toUInt64
+  (1.5 : Float).toBits (4 : Float).toBits (6 : Float).toBits
+
+-- One kernel exercises casts in both directions, Float32 addition and
+-- Float multiplication. Compare decoded values for every input.
 private def mixed : CdeTop.Kernel [.base .f64] .f64 := .of fun C =>
   C.argBase "x" fun x =>
     let y := C.cast .f32 x
     C.procBody (C.ret (C.mul x (C.cast .f64 (C.add y y))))
 
+private def mixedSpec (x : Float) : Float :=
+  x * (x.toFloat32 + x.toFloat32).toFloat
+
+private theorem mixed_correct (x : Float) :
+    Semantics.evalKernel mixed x = .ok (mixedSpec x) := by rfl
+
+example : ∃ fs, KrakenCde.compileKernel "mixed" mixed = .ok fs ∧
+    ∃ bytes, ∀ (x : Float) (d : MachineData) (rest : DataMem),
+      d.regs.X0 = x.toBits → Runner.Ready bytes (Eq rest) d →
+      ∃ final, Finishes (fs.execute "mixed" d) (.ok final) ∧
+        Runner.Restores bytes (Eq rest) d final ∧
+        Float.ofBits final.regs.X0 = mixedSpec x := by
+  have success : (KrakenCde.compileKernel "mixed" mixed).isOk := by rfl'
+  cases compiled : KrakenCde.compileKernel "mixed" mixed with
+  | error msg => rw [compiled] at success; contradiction
+  | ok fs =>
+    obtain ⟨bytes, _, _, proof⟩ := compileKernel_execute_correct mixed compiled
+    refine ⟨fs, rfl, bytes, ?_⟩
+    intro x d rest bits ready
+    have passed : Preservation.Passed d.regs 0 (Preservation.actuals [.base .f64] x) := by
+      refine ⟨?_, trivial⟩
+      change d.regs.X0 = x.toBits.toNat.toUInt64
+      rw [Nat.toUInt64, UInt64.ofNat_toNat, bits]
+    have obs := proof x d rest passed ready
+    rw [mixed_correct] at obs
+    obtain ⟨final, ⟨saved, value⟩, done⟩ := obs
+    change Float.ofBits final.regs.X0.toNat.toUInt64 = mixedSpec x at value
+    rw [Nat.toUInt64, UInt64.ofNat_toNat] at value
+    exact ⟨final, done, saved, value⟩
+
 #guard (do
   let fs ← KrakenCde.compileKernel "mixed" mixed
   let final ← fs.execute "mixed" (machine { X0 := (1.5 : Float).toBits }) 200
-  return !decide (NoNumericCalls fs.program) && final.regs.X0 == (4.5 : Float).toBits
+  let helpers := ["lean_gen_cast", "lean_gen_f32", "lean_gen_f64"]
+  return helpers.all (fun name => fs.program.contains (instr (.BL (.label name)))) &&
+    final.regs.X0 == (4.5 : Float).toBits
   ).toOption == some true
 
 private def narrow (C : CdeTop) : C.Module (CdeTop.Ref C [.base .i8] .u16) := do

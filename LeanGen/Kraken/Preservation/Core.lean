@@ -179,11 +179,13 @@ theorem produces_two {left right : Slot} {x y : UInt64} {out : BitVec 64}
   have pz := pq.before three
   obtain ⟨b, c, flags, effect⟩ := exec data.regs data.status
   obtain ⟨⟨_, sp, saved⟩, mem, fp, lr⟩ := pre
+  apply g.image.prefix
   apply load_exec (r := data.regs) (flags := data.status) load
     (pz.before two).1 sp l _ data.dmem mem
   refine load_exec load' pz.1 sp h ?_
   refine effect coreRun pq.1 ?_
   intro m hm
+  apply Eventually.done
   let d : MachineData := ⟨workRegs data.regs out b c, flags, m⟩
   have held : g.c.storage w d := ⟨hm, fp, lr⟩
   have inside : g.c.inside d := ⟨⟨w, held⟩, sp, saved⟩

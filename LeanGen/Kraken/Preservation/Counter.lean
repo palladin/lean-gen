@@ -83,6 +83,7 @@ theorem counter_enter {a : BuildState} (ctx : Scope g R a)
     Eventually g.image.step (At g.image g.origin (loopHead a) (Counter g R a hi limit low.toNat st))
       (g.image.atPC (pos g.origin s) d) := by
   have align : a.size / 8 * 8 = a.size := by have := ctx.aligned; omega
+  apply g.image.lift
   apply load_exec (r := d.regs) (flags := d.status) load
     (show Loaded g.image g.origin a from code.init) pre.1.2.1 start _ d.dmem pre.2.1.1
   refine Reaches.str .X9 .SP _ (a.size/8) code.last (Reaches.aligned_sp ?_)
@@ -116,7 +117,7 @@ theorem counter_test {final : BuildState} (ctx : Scope g R s)
   let post := At g.image g.origin (if limit.toNat ≤ i then push final (.label done) else loopWork u done)
     (Counter g R s hi limit i st)
   suffices Reaches g.image.program g.c.frame post (pos g.origin (loopHead s))
-      d.regs d.status w from this _ valid.2.1.1
+      d.regs d.status w from g.image.lift (this _ valid.2.1.1)
   refine Reaches.label begin.init.last ?_
   have idx : Holds g.c w (.stack s.size) (w (s.size / 8)) := by
     have read := Holds.slot (c := g.c) (w := w) room
@@ -153,6 +154,7 @@ theorem counter_next (ctx : Scope g R s) (room : s.size / 8 < g.c.capacity)
   have idx : Holds g.c w (.stack s.size) (w slot) := by
     have read := Holds.slot (c := g.c) (w := w) room
     rwa [align] at read
+  apply g.image.lift
   apply load_exec (r := d.regs) (flags := d.status) (s := z) (x := .X9)
     (t := loadCounter z s.size) rfl code.init.init.init valid.1.2.1 idx _ d.dmem valid.2.1.1
   refine Reaches.add .X9 .X9 1 code.init.init.last ?_

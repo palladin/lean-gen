@@ -57,11 +57,12 @@ theorem produces_invoke {name : String} {fn : UInt64 → UInt64 → UInt64 → U
   subst h
   obtain ⟨entry, call⟩ := link _ ph.1.last
   let frame := (cells g.c.frame.start w g.c.frame.count ⋆ g.c.borrow.part w) ⋆ g.memory
+  apply g.image.prefix
   apply load_exec (r := data.regs) (flags := data.status) first
     (pq.before two).1 sp a _ data.dmem mem
   refine load_exec second pq.1 sp b ?_
   refine load_exec third pl.1 sp c ?_
-  refine Reaches.bl ph.1.last (call frame) ?_ ?_
+  refine Reaches.bl_then ph.1.last (call frame) ?_ ?_
   · intro m hm
     have mem' := (helper_memory g w m).mp hm
     rw [← sp] at mem'

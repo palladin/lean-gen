@@ -56,10 +56,12 @@ theorem produces_one {i : Slot} {x : UInt64} {out : BitVec 64}
   have before := one.trans two
   have pq := placed.before (Forward.save _ save)
   obtain ⟨⟨_, sp, saved⟩, mem, fp, lr⟩ := pre
+  apply g.image.prefix
   apply load_exec (r := data.regs) (flags := data.status) load
     (pq.before two).1 sp h _ data.dmem mem
   refine exec data.regs data.status coreRun pq.1 ?_
   intro m hm
+  apply Eventually.done
   let d : MachineData := ⟨{data.regs with X9 := .ofBitVec out}, data.status, m⟩
   have held : g.c.storage w d := ⟨hm, fp, lr⟩
   have inside : g.c.inside d := ⟨⟨w, held⟩, sp, saved⟩

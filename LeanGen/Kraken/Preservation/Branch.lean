@@ -59,7 +59,8 @@ theorem Image.instruction {i : Instr} (hd : m.program[k]? = some (.instr i))
   have pos : 0 < m.layout.size k := by
     simp only [Kraken.Layout.size, hd]
     exact m.layout.instrSize_pos k
-  unfold Image.step step1 Executable.step
+  apply m.ordinary
+  unfold step1 Executable.step
   dsimp only [Image.atPC, Image.pc]
   rw [Directives.interp_directivesAtAddress_of_zeroSizePrefix
     (Kraken.Program.directivesAtAddress_addrOf m.program hd pos)]

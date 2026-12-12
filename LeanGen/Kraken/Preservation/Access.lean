@@ -84,19 +84,19 @@ theorem read_step (width : Width n) (hd : m.program[k]? = some (readOp n))
     simp only [Reaches.eval_mem, MachineData.load, Kraken.Effects.All_require_read_access,
       show r.getRegOrSp64 RegOrSp.X10.base + BitVec.ofNat 64 0 = r.X10.toBitVec from BitVec.add_zero _,
       MemWidth.bytes, hv, MachineData.setRegOrZr, Kraken.Effects.All]
-  · change Eventually m.step post (m.atPC (k+1)
+  · change Eventually (step1 m.program.toExecutable) post (m.atPC (k+1)
       ⟨r.setRegOrZr .X9 (((BitVec.ofInt 8 _).setWidth 32).setWidth 64), flags, mem'⟩)
     rw [bits, widen32 (by decide : 8*1 ≤ 32) fit]
     exact h mem' hm
-  · change Eventually m.step post (m.atPC (k+1)
+  · change Eventually (step1 m.program.toExecutable) post (m.atPC (k+1)
       ⟨r.setRegOrZr .X9 (((BitVec.ofInt 16 _).setWidth 32).setWidth 64), flags, mem'⟩)
     rw [bits, widen32 (by decide : 8*2 ≤ 32) fit]
     exact h mem' hm
-  · change Eventually m.step post (m.atPC (k+1)
+  · change Eventually (step1 m.program.toExecutable) post (m.atPC (k+1)
       ⟨r.setRegOrZr .X9 ((BitVec.ofInt 32 _).setWidth 64), flags, mem'⟩)
     rw [bits, ← BitVec.setWidth_eq (v.toBitVec.setWidth 32), widen32 (by decide : 32 ≤ 32) fit]
     exact h mem' hm
-  · change Eventually m.step post (m.atPC (k+1)
+  · change Eventually (step1 m.program.toExecutable) post (m.atPC (k+1)
       ⟨r.setRegOrZr .X9 (BitVec.ofInt 64 _), flags, mem'⟩)
     rw [bits, BitVec.setWidth_eq v.toBitVec]
     exact h mem' hm
@@ -126,19 +126,19 @@ theorem write_step {c : Activation} (width : Width n) (hd : m.program[k]? = some
     simp only [Reaches.eval_mem, MachineData.store, Kraken.Effects.All_require_write_access,
       show r.getRegOrSp64 RegOrSp.X10.base + BitVec.ofNat 64 0 = r.X10.toBitVec from BitVec.add_zero _,
       MemWidth.bytes, read, Kraken.Effects.All]
-  · change Eventually m.step post (m.atPC (k+1)
+  · change Eventually (step1 m.program.toExecutable) post (m.atPC (k+1)
       ⟨r, flags, Mem.storeInt mem' r.X10.toBitVec 1 ((r.X9.toBitVec.take 32).take 8).toInt⟩)
     rw [take_part _ (by decide)]
     exact next
-  · change Eventually m.step post (m.atPC (k+1)
+  · change Eventually (step1 m.program.toExecutable) post (m.atPC (k+1)
       ⟨r, flags, Mem.storeInt mem' r.X10.toBitVec 2 ((r.X9.toBitVec.take 32).take 16).toInt⟩)
     rw [take_part _ (by decide)]
     exact next
-  · change Eventually m.step post (m.atPC (k+1)
+  · change Eventually (step1 m.program.toExecutable) post (m.atPC (k+1)
       ⟨r, flags, Mem.storeInt mem' r.X10.toBitVec 4 (r.X9.toBitVec.take 32).toInt⟩)
     rw [take_width]
     exact next
-  · change Eventually m.step post (m.atPC (k+1)
+  · change Eventually (step1 m.program.toExecutable) post (m.atPC (k+1)
       ⟨r, flags, Mem.storeInt mem' r.X10.toBitVec 8 (r.X9.toBitVec.take 64).toInt⟩)
     rw [take_width]
     exact next

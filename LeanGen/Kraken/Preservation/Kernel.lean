@@ -18,7 +18,7 @@ open KrakenCde (kernelOperations resultAction)
 def helper (m : Image) (bytes : Nat) (name : String) (fn : UInt64 → UInt64 → UInt64 → UInt64) : Prop :=
   ∀ i, m.program[i]? = some (instr (.BL (.label name))) →
   ∃ h : name ∈ Kraken.Program.labels m.program, ∀ R : DataMem → Prop,
-    CallSpec m.program name (m.pc (i+1)) (Call bytes R (m.pc (i+1)))
+    Kraken.CallSpec m.mode.step m.program name (m.pc (i+1)) (Call bytes R (m.pc (i+1)))
       (helperResult fn (Ret bytes R (m.pc (i+1)))) h
 
 /-- Only references actually present in the image require a linked symbol.
@@ -73,6 +73,7 @@ theorem return_exec {s t : BuildState} {m : Image} {o : Nat} {ret : Slot}
       (fun _ d => c.inside d ∧ Runtime.decode k d.regs.X0 = x) := by
   intro d hd
   obtain ⟨⟨_, sp, saved⟩, w, v, ⟨hm, fp, lr⟩, value, decode⟩ := hd
+  apply m.lift
   apply load_exec (r := d.regs) (flags := d.status) built placed sp value _ d.dmem hm
   intro mem memory
   apply Eventually.done
@@ -99,7 +100,7 @@ private theorem leaf_agrees {name : String} {p : Kernel [.base .u64] .u64} {f : 
     have raw : d.regs.X0 = (Cde.Scalar.u64.toBits xs).toUInt64 := passed.1
     rw [Cde.Scalar.toBits_u64, Nat.toUInt64, UInt64.ofNat_toNat] at raw
     exact raw
-  have run := Leaf.selected_exec (p := p) selected linked d ra entry.2.1
+  have run := m.lift (Leaf.selected_exec (p := p) selected linked d ra entry.2.1)
   rw [← input]
   obtain ⟨q, _, val, _⟩ := reached (m := m) run
   rw [val]

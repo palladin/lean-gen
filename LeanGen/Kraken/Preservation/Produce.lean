@@ -73,7 +73,7 @@ theorem save_exec {out : Slot} {x : XReg}
   let post := At g.image g.origin (push after store)
     (Produced g s (push after store) w (.stack s.size) (word d.regs x))
   suffices Reaches g.image.program g.c.frame post (pos g.origin after)
-      d.regs d.status w from this _ storage.1
+      d.regs d.status w from g.image.lift (this _ storage.1)
   refine Reaches.str (reg x) .SP _ slot placed.1.last (Reaches.aligned_sp ?_)
     (Nat.lt_trans room (Nat.lt_add_of_pos_right (by decide))) ?_ ?_
   · rw [inside.2.1]
