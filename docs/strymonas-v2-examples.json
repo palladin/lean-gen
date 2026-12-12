@@ -215,17 +215,17 @@
     "arithmetic": "The Lean variants use modular UInt32 and UInt8 decoder inputs. The upstream benchmarks use signed integer elements and a signed 64-bit accumulator.",
     "checks": "Each selected workload has an ordinary Lean specification, a final kernel, a universal semantic equivalence theorem and a native differential test. Plausible generates independent lists. Deterministic fixtures include the listed input patterns at test_length. The take kernels also run with limits 0 and 5.",
     "workloads": [
-      {"paper": "sum", "inputs": ["v"], "upstream": "sum", "lean": "sum", "llvm_export": "sum", "status": "kernel"},
-      {"paper": "sumOfSquares", "inputs": ["v"], "upstream": "sumOfSquares", "lean": "sumOfSquares", "llvm_export": "sum_squares", "status": "kernel"},
-      {"paper": "sumOfSquaresEven", "inputs": ["v"], "upstream": "sumOfSquaresEven", "lean": "sumOfSquaresEven", "llvm_export": "sum_squares_even", "status": "kernel"},
-      {"paper": "cart", "inputs": ["vHi", "vLo"], "upstream": "cart", "lean": "cart", "llvm_export": "cart", "status": "kernel"},
-      {"paper": "dotProduct", "inputs": ["vHi", "vHi"], "upstream": "dotProduct", "lean": "dotProduct", "llvm_export": "dot_product", "status": "kernel"},
-      {"paper": "flatMapAfterZip", "inputs": ["vFaZ", "vFaZ"], "upstream": "flatMap_after_zipWith", "lean": "flatMapAfterZipWith", "llvm_export": "flatmap_after_zipwith", "status": "kernel", "note": "The release adds y to the doubled x. The paper describes multiplication by y. For [2] and [3], the release returns 7."},
-      {"paper": "zipAfterFlatMap", "inputs": ["vZaF", "vZaF"], "upstream": "zipWith_after_flatMap", "lean": "zipWithAfterFlatMap", "llvm_export": "zipwith_after_flatmap", "status": "kernel"},
-      {"paper": "flatMapTake", "inputs": ["vHi", "vLo"], "upstream": "flat_map_take", "lean": "flatMapTake", "llvm_export": "flat_map_take", "limit": 20000000, "status": "kernel"},
-      {"paper": "zipFilterFilter", "inputs": ["v", "vHi"], "upstream": "zip_filter_filter", "lean": "zipFilterFilter", "llvm_export": "zip_filter_filter", "status": "kernel"},
-      {"paper": "zipFlatMapFlatMap", "inputs": ["v", "vLo"], "upstream": "zip_flat_flat", "lean": "zipFlatFlat", "llvm_export": "zip_flat_flat", "limit": 200000000, "status": "kernel"},
-      {"paper": "decode", "inputs": ["v", "v"], "upstream": "decoding", "lean": "decoding", "llvm_export": "decoding", "status": "kernel", "note": "The driver calls this runLengthDecoding_staged. It counts true bits in the OR of the two decoded inputs."}
+      {"paper": "sum", "inputs": ["v"], "upstream": "sum", "lean": "sum", "native_export": "sum", "status": "kernel"},
+      {"paper": "sumOfSquares", "inputs": ["v"], "upstream": "sumOfSquares", "lean": "sumOfSquares", "native_export": "sum_squares", "status": "kernel"},
+      {"paper": "sumOfSquaresEven", "inputs": ["v"], "upstream": "sumOfSquaresEven", "lean": "sumOfSquaresEven", "native_export": "sum_squares_even", "status": "kernel"},
+      {"paper": "cart", "inputs": ["vHi", "vLo"], "upstream": "cart", "lean": "cart", "native_export": "cart", "status": "kernel"},
+      {"paper": "dotProduct", "inputs": ["vHi", "vHi"], "upstream": "dotProduct", "lean": "dotProduct", "native_export": "dot_product", "status": "kernel"},
+      {"paper": "flatMapAfterZip", "inputs": ["vFaZ", "vFaZ"], "upstream": "flatMap_after_zipWith", "lean": "flatMapAfterZipWith", "native_export": "flatmap_after_zipwith", "status": "kernel", "note": "The release adds y to the doubled x. The paper describes multiplication by y. For [2] and [3], the release returns 7."},
+      {"paper": "zipAfterFlatMap", "inputs": ["vZaF", "vZaF"], "upstream": "zipWith_after_flatMap", "lean": "zipWithAfterFlatMap", "native_export": "zipwith_after_flatmap", "status": "kernel"},
+      {"paper": "flatMapTake", "inputs": ["vHi", "vLo"], "upstream": "flat_map_take", "lean": "flatMapTake", "native_export": "flat_map_take", "limit": 20000000, "status": "kernel"},
+      {"paper": "zipFilterFilter", "inputs": ["v", "vHi"], "upstream": "zip_filter_filter", "lean": "zipFilterFilter", "native_export": "zip_filter_filter", "status": "kernel"},
+      {"paper": "zipFlatMapFlatMap", "inputs": ["v", "vLo"], "upstream": "zip_flat_flat", "lean": "zipFlatFlat", "native_export": "zip_flat_flat", "limit": 200000000, "status": "kernel"},
+      {"paper": "decode", "inputs": ["v", "v"], "upstream": "decoding", "lean": "decoding", "native_export": "decoding", "status": "kernel", "note": "The driver calls this runLengthDecoding_staged. It counts true bits in the OR of the two decoded inputs."}
     ]
   },
   "upstream_sketches": [

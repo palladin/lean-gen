@@ -1,7 +1,7 @@
 # Lake dependencies, generated Lean code, native objects, and executables.
 /.lake/
 
-# Generated LLVM modules, test binaries, requests, and failure replays (all reproducible).
+# Generated assembly, test binaries, requests, and failure replays (all reproducible).
 /build/
 
 # Publish the README and its linked example guides. Keep other Markdown notes local.
@@ -26,4 +26,4 @@
 *.swo
 *~
 
-# Keep lean-toolchain, lakefile.toml, and lake-manifest.json versioned.
+# Keep lean-toolchain, lakefile.lean, and lake-manifest.json versioned.

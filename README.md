@@ -10,56 +10,73 @@ Tagless-final low-level code generation in Lean, following
 You write a kernel once against an abstract interface. One interpretation
 evaluates the kernel in Lean, where you can prove that it agrees with a
 specification written as an ordinary Lean function. The other compiles the same
-kernel for LLVM. Differential tests check that the compiled code and the
-specification give the same result on generated inputs.
+kernel to AArch64 using [Kraken](https://github.com/AeneasVerif/kraken).
+Differential tests compare the native result with the specification on generated inputs.
 
-![The sum-of-squares kernel with its Lean interpretation, an equivalent LLVM loop body, and the Lean specification.](docs/lean-gen-overview.png)
+![Sum of squares. The middle equals sign connects Lean evaluation and execution of the generated AArch64 instructions in Kraken.](docs/lean-gen-overview.png)
 
-The kernel in the diagram sums the squares of `[1, 2, 3]` to get `14`.
-Lean proves its source evaluation equals the specification for every input.
-The compiler correctness theorem covers standalone kernels and every named
-export of a `CdeTop.KernelModule`, including calls to earlier definitions.
-When compilation and target validation succeed and the input buffers fit, the
-target-specialized Lean IR agrees with Lean evaluation on returns, bounds failures, and divergence.
-A read-only call preserves the caller’s memory. For a standalone kernel with a
-writable array, Lean also proves that the compiled IR produces the same final
-array and preserves the caller’s other allocations.
-[Module theorem](LeanGen/LLVM/ModulePreservation.lean) ·
-[Standalone theorem](LeanGen/LLVM/KernelPreservation.lean) ·
-[Writable-array theorem](LeanGen/LLVM/MutArrayPreservation.lean) ·
-[Target-width preservation](LeanGen/LLVM/Eval.lean) ·
-[Definition of agreement](LeanGen/LLVM/Correctness.lean)
+## From a kernel to machine instructions
 
-Lean’s LLVM emitter translates the function bodies. A small LLVM adapter supplies
-raw memory operations, scalar instructions, and the native calling convention.
-Clang compiles the resulting bitcode. Differential tests compare its execution
-with the same Lean specifications on Plausible-generated inputs.
+[KrakenCde](LeanGen/KrakenCde.lean) builds Kraken programs directly.
+Kraken supplies the instruction model, execution semantics, proof tactics and
+assembly printer. You can [step through the instructions](LeanGen/Kraken/Execute.lean)
+in Lean or assemble the same program for native execution.
+
+The middle **=** is the [compiler correctness theorem](LeanGen/Kraken/KernelPreservation.lean).
+For every `CdeTop.Kernel` that compiles successfully, executing the generated
+AArch64 instructions in Kraken agrees with evaluating the kernel in Lean.
+
+```lean
+theorem compileKernel_correct (p : Kernel ps r)
+    (compiled : KrakenCde.compileKernel name p = .ok fs) :
+    Agrees (ps := ps) (k := r) name fs (Semantics.evalKernel p)
+```
+
+[Agreement](LeanGen/Kraken/Preservation/Kernel.lean) covers every valid call
+in a well-formed Kraken image with the required runtime helpers linked.
+On return, the decoded result matches Lean and the caller’s memory, stack
+pointer and callee-saved registers are preserved. A failed bounds check
+reaches `abort`. A divergent kernel can take arbitrarily many machine steps.
+
+The [proof](LeanGen/Kraken/Preservation/Sound.lean) follows the construction
+of the kernel. With a proof that the Lean interpretation meets a specification,
+`compileKernel_spec` gives the same guarantee for the generated instructions.
+For the [loop above](LeanGen/Examples/Strymonas/Benchmarks/Kraken.lean),
+`sumOfSquares_machine_spec` gives the result for every input array with
+an explicit 96-byte stack requirement.
+
+Separate proofs cover [linked procedures](LeanGen/Examples/Procedures/Kraken.lean)
+and the [writable array example](LeanGen/Examples/Memory/Kraken.lean).
+The native tests also exercise assembly printing, linking and execution on hardware.
 
 ## Examples
 
 | Guide | What it shows |
 | --- | --- |
-| [Sum of squares](docs/examples/sum-of-squares.md) | Follow the kernel through desugaring, both proofs, the emitted LLVM loop, and a differential test. |
-| [Named procedures](LeanGen/Examples/Procedures/Kernel.lean) | Define `square` once and call it from `square_plus_one` and the loop in `sum_of_squares`. [Source proofs](LeanGen/Examples/Procedures/Correctness.lean) · [Compiled IR proofs](LeanGen/Examples/Procedures/LLVM.lean) · [Native tests](LeanGenTests/Procedures.lean) |
+| [Sum of squares](docs/examples/sum-of-squares.md) | Follow the kernel through desugaring, the source proof, the emitted AArch64 loop, and a differential test. |
+| [Named procedures](LeanGen/Examples/Procedures/Kernel.lean) | Define `square` once and call it from `square_plus_one` and the loop in `sum_of_squares`. [Source proofs](LeanGen/Examples/Procedures/Correctness.lean) · [Kraken proof](LeanGen/Examples/Procedures/Kraken.lean) · [Native tests](LeanGenTests/Procedures.lean) |
 | [Strymonas v2 examples](docs/examples/strymonas.md) | Explore 11 microbenchmarks, from dot products to decoding, plus introductory kernels and signal-processing specs. |
-| [Arrays and pointers](LeanGen/Examples/Memory/Kernel.lean) | Read a matrix with `a[i][j]` and update a caller-owned array with `xs[i] := x * x`. Each index carries its dimension’s bound. The examples also cover ragged rows, inline arrays, and pointer-to-pointer writes. [Lean proofs](LeanGen/Examples/Memory/Correctness.lean) · [Compiled in-place proof](LeanGen/Examples/Memory/LLVM.lean) · [Native tests](LeanGenTests/Memory.lean) |
+| [Arrays and pointers](LeanGen/Examples/Memory/Kernel.lean) | Read a matrix with `a[i][j]` and update a caller-owned array with `xs[i] := x * x`. Each index carries its dimension’s bound. The examples also cover ragged rows, inline arrays, and pointer-to-pointer writes. [Lean proofs](LeanGen/Examples/Memory/Correctness.lean) · [Kraken proof](LeanGen/Examples/Memory/Kraken.lean) · [Native tests](LeanGenTests/Memory.lean) |
 
 ## Building and running
 
-Lake builds the host project with the pinned release. Kernel emission uses the
-same Lean release built with LLVM 19. With the LLVM 19 development package,
-Clang, and CMake installed, set `LLVM_CONFIG` to the path of its `llvm-config`
-and run this once to link the emission toolchain in Elan.
+Lake fetches the pinned dependencies. Native tests require a 64-bit AArch64
+host with a system assembler and linker. CI runs on Apple silicon.
 
 ```sh
-sh native/install-toolchain.sh "$HOME/.cache/lean-gen/llvm"
+lake build
+lake exe lean-gen-demo  # writes build/example/kernel.s
+lake test
 ```
 
-`lake build` builds the project and the native adapter. `lake exe lean-gen-demo`
-writes `build/example/kernel.bc`. To inspect it, run
-`llvm-dis build/example/kernel.bc -o -`. `lake test` checks the compiled kernels
-against their specs. On x86-64 Linux with multilib, `LEAN_GEN_TEST_I386=1 lake test`
-runs the suite as 32-bit executables. The i386 floating-point return convention
-quiets signaling NaNs. The transport tests check the sign, payload, and quiet bit.
+The current backend supports up to eight argument words and a 32 KiB local
+frame. Scalars travel as raw bits in integer registers. An array takes a length
+and a pointer. The pinned Kraken model lacks floating-point instructions, so
+floating-point arithmetic, comparisons and conversions call
+[Lean runtime helpers](LeanGen/Kraken/Runtime.lean).
+The [helper proofs](LeanGen/Kraken/RuntimeCorrectness.lean) compare decoded
+values with Lean arithmetic. Applying them to a generated call requires a
+[contract for the linked helper](LeanGen/Kraken/Call.lean). The native tests
+link the helpers and compare the results with the Lean specs.
 
 [MIT license](LICENSE) · [Upstream attribution](NOTICE)

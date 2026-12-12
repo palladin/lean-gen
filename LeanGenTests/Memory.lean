@@ -1,4 +1,4 @@
-import LeanGen.LLVM.Eval
+import LeanGen.Kraken.Execute
 import LeanGenTests.NativeCall
 import LeanGen.Examples.Memory.Correctness
 import Plausible.DeriveShrinkable
@@ -132,25 +132,23 @@ example (x : UInt32) :
 
 -- Both native arguments point into the same allocation. Observe the caller's cell after return.
 #guard (do
-  let f ← (LLVMCde.compilePair "write_root" writeRoot).toOption
-  let cells : LLVM.Eval.Memory := #[
-    .input (.scalar .u32) #[.word 35] true, .input .ptr #[.ptr 0 0]]
-  let (result, memory) ← (LLVM.Eval.execute #[f] `write_root
-    #[.word 1, .ptr 1 0, .word 1, .ptr 1 0] 80 cells).toOption
-  return (result, memory.size, memory[0]?.bind (fun a => a.cells[0]?.join))) ==
-    some (.word 42, 2, some (.word 42))
+  let f ← (KrakenCde.compilePair "write_root" writeRoot).toOption
+  let cells := Mem.storeInt (Mem.storeInt (w := 64) ∅ 0x100 4 35) 0x200 8 0x100
+  let data := AArch64.machine { X0 := 1, X1 := 0x200, X2 := 1, X3 := 0x200 } cells
+  let s ← (AArch64.Module.execute #[f] "write_root" data 256).toOption
+  return (s.regs.X0, Mem.loadInt s.dmem 0x100 4)) == some (42, some 42)
 
-private def checkRoot (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) :
+private def checkRoot (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
   let word := NativeCall.InputElement.pointer .u32
-  let c ← NativeCall.compileIndexedPairFunctions dir mode word word .u32 0
-    #[LLVMCde.compilePair "write_root" writeRoot]
+  let c ← NativeCall.compileIndexedPairFunctions dir runner word word .u32 0
+    #[KrakenCde.compilePair "write_root" writeRoot]
   let prop : Differential (UInt32 × UInt32) UInt32 (NativeCall.IndexedPairArgs UInt32 UInt32 0) UInt32 := {
     spec := fun (_, rhs) => rhs + 7
     adapter := ⟨fun (lhs, rhs) => ⟨⟨0, #[lhs], #[rhs]⟩, #v[]⟩, .ok⟩
     invokeMany := c.invokeMany }
   let report ← prop.run config #[(41, 0), (0, 0xffffffff), (7, 7)]
-  checkReport "write_root" c mode config prop report
+  checkReport "write_root" c runner config prop report
 
 /-- The row length is a procedure parameter throughout all three local declarations. -/
 private def rowPointerLocals (width : Cde.Dim) : Cde.PairKernel (RowPtr width) := fun C {_ _} xs _ =>
@@ -162,27 +160,24 @@ private def rowPointerLocals (width : Cde.Dim) : Cde.PairKernel (RowPtr width) :
         C.ret (C.getAtIndex (C.load saved) (C.index 0))
 
 -- This valid byte offset is 2,250,000,000 and needs a target-width index.
-private def largeFixedCell (C : Cde) : LLVMCde.MatrixKernel C (.fixed 50_000 50_000) .u8 .u8 :=
+private def largeFixedCell (C : Cde) : KrakenCde.MatrixKernel C (.fixed 50_000 50_000) .u8 .u8 :=
   fun matrix _ _ =>
     let row := C.fin (n := 50_000) ⟨45_000, by decide⟩
     let col := C.fin (n := 50_000) ⟨0, by decide⟩
     C.ret (C.arrayGet' (C.arrayGet' matrix row) col)
 
-private def checkMemoryIR (mode : NativeCall.CompilerMode) : IO Unit := do
-  let functions ← IO.ofExcept (#[LLVMCde.compilePair "row_pointer_locals" (rowPointerLocals (.param 0)),
-    LLVMCde.compilePair "later_row_bound" (rowPointerLocals (.param 1)),
-    LLVMCde.compileIndexedArrays (count := 1) "indexed_row_bound" (fun xs ys _ =>
-      rowPointerLocals (.param 2) LLVMCde.backend xs ys),
-    LLVMCde.compileMatrix .u8 .u8 (.fixed 50_000 50_000) "large_fixed_cell" (largeFixedCell LLVMCde.backend)].mapM id)
-  let code ← LLVM.Program.toLLVM functions mode.target
-  let compiler ← NativeCall.clang
+private def checkMemoryAssembly (runner : NativeCall.Runner) : IO Unit := do
+  let functions ← IO.ofExcept (#[KrakenCde.compilePair "row_pointer_locals" (rowPointerLocals (.param 0)),
+    KrakenCde.compilePair "later_row_bound" (rowPointerLocals (.param 1)),
+    KrakenCde.compileIndexedArrays (count := 1) "indexed_row_bound" (fun xs ys _ =>
+      rowPointerLocals (.param 2) KrakenCde.backend xs ys),
+    KrakenCde.compileMatrix .u8 .u8 (.fixed 50_000 50_000) "large_fixed_cell" (largeFixedCell KrakenCde.backend)].mapM id)
+  let code ← IO.ofExcept (AArch64.Module.render functions)
   let output ← IO.Process.output {
-    cmd := compiler
-    args := mode.flags ++
-      #["-S", "-x", "ir", "-", "-o", "-"]
+    cmd := "cc", args := #["-c", "-x", "assembler", "-", "-o", "/dev/null"]
   } (some code)
   unless output.exitCode == 0 do
-    throw <| IO.userError s!"Memory kernels ({mode.name}) failed to compile\n{output.stderr}"
+    throw <| IO.userError s!"Memory kernels ({runner.name}) failed to compile\n{output.stderr}"
 
 /-- Exercise three subscripts through a stored pointer to an inline array. -/
 private def cubeEntry (C : Cde) {n} (input : C.Exp .closed (.array n .u64))
@@ -290,16 +285,16 @@ example (value : UInt64) (dst src : Bool) :
     simp [writeElement, Cde.withArray, Semantics.execute, Semantics.evalInitializer, Semantics.elementLocation,
       Semantics.readElement, Cde.lit, initOk, writeSpec] <;> rfl
 
-private def checkMatrix (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) :
+private def checkMatrix (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
-  let compiled ← NativeCall.compileMatrix dir mode .u64 .u64 .dynamic
-    #[("matrix_at", Kernel.matrixAt LLVMCde.backend)]
+  let compiled ← NativeCall.compileMatrix dir runner .u64 .u64 .dynamic
+    #[("matrix_at", Kernel.matrixAt KrakenCde.backend)]
   let reject := checkRejected compiled
   reject "column" ⟨⟨0, #[10, 11, 12, 13]⟩, #v[2, 2, 0, 2]⟩
   reject "row" ⟨⟨0, #[10, 11, 12, 13]⟩, #v[2, 2, 2, 0]⟩
   reject "capacity" ⟨⟨0, #[10, 11, 12]⟩, #v[2, 2, 0, 0]⟩
   reject "empty" ⟨⟨0, #[]⟩, #v[0, 3, 0, 0]⟩
-  reject "overflow" ⟨⟨0, #[10]⟩, #v[USize.ofNat mode.maxIndex.val, 2, 0, 0]⟩
+  reject "overflow" ⟨⟨0, #[10]⟩, #v[USize.ofNat runner.maxIndex.val, 2, 0, 0]⟩
   let prop : Differential MatrixCase UInt64 (NativeCall.IndexedArgs UInt64 4) UInt64 := {
     spec := fun x => Spec.matrixAt x.lookup.matrix x.lookup.i x.lookup.j
     adapter := { lower := fun x => ⟨⟨0, x.lookup.matrix.flatten.toArray⟩,
@@ -307,14 +302,14 @@ private def checkMatrix (dir : System.FilePath) (mode : NativeCall.CompilerMode)
                  liftResult := .ok }
     invokeMany := compiled.invokeMany }
   let report ← prop.run config #[⟨2, 3, fixture⟩]
-  checkReport "matrix_at" compiled mode config prop report
+  checkReport "matrix_at" compiled runner config prop report
 
-private def checkInline (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) :
+private def checkInline (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
   let _ : Plausible.Arbitrary (Lookup 2 3) := ⟨genLookup 2 3⟩
-  let compiled ← NativeCall.compileIndexedArray dir mode .u64 .u64 2
-    #[("inline_at", Kernel.inlineEntry LLVMCde.backend), ("write_element", writeElement LLVMCde.backend),
-      ("cube_lookup", cubeEntry LLVMCde.backend)]
+  let compiled ← NativeCall.compileIndexedArray dir runner .u64 .u64 2
+    #[("inline_at", Kernel.inlineEntry KrakenCde.backend), ("write_element", writeElement KrakenCde.backend),
+      ("cube_lookup", cubeEntry KrakenCde.backend)]
   let cube ← compiled.invokeMany #[⟨⟨2, #[10, 11, 12, 13, 14, 15, 16, 17]⟩, #v[0, 0]⟩]
   unless cube == #[28] do throw <| IO.userError s!"cube_lookup returned {cube}"
   let prop : Differential (Lookup 2 3) UInt64 (NativeCall.IndexedArgs UInt64 2) UInt64 := {
@@ -322,13 +317,13 @@ private def checkInline (dir : System.FilePath) (mode : NativeCall.CompilerMode)
     adapter := { lower := fun x => ⟨⟨0, x.matrix.flatten.toArray⟩, #v[x.i.val.toUSize, x.j.val.toUSize]⟩
                  liftResult := .ok }
     invokeMany := compiled.invokeMany }
-  let fixed ← NativeCall.compileMatrix dir mode .u64 .u64 (.fixed 2 3)
-    #[("matrix_at_2x3", Kernel.matrixAt LLVMCde.backend)]
+  let fixed ← NativeCall.compileMatrix dir runner .u64 .u64 (.fixed 2 3)
+    #[("matrix_at_2x3", Kernel.matrixAt KrakenCde.backend)]
   let fixedProp := { prop with invokeMany := fixed.invokeMany }
   let fixedReport ← fixedProp.run config #[fixture]
-  let matrixReads ← checkReport "matrix_at_2x3" fixed mode config fixedProp fixedReport
+  let matrixReads ← checkReport "matrix_at_2x3" fixed runner config fixedProp fixedReport
   let report ← prop.run config #[fixture]
-  let reads ← checkReport "inline_at" compiled mode config prop report
+  let reads ← checkReport "inline_at" compiled runner config prop report
   let _ : Plausible.Arbitrary (UInt64 × Bool × Bool) :=
     ⟨do return (← word64, ← Plausible.Arbitrary.arbitrary, ← Plausible.Arbitrary.arbitrary)⟩
   let writes : Differential (UInt64 × Bool × Bool) UInt64 (NativeCall.IndexedArgs UInt64 2) UInt64 := {
@@ -338,12 +333,12 @@ private def checkInline (dir : System.FilePath) (mode : NativeCall.CompilerMode)
                  liftResult := .ok }
     invokeMany := compiled.invokeMany }
   let report ← writes.run config #[(17, true, true), (17, false, true)]
-  return matrixReads + reads + (← checkReport "write_element" compiled mode config writes report)
+  return matrixReads + reads + (← checkReport "write_element" compiled runner config writes report)
 
-private def checkRagged (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) :
+private def checkRagged (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
-  let compiled ← NativeCall.compileIndexedArrays dir mode (.scalar .u64) .index .u64 2
-    #[("ragged_at", Kernel.raggedEntry LLVMCde.backend)]
+  let compiled ← NativeCall.compileIndexedArrays dir runner (.scalar .u64) .index .u64 2
+    #[("ragged_at", Kernel.raggedEntry KrakenCde.backend)]
   checkRejected compiled "reversed-offsets"
     ⟨⟨0, #[10, 11, 12], #[0, 3, 2]⟩, #v[1, 0]⟩
   let prop : Differential RaggedCase (Option UInt64) (NativeCall.IndexedPairArgs UInt64 USize 2) UInt64 := {
@@ -353,27 +348,27 @@ private def checkRagged (dir : System.FilePath) (mode : NativeCall.CompilerMode)
   let report ← prop.run config #[
     ⟨[], [], 0, [], []⟩, ⟨[[], [3, 5], []], [7, 11], 13, [], [[], [17]]⟩,
     ⟨[List.replicate 300 0], [], 0xffffffffffffffff, [], [[]]⟩]
-  checkReport "ragged_at" compiled mode config prop report
+  checkReport "ragged_at" compiled runner config prop report
 
-private def checkRetarget (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) :
+private def checkRetarget (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
-  let compiled ← NativeCall.compileProc dir mode "retarget" (Kernel.retargetProc LLVMCde.top)
+  let compiled ← NativeCall.compileProc dir runner "retarget" (Kernel.retargetProc KrakenCde.top)
   let prop : Differential (UInt32 × UInt32) (UInt32 × UInt32) (UInt32 × UInt32) UInt64 := {
     spec := fun (a, b) => Spec.retarget a b
     adapter := { lower := id, liftResult := fun raw => .ok (unpack raw) }
     invokeMany := compiled.invokeMany }
   let report ← prop.run config #[(41, 0), (0, 0xffffffff), (0xffffffff, 7)]
-  checkReport "retarget" compiled mode config prop report
+  checkReport "retarget" compiled runner config prop report
 
-private def checkSquareInPlace (dir : System.FilePath) (mode : NativeCall.CompilerMode)
+private def checkSquareInPlace (dir : System.FilePath) (runner : NativeCall.Runner)
     (config : Configuration) : IO Nat := do
-  let compiled ← NativeCall.compileMutArray dir mode "square_in_place" Kernel.squareInPlace
+  let compiled ← NativeCall.compileMutArray dir runner "square_in_place" Kernel.squareInPlace
   let prop : Differential (List UInt32) (Nat × Array UInt32) (Array UInt32) (UInt64 × Array UInt32) := {
     spec := fun xs => Spec.squareInPlace xs.toArray
     adapter := { lower := List.toArray, liftResult := fun (count, ys) => .ok (count.toNat, ys) }
     invokeMany := compiled.invokeMany }
   let report ← prop.run config #[[], [2], [0, 1, 2, 3], [0xffffffff, 65536, 65535], [3, 5, 3, 7]]
-  checkReport "square_in_place" compiled mode config prop report
+  checkReport "square_in_place" compiled runner config prop report
 
 /-- The right row count is also the width of both rectangular inputs. -/
 private def corners : Cde.PairKernel (.array (.param 1) .u32) := fun C {_ _} left right =>
@@ -388,25 +383,25 @@ private def corners : Cde.PairKernel (.array (.param 1) .u32) := fun C {_ _} lef
 private def rectangle (rows : List UInt32) (width : Nat) : List (List UInt32) :=
   rows.map fun seed => (List.range width).map fun column => seed + column.toUInt32
 
-private def checkRows (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) :
+private def checkRows (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
-  let C := LLVMCde.top
+  let C := KrakenCde.top
   let length := C.argArray (k := .u32) "row" fun xs =>
     C.procBody (C.ret (C.cast .u32 (C.sizeOps.toUInt64 (C.arrayLen xs))))
   -- The raw caller normally names its left buffer length nl.
   let lengthRef ← IO.ofExcept ((C.define "nl" length).run)
-  let dependencies ← IO.ofExcept (LLVMCde.compileModule (C.define "nl" length))
-  let forward (width : Cde.Dim) (name : String) := LLVMCde.compileIndexedArrays (σ := .closed)
+  let dependencies ← IO.ofExcept (KrakenCde.compileModule (C.define "nl" length))
+  let forward (width : Cde.Dim) (name : String) := KrakenCde.compileIndexedArrays (σ := .closed)
     (α := .array width .u32) (β := .array width .u32) (count := 0) name fun xs _ _ =>
       C.ret (lengthRef (C.getAtIndex xs (C.index 0)))
   let emptyShape : Cde.PairKernel (.array 0 .u32) := fun c {_ _} xs ys =>
     c.ret (c.cast .u32 (c.add (c.sizeOps.toUInt64 (c.arrayLen xs)) (c.sizeOps.toUInt64 (c.arrayLen ys))))
   let badCell : Cde.PairKernel (.array 0 .u32) := fun c {_ _} xs _ =>
     c.ret (c.getAtIndex (c.getAtIndex xs (c.index 0)) (c.index 0))
-  let compiled ← NativeCall.compileIndexedPairFunctions dir mode (.scalar .u32) (.scalar .u32) .u32 2 #[
-    LLVMCde.compilePair "corners" corners, LLVMCde.compilePair "empty_shape" emptyShape,
+  let compiled ← NativeCall.compileIndexedPairFunctions dir runner (.scalar .u32) (.scalar .u32) .u32 2 #[
+    KrakenCde.compilePair "corners" corners, KrakenCde.compilePair "empty_shape" emptyShape,
     forward 0 "forward_empty", forward (.param 1) "forward_dynamic",
-    LLVMCde.compilePair "empty_cell" badCell] dependencies
+    KrakenCde.compilePair "empty_cell" badCell] dependencies
   let inputs (x : List UInt32 × List UInt32) :=
     let xs := x.1.take 6
     let ys := x.2.take 6
@@ -422,7 +417,7 @@ private def checkRows (dir : System.FilePath) (mode : NativeCall.CompilerMode) (
       ⟨.ofLists 0 (xs.flatten, ys.flatten), #v[xs.length.toUSize, ys.length.toUSize]⟩, .ok⟩
     invokeMany := compiled.invokeMany }
   let report ← test.run config #[([], []), ([5, 6, 9], []), ([], [1, 2]), ([10, 20], [3, 5, 7])]
-  let valid ← checkReport "corners" compiled mode config test report
+  let valid ← checkReport "corners" compiled runner config test report
   let empty (i : Nat) (nl nr : USize) : NativeCall.IndexedPairArgs UInt32 UInt32 2 := ⟨⟨i, #[], #[]⟩, #v[nl, nr]⟩
   let widths ← compiled.invokeMany #[empty 1 3 5, empty 2 3 5, empty 3 3 0,
     ⟨⟨3, #[1, 2], #[3, 4, 5, 6]⟩, #v[1, 2]⟩]
@@ -431,17 +426,17 @@ private def checkRows (dir : System.FilePath) (mode : NativeCall.CompilerMode) (
   checkRejected compiled "cell-in-empty-row" (empty 4 3 5)
   checkRejected compiled "short-left-buffer" ⟨⟨0, #[1], #[1, 2, 3, 4]⟩, #v[1, 2]⟩
   checkRejected compiled "short-right-buffer" ⟨⟨0, #[], #[1]⟩, #v[0, 2]⟩
-  checkRejected compiled "shape-product-overflow" (empty 0 (USize.ofNat mode.maxIndex.val) 2)
+  checkRejected compiled "shape-product-overflow" (empty 0 (USize.ofNat runner.maxIndex.val) 2)
   return valid + widths.size
 
-def check (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) : IO Nat := do
-  checkMemoryIR mode
-  let root ← checkRoot dir mode config
-  let rows ← checkRows dir mode config
-  let matrix ← checkMatrix dir mode config
-  let fixed ← checkInline dir mode config
-  let ragged ← checkRagged dir mode config
-  let inPlace ← checkSquareInPlace dir mode config
-  return root + rows + matrix + fixed + ragged + inPlace + (← checkRetarget dir mode config)
+def check (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) : IO Nat := do
+  checkMemoryAssembly runner
+  let root ← checkRoot dir runner config
+  let rows ← checkRows dir runner config
+  let matrix ← checkMatrix dir runner config
+  let fixed ← checkInline dir runner config
+  let ragged ← checkRagged dir runner config
+  let inPlace ← checkSquareInPlace dir runner config
+  return root + rows + matrix + fixed + ragged + inPlace + (← checkRetarget dir runner config)
 
 end LeanGenTests.Memory

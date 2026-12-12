@@ -7,7 +7,7 @@ private def usableIdentifier (name : String) : Bool :=
   !name.isEmpty && name.front.isAlpha && name.toList.all (fun c => c.isAlphanum || c == '_') &&
     !name.startsWith "lean_gen_"
 
--- Hosted runtime symbols may be recognized by LLVM or resolved by the system linker.
+-- Hosted runtime symbols are resolved by the system linker.
 private def libraryNames : List String := [
   "abort", "abs", "aligned_alloc", "at_quick_exit", "atexit", "atof", "atoi", "atol", "atoll",
   "bsearch", "calloc", "div", "exit",

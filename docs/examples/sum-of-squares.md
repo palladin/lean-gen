@@ -36,7 +36,7 @@ Lean infers the value of `n` from the input array's type. The loop reads each
 element with an index of type `.fin n`. The backend argument `(C : Cde)`
 supplies the operations used by the `cde` block. In `C.Stm .closed .u64`,
 `.closed` means there are no enclosing local cells. The result type `.u64`
-denotes Lean `UInt64` and lowers to LLVM `i64`.
+denotes Lean `UInt64` and occupies one AArch64 word.
 [Object types](../../LeanGen/Cde/Ty.lean) · [Benchmark kernels](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean)
 
 ```lean
@@ -118,77 +118,125 @@ interpreter gives a nonterminating loop the mathematical denotation
 `.error .diverged`. Executing such a loop runs forever.
 [Semantic interpreter](../../LeanGen/Semantics.lean)
 
-## Compiling and evaluating the IR
+## Compiling and executing with Kraken
 
-The named kernel packages this loop with one read-only array parameter.
-`compileKernel` lowers it to a program containing a `Lean.IR` declaration and
-typed native primitives. `LLVM.Eval.execute` interprets that program.
-The general compiler theorem applies directly to the kernel.
-[Kernel](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean) ·
-[Compiler correctness](../../LeanGen/LLVM/KernelPreservation.lean)
+The [procedure](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean) binds one array.
+[KrakenCde](../../LeanGen/KrakenCde.lean) builds a Kraken program for that procedure.
+The [model runner](../../LeanGen/Kraken/Execute.lean) steps those instructions with a
+bounded execution budget. For this example, `x0` holds the length and `x1` points
+to the first array element. The result comes back in `x0`.
 
 ```lean
 def squares := Examples.Strymonas.Benchmarks.Kernel.sumOfSquaresProc 0
+def compiledSquares := KrakenCde.compileKernel "sum_squares_u64" squares
 
-def compiledSquares := LLVMCde.compileKernel "sum_squares_u64" squares
-
-example : LLVM.Preservation.KernelCorrect squares :=
-  LLVM.Preservation.kernel_correct squares
-
-def assembly : IO String := do
-  (← IO.ofExcept compiledSquares).toLLVM
+#eval show Except String UInt64 from do
+  let fs ← compiledSquares
+  let data := ([1, 2, 3] : List UInt64).flatMap UInt64.toBytes
+  let start := AArch64.machine { X0 := 3, X1 := 0x100 } (data.At 0x100)
+  let final ← fs.execute "sum_squares_u64" start 300
+  return final.regs.X0  -- 14
 ```
 
-On a 64-bit target, `%0` is the length and `%1` is the data pointer.
-The following function comes from the example bitcode after LLVM's `mem2reg`,
-`instcombine` and `simplifycfg` passes. The two `phi` instructions at `jp_1`
-carry the sum and the index. Both start at zero. Each iteration loads one
-element, adds its square, increments the index, and jumps back to `jp_1`.
-An empty array takes the exit on the first check.
+Kraken prints the following function on macOS. The stack holds the length at
+offset 0, the array address at 8, the running sum at 16 and the index at 24.
+The unsigned comparison branches to the exit when the index reaches the length.
+Shifting the index left by three multiplies it by the eight-byte element size.
+`madd` multiplies the element by itself and adds the zero register. The next
+`add` combines the product and the saved sum. The loop increments the index and
+jumps back to the comparison.
 
-```llvm
-define i64 @sum_squares_u64(i64 %0, ptr %1) #0 {
-entry:
-  br label %jp_1
-
-jp_1:
-  %.0 = phi i64 [ 0, %entry ], [ %6, %case_u8_default ]
-  %varx4.0 = phi i64 [ 0, %entry ], [ %7, %case_u8_default ]
-  %2 = icmp ult i64 %varx4.0, %0
-  %cond = icmp eq i1 %2, false
-  br i1 %cond, label %case_u8_Bool.false_0, label %case_u8_default
-
-case_u8_default:
-  %3 = getelementptr i64, ptr %1, i64 %varx4.0
-  %4 = load i64, ptr %3, align 8
-  %5 = mul i64 %4, %4
-  %6 = add i64 %.0, %5
-  %7 = add i64 %varx4.0, 1
-  br label %jp_1
-
-case_u8_Bool.false_0:
-  ret i64 %.0
-}
+```asm
+_sum_squares_u64:
+stp x29, x30, [sp, #-16]!
+add x29, sp, #0
+sub sp, sp, #80
+str x0, [sp]
+str x1, [sp, #8]
+add x10, sp, #16
+movz x9, #0, lsl #0
+str x9, [x10]
+movz x9, #0, lsl #0
+str x9, [sp, #24]
+.L_sum_squares_u64_0:
+ldr x9, [sp, #24]
+ldr x10, [sp]
+subs xzr, x9, x10
+b.cs .L_sum_squares_u64_1
+ldr x9, [sp, #8]
+ldr x10, [sp, #24]
+add x9, x9, x10, lsl #3
+str x9, [sp, #32]
+ldr x10, [sp, #32]
+ldr x9, [x10]
+str x9, [sp, #40]
+add x10, sp, #16
+ldr x9, [x10]
+str x9, [sp, #48]
+ldr x9, [sp, #40]
+ldr x10, [sp, #40]
+madd x9, x9, x10, xzr
+str x9, [sp, #56]
+ldr x9, [sp, #48]
+ldr x10, [sp, #56]
+add x9, x9, x10
+str x9, [sp, #64]
+add x10, sp, #16
+ldr x9, [sp, #64]
+str x9, [x10]
+ldr x9, [sp, #24]
+add x9, x9, #1
+str x9, [sp, #24]
+b .L_sum_squares_u64_0
+.L_sum_squares_u64_1:
+add x10, sp, #16
+ldr x9, [x10]
+str x9, [sp, #72]
+ldr x0, [sp, #72]
+add sp, x29, #0
+ldp x29, x30, [sp], #16
+ret
 ```
 
-The `mul i64` and `add i64` instructions wrap modulo `2^64`, matching
-`UInt64`. A successful IR execution returns the same decoded value as the
-source evaluator and restores the caller's memory. The theorem requires the
-target validator to accept the module and the input buffer to fit its
-address width. [Definition of agreement](../../LeanGen/LLVM/Correctness.lean)
+The [general compiler theorem](../../LeanGen/Kraken/KernelPreservation.lean)
+applies to this kernel. The [proof for this loop](../../LeanGen/Examples/Strymonas/Benchmarks/Kraken.lean)
+also establishes successful compilation and the exact stack requirement
+using Kraken’s unbounded execution semantics.
+
+```lean
+theorem sumOfSquares_kernel_correct :
+    ArrayKernelCorrect (Kernel.sumOfSquaresProc 0) "sum_squares_u64" 96
+```
+
+[ArrayKernelCorrect](../../LeanGen/Kraken/Correctness.lean) ties the instructions
+to the result of `compileKernel`. The caller provides a 16-byte aligned stack
+pointer, 96 bytes of stack space and a disjoint input array. The proof allows
+any initial contents of that stack space and any well-formed Kraken layout.
+
+At the loop header, the accumulator holds the sum for the prefix already
+processed. The comparison either exits or permits a load from the next index.
+Each iteration squares one element, adds it with `UInt64` wraparound and
+advances the index. Induction on the remaining length proves termination.
+On return, `x0` holds the same result as `Semantics.evalKernel`. The input,
+other caller memory, stack pointer and callee-saved registers are preserved.
+The corollary `sumOfSquares_machine_spec` connects this return value directly
+to `Spec.sumOfSquares`.
+
+The [model checks](../../LeanGenTests/Kraken.lean) also exercise concrete inputs.
+Assembly printing and native execution are tested separately.
 
 ## Testing the compiled kernel
 
 Plausible generates and shrinks lists of Lean inputs. The adapter converts each
 list to an array. The native runner passes its length and data pointer to the
-same `squares` procedure used in the theorem. `compiled.invokeMany` runs a batch.
+same `squares` procedure used in the model check. `compiled.invokeMany` runs a batch.
 Here the native result already has the spec's output type, so `Except.ok` passes the
 `UInt64` through for comparison with `Spec.sumOfSquares`.
 [Native invocation](../../LeanGen/Testing/NativeCall.lean) · [Differential testing](../../LeanGen/Testing/Differential.lean)
 
 ```lean
 def checkNative (dir : System.FilePath) : IO Bool := do
-  let compiled ← NativeCall.compileProc dir {name := "O2", flags := #["-O2"]} "sum_squares_u64" (squares LLVMCde.top)
+  let compiled ← NativeCall.compileProc dir (← NativeCall.runner) "sum_squares_u64" (squares KrakenCde.top)
   let test : Differential (List UInt64) UInt64 _ _ := {
     spec := Spec.sumOfSquares
     adapter := ⟨List.toArray, Except.ok⟩
@@ -200,13 +248,11 @@ def checkNative (dir : System.FilePath) : IO Bool := do
 ```
 
 The suite also exercises input and output adaptation with a `List Nat → Nat`
-spec. It tests the bitcode compiled by Clang at `-O0`, at `-O2`, and with address and undefined
-behavior sanitizers. After setting up the LLVM toolchain described in the README,
-run these commands from the repository root. [Test suite](../../LeanGenTests/Differential.lean)
+spec. On an AArch64 host, run the following from the repository root. [Test suite](../../LeanGenTests/Differential.lean)
 
 ```sh
 lake build
-lake exe lean-gen-demo  # writes build/example/kernel.bc
+lake exe lean-gen-demo  # writes build/example/kernel.s
 lake test
 lake test -- 42 160     # use seed 42 and 160 random samples per property
 ```

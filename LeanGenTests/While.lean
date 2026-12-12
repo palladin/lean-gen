@@ -1,4 +1,5 @@
-import LeanGen.LLVM.Eval
+import LeanGen.Kraken.Execute
+import LeanGen.Kraken.KernelPreservation
 import LeanGenTests.NativeCall
 import Std.Tactic.BVDecide
 
@@ -32,7 +33,8 @@ private def kernel (C : Cde) (x : C.Exp .closed .u8) : C.Stm .closed .u32 :=
   C.withLocal x fun i => C.seq (C.while_ (C.gt (C.dref i) (C.lit 0)) (C.addAssign i (C.lit 2)))
     (C.ret (C.u32 7))
 
-example : Semantics.execute (kernel Semantics.backend (Semantics.backend.lit 1)) = .error .diverged := by
+private theorem odd_diverges :
+    Semantics.execute (kernel Semantics.backend (Semantics.backend.lit 1)) = .error .diverged := by
   have h := stays_in_loop ((1 : UInt8), ()) (by rfl)
   with_unfolding_all
     change (Prod.fst <$> (do
@@ -42,6 +44,36 @@ example : Semantics.execute (kernel Semantics.backend (Semantics.backend.lit 1))
       pure (v, outer))) = _
   rw [h]
   rfl
+
+-- A failed check must reach abort. If it passes, the odd counter can step
+-- forever. Both observations are about the same compiled instructions.
+private def checkedCycle : CdeTop.Kernel [.base .u8] .u32 := .of fun C =>
+  C.argBase "x" fun x =>
+    C.procBody (kernel C (C.check (C.equal x (C.lit 0)) (C.lit 1)))
+
+example : ∃ fs, KrakenCde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
+    AArch64.Preservation.Agrees (ps := [.base .u8]) (k := .u32) "checked_cycle" fs
+      (fun x => .error (if x = 0 then .diverged else .outOfBounds)) := by
+  have source : Semantics.evalKernel checkedCycle =
+      fun x => .error (if x = 0 then .diverged else .outOfBounds) := by
+    funext x
+    change UInt8 at x
+    by_cases hx : x = 0
+    · subst x
+      exact odd_diverges
+    · rw [ite_eq_right hx]
+      have eq : (x == 0) = false := beq_eq_false_iff_ne.mpr hx
+      with_unfolding_all
+        change Semantics.execute (kernel Semantics.backend
+          (fun _ => if x == 0 then .ok 1 else .error .outOfBounds)) = _
+      rw [eq]
+      rfl
+  have success : (KrakenCde.compileKernel "checked_cycle" checkedCycle).isOk := by rfl'
+  cases h : KrakenCde.compileKernel "checked_cycle" checkedCycle with
+  | error msg => rw [h] at success; contradiction
+  | ok fs =>
+    rw [← source]
+    exact ⟨fs, rfl, AArch64.compileKernel_correct checkedCycle h⟩
 
 private def loopProc (C : CdeTop) : C.Proc [.base .u8] .u32 :=
   C.argBase "x" fun x => C.procBody (kernel C x)
@@ -92,28 +124,14 @@ private def ordered (C : CdeTop) (comparison : Bool) : C.Module (CdeTop.Ref C [.
 example (comparison : Bool) : ((Semantics.runModule (fun C => ordered C comparison)).map (·.symbol 1)) =
     .ok (.error .outOfBounds) := by cases comparison <;> rfl'
 
--- The step budget spans named calls. A source bounds failure reaches abort before the cycle.
-#guard (do
-  let p ← (LLVMCde.compileModule (ordered LLVMCde.top false)).toOption
-  return (LLVM.Eval.execute p `order_probe #[.word 1] 128).map Prod.fst) matches some (.error .aborted)
+-- One fuel budget covers all calls. Both comparisons and arithmetic evaluate left to right.
+#guard [false, true].all fun comparison => (do
+  let p ← KrakenCde.compileModule (ordered KrakenCde.top comparison)
+  p.execute "order_probe" (AArch64.machine { X0 := 1 }) 128) matches .error "aborted"
 
 #guard (do
-  let p ← (LLVMCde.compileModule (caller LLVMCde.top)).toOption
-  return (LLVM.Eval.execute p `ignore_cycle_result #[.word 1] 128).map Prod.fst) matches some (.error .outOfFuel)
-
-/-- Compile the IR for a second ABI and check the order of the two calls in its entry block. -/
-private def checkWindowsOrder : IO Unit := do
-  let clang ← NativeCall.clang
-  for comparison in [false, true] do
-    let p ← IO.ofExcept (LLVMCde.compileModule (ordered LLVMCde.top comparison))
-    let src ← p.toLLVM ⟨.w64, "x86_64-pc-windows-msvc"⟩
-    let out ← IO.Process.output {cmd := clang, args := #["-target", "x86_64-pc-windows-msvc",
-      "-O0", "-S", "-emit-llvm", "-x", "ir", "-", "-o", "-"]} (some src)
-    unless out.exitCode == 0 do throw (IO.userError out.stderr)
-    let entry := ((out.stdout.splitOn "@order_probe(").getLast! |>.splitOn "\n}").head!
-    let [before, after] := entry.splitOn "@first_arg(" | throw (IO.userError "Missing first operand")
-    unless !before.contains "@second_arg(" && after.contains "@second_arg(" do
-      throw (IO.userError s!"Incorrect operand order in Windows x64 output:\n{entry}")
+  let p ← KrakenCde.compileModule (caller KrakenCde.top)
+  p.execute "ignore_cycle_result" (AArch64.machine { X0 := 1 }) 128) matches .error "out of fuel"
 
 /-- The guard rereads a mutable counter. Skipped operands and branches would fault. -/
 private def guardedCalls (C : CdeTop) : C.Module (CdeTop.Ref C [.base .u32] .u32) := do
@@ -143,29 +161,28 @@ private def checkCycle {α : Type} (compiled : NativeCall.Compiled α UInt32)
   IO.FS.removeFile request
   return even.size + 1
 
-def check (dir : System.FilePath) (mode : NativeCall.CompilerMode) : IO Nat := do
-  let direct ← NativeCall.compileProc dir mode "byte_cycle" (loopProc LLVMCde.top)
-  let indirect ← NativeCall.compileModule dir mode (caller LLVMCde.top)
+def check (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
+  let direct ← NativeCall.compileProc dir runner "byte_cycle" (loopProc KrakenCde.top)
+  let indirect ← NativeCall.compileModule dir runner (caller KrakenCde.top)
   let scalar c := checkCycle c #[0, 2, 254] 1
   let mut count := (← scalar direct 7) + (← scalar indirect 17)
   for comparison in [false, true] do
-    let target ← NativeCall.compileModule dir mode (ordered LLVMCde.top comparison)
+    let target ← NativeCall.compileModule dir runner (ordered KrakenCde.top comparison)
     unless (← target.invokeMany #[0]) == #[10] do throw (IO.userError "Incorrect ordered call result")
     checkRejected target "left-fault-before-right-loop" 1
     count := count + 2
-  if mode.name == "O2" then checkWindowsOrder
-  let guarded ← NativeCall.compileModule dir mode (guardedCalls LLVMCde.top)
+  let guarded ← NativeCall.compileModule dir runner (guardedCalls KrakenCde.top)
   let inputs := #[0, 1, 2, 3, 10, 0xffffffff]
   unless (← guarded.invokeMany inputs) == inputs.map (min · 3) do
     throw (IO.userError "Incorrect condition evaluation in guarded_calls")
   count := count + inputs.size
   for element in [false, true] do
-    let store ← NativeCall.compileModule dir mode (checkedStore LLVMCde.top element)
+    let store ← NativeCall.compileModule dir runner (checkedStore KrakenCde.top element)
     unless (← store.invokeMany #[0]) == #[7] do throw (IO.userError "Incorrect value in checked store")
     checkRejected store "store-destination-before-value" 1
     count := count + 2
   for useFin in [false, true] do
-    let compiled ← NativeCall.compileModule dir mode (countedCaller LLVMCde.top useFin)
+    let compiled ← NativeCall.compileModule dir runner (countedCaller KrakenCde.top useFin)
     count := count + (← checkCycle compiled #[#[], #[2], #[0, 254]] #[1] 17)
   return count
 

@@ -1,6 +1,6 @@
 import LeanGen.Cde.Scalar
 
-/-! Scalar representation lemmas for the source evaluator and the raw LLVM ABI. -/
+/-! Scalar representation lemmas for the source evaluator and the raw AArch64 ABI. -/
 
 set_option autoImplicit false
 
@@ -135,7 +135,7 @@ private theorem unpack_normalize (spec : Format) (b : BitVec spec.numBits)
     exact nan
   · rw [pack_unpack spec b ⟨fun e m => (invalid ⟨e, m⟩).elim⟩]
 
-/-- LLVM sign-bit negation decodes to Lean negation for every binary32 bit pattern. -/
+/-- AArch64 sign-bit negation decodes to Lean negation for every binary32 bit pattern. -/
 theorem ofBits_neg_f32 (v : UInt32) : Float32.ofBits (v ^^^ 0x80000000) = -(Float32.ofBits v) := by
   apply congrArg Float32.ofModel
   apply congrArg Float32.Model.pack
@@ -145,7 +145,7 @@ theorem ofBits_neg_f32 (v : UInt32) : Float32.ofBits (v ^^^ 0x80000000) = -(Floa
   rw [unpack_normalize _ _ (by rfl)]
   exact flip32 _
 
-/-- LLVM sign-bit negation decodes to Lean negation for every binary64 bit pattern. -/
+/-- AArch64 sign-bit negation decodes to Lean negation for every binary64 bit pattern. -/
 theorem ofBits_neg_f64 (v : UInt64) : Float.ofBits (v ^^^ 0x8000000000000000) = -(Float.ofBits v) := by
   apply congrArg Float.ofModel
   apply congrArg Float.Model.pack

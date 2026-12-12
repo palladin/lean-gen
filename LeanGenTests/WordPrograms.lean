@@ -82,29 +82,29 @@ private instance : Plausible.Shrinkable Case := ⟨fun c =>
   c.bound.shrink.map (fun e => {c with bound := e}) ++ c.body.shrink.map (fun e => {c with body := e}) ++
   (Plausible.Shrinkable.shrink (c.x, c.y)).map (fun (x, y) => {c with x, y})⟩
 
-private def Case.kernel (c : Case) (xs : LLVMCde.ArrayArg 0 .u8) : LLVMCde.Stm .closed .u8 :=
-  let C := LLVMCde.backend
+private def Case.kernel (c : Case) (xs : KrakenCde.ArrayArg 0 .u8) : KrakenCde.Stm .closed .u8 :=
+  let C := KrakenCde.backend
   let x := C.getAtIndex xs (C.index 0)
   let y := C.getAtIndex xs (C.index 1)
   C.letL (c.bound.emit C x y) fun z => C.ret (c.body.emit C z y)
 
-private def runBatch (dir : System.FilePath) (mode : NativeCall.CompilerMode) (cases : Array Case) :
+private def runBatch (dir : System.FilePath) (runner : NativeCall.Runner) (cases : Array Case) :
     IO (Array UInt8) := do
   let kernels := cases.zipIdx.map fun (c, i) => (s!"word_{i}", c.kernel)
-  let compiled ← NativeCall.compileArray dir mode .u8 .u8 kernels
+  let compiled ← NativeCall.compileArray dir runner .u8 .u8 kernels
   compiled.invokeMany (cases.zipIdx.map fun (c, i) => ⟨i, #[c.x, c.y]⟩)
 
 /-- Isolate a failing compile or run before shrinking, so the diagnostic always
 belongs to the particular expression reported. Successful suites compile in one batch. -/
-private def observations (dir : System.FilePath) (mode : NativeCall.CompilerMode) (cases : Array Case) :
+private def observations (dir : System.FilePath) (runner : NativeCall.Runner) (cases : Array Case) :
     IO (Array (Except String UInt8)) := do
   if cases.isEmpty then return #[]
-  try return (← runBatch dir mode cases).map .ok
+  try return (← runBatch dir runner cases).map .ok
   catch batchError =>
     if cases.size == 1 then return #[.error (toString batchError)]
     cases.mapM fun c => do
       try
-        let result ← runBatch dir mode #[c]
+        let result ← runBatch dir runner #[c]
         return .ok result[0]!
       catch err => return .error (toString err)
 
@@ -120,9 +120,9 @@ private def destinations (C : Cde) : Array (String × C.Stm .closed .u8) := Id.r
     ("array_byte", C.newArray (.array fun _ : Fin 1 => .value negOne) fun p =>
       C.ret (C.arrayGet' (C.load p) (C.fin (0 : Fin 1))))]
 
-private def checkPredicates (dir : System.FilePath) (mode : NativeCall.CompilerMode) : IO Nat := do
-  let C := LLVMCde.backend
-  let pred (which : Nat) (xs : LLVMCde.ArrayArg 0 .u8) :=
+private def checkPredicates (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
+  let C := KrakenCde.backend
+  let pred (which : Nat) (xs : KrakenCde.ArrayArg 0 .u8) :=
     let x := C.getAtIndex xs (C.index 0)
     let invalid := C.equal (C.getAtIndex xs (C.arrayLen xs)) (C.lit 0)
     let disjoint := C.and (C.lt x (C.lit 1)) (C.gt x (C.lit 7))
@@ -131,28 +131,28 @@ private def checkPredicates (dir : System.FilePath) (mode : NativeCall.CompilerM
       | 1 => C.or (C.equal x x) invalid
       | _ => C.or disjoint invalid
     C.ret (C.cond p (C.lit (k := .u8) 1) (C.lit 0))
-  let stored := (destinations C).map fun (name, body) => (name, fun _ : LLVMCde.ArrayArg 0 .u8 => body)
-  let compiled ← NativeCall.compileArray dir mode .u8 .u8 <|
+  let stored := (destinations C).map fun (name, body) => (name, fun _ : KrakenCde.ArrayArg 0 .u8 => body)
+  let compiled ← NativeCall.compileArray dir runner .u8 .u8 <|
     #[("disjoint", pred 0), ("short_or", pred 1), ("demand_right", pred 2)] ++ stored
   let bytes := (Array.range 256).map Nat.toUInt8
   let args := (bytes.map fun x => NativeCall.ArrayArgs.ofList 0 [x]) ++ (bytes.map fun x => .ofList 1 [x]) ++
     (stored.zipIdx.map fun (_, i) => .ofList (i + 3) [])
   let expected := (bytes.map fun x => if x < 1 && x > 7 then (1 : UInt8) else 0) ++
     Array.replicate bytes.size 1 ++ Array.replicate stored.size (-(1 : UInt8))
-  unless (← compiled.invokeMany args) == expected do throw (IO.userError s!"Byte regression ({mode.name})")
+  unless (← compiled.invokeMany args) == expected do throw (IO.userError s!"Byte regression ({runner.name})")
   checkRejected compiled "demanded-right-operand" (.ofList 2 [3])
   return args.size
 
-def check (dir : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration) : IO Nat := do
-  let fixed ← checkPredicates dir mode
+def check (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) : IO Nat := do
+  let fixed ← checkPredicates dir runner
   let property : Differential Case UInt8 Case (Except String UInt8) := {
     spec := fun c => c.body.eval (c.bound.eval c.x c.y) c.y
     adapter := ⟨id, id⟩
-    invokeMany := observations dir mode }
+    invokeMany := observations dir runner }
   let report ← property.run config #[⟨.neg (.literal 1), .x, 0, 0⟩,
     ⟨.binary .sub .x .y, .binary .lt .x .y, 0, 255⟩]
   if let some fail := report.failure then
-    throw (IO.userError s!"Generated word kernel ({mode.name}, seed {config.seed}, {report.shrinks} shrinks)\n{repr fail}")
+    throw (IO.userError s!"Generated word kernel ({runner.name}, seed {config.seed}, {report.shrinks} shrinks)\n{repr fail}")
   return fixed + report.checked
 
 end LeanGenTests.WordPrograms

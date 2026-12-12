@@ -73,7 +73,7 @@ theorem linkedAt_of_index {ps : List CdeTop.Param} {r : Cde.Scalar} {defs : Defi
     linkedAt defs slot name = .ok f := by simp [linkedAt,atSlot,pure,Except.pure]
 
 /-- Array parameters consume dimension slots in declaration order. Scalar parameters
-preserve the current slot for the next array, as in the LLVM procedure lowering. -/
+preserve the current slot for the next array, as in the AArch64 procedure lowering. -/
 private abbrev target (env : Cde.Dim.Env) : CdeTop where
   toCde := backendWith env
   Proc := fun ps r => Nat → Proc r ps

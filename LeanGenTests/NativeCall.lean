@@ -12,14 +12,14 @@ open scoped LeanGen.Cde
 
 def checkReport {Input Output Args Result : Type} [Repr Input] [Repr Output]
     (name : String) (compiled : Compiled Args Result)
-    (mode : NativeCall.CompilerMode) (config : Configuration)
+    (runner : NativeCall.Runner) (config : Configuration)
     (test : Differential Input Output Args Result)
     (report : Report Input Output) : IO Nat := do
   if let some failure := report.failure then
     let request := compiled.executable.withFileName "failure.txt"
     #[failure.input |> test.adapter.lower] |> compiled.encodeRequest |> IO.FS.writeFile request
     IO.FS.writeFile (compiled.executable.withFileName "failure-details.txt")
-      s!"kernel={name}, seed={config.seed}, samples={config.numTests}, mode={mode.name}\n{repr failure}\n"
+      s!"kernel={name}, seed={config.seed}, samples={config.numTests}, runner={runner.name}\n{repr failure}\n"
     throw (IO.userError (s!"{name} disagrees with the Lean spec after {report.shrinks} shrinks" ++
       s!"\n{repr failure}\nExecutable: {compiled.executable}\nRequest: {request}"))
   return report.checked
@@ -157,18 +157,18 @@ private def checkReplay (compiled : Compiled (ArrayArgs UInt32) UInt32) : IO Uni
   -- Both failures were deliberate. Remove their requests after verifying the diagnostic.
   files.forM IO.FS.removeFile
 
-/-- Recompile in the same directory and mode, then exercise both handles. -/
-def checkNativeCall (directory : System.FilePath) (mode : NativeCall.CompilerMode)
+/-- Recompile with the same runner in the same directory, then exercise both handles. -/
+def checkNativeCall (directory : System.FilePath) (runner : NativeCall.Runner)
     (squares : Compiled (ArrayArgs UInt32) UInt32) : IO Unit := do
-  let C := LLVMCde.backend
+  let C := KrakenCde.backend
   let xs : List UInt32 := [2, 3]
-  let limit := mode.maxIndex
+  let limit := runner.maxIndex
   let high := lastIteration C (limit.val / 2 + 1) (by
     have := limit.isLt
     have := USize.le_size
     omega)
   let last := lastIteration C limit.val limit.isLt
-  let cases : Array (String × (LLVMCde.ArrayArg 0 .u32 → C.Stm .closed .u32) × UInt32) := #[
+  let cases : Array (String × (KrakenCde.ArrayArg 0 .u32 → C.Stm .closed .u32) × UInt32) := #[
     ("sum", Examples.Strymonas.Benchmarks.Kernel.sum C, xs.sum),
     ("count", count C, UInt32.ofNat xs.length),
     ("constant", fun _ => C.ret (C.u32 42), 42), ("write_only", fun _ => writeOnly C, 42),
@@ -176,9 +176,9 @@ def checkNativeCall (directory : System.FilePath) (mode : NativeCall.CompilerMod
     ("nested", fun _ => Tests.nested C, 10), ("high_bit", fun _ => high, 1), ("max_index", fun _ => last, 1),
     ("index_boundaries", indexBoundaries C limit, 9), ("word_arithmetic", fun _ => wordArithmetic C, 63),
     ("bound_snapshot", boundSnapshot C, UInt32.ofNat xs.length)]
-  let rejected := (rejectedSizes C limit).map fun (name, body) => (name, fun _ : LLVMCde.ArrayArg 0 .u32 => body)
+  let rejected := (rejectedSizes C limit).map fun (name, body) => (name, fun _ : KrakenCde.ArrayArg 0 .u32 => body)
   let kernels := cases |>.map fun (name, body, _) => (name, body)
-  let fixtures ← NativeCall.compileArray directory mode .u32 .u32 (kernels ++ rejected)
+  let fixtures ← NativeCall.compileArray directory runner .u32 .u32 (kernels ++ rejected)
   let args := ArrayArgs.ofList 0 xs
   let first ← #[args] |> squares.invokeMany |> IO.asTask
   let actual ← Array.range cases.size
@@ -186,7 +186,7 @@ def checkNativeCall (directory : System.FilePath) (mode : NativeCall.CompilerMod
     |> fixtures.invokeMany
   for ((name, _, expected), value) in cases |>.zip actual do
     unless value == expected do
-      throw (IO.userError s!"{name} ({mode.name}) returned {value}, expected {expected}")
+      throw (IO.userError s!"{name} ({runner.name}) returned {value}, expected {expected}")
   for ((name, _), i) in rejected.zipIdx do
     checkRejected fixtures name (.ofList (cases.size + i) [])
   for (name, body) in rejectedSizes Semantics.backend limit do

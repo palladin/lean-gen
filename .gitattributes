@@ -4,7 +4,7 @@
 *.json text eol=lf
 *.md text eol=lf
 *.py text eol=lf
-*.ll text eol=lf
+*.s text eol=lf
 lean-toolchain text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf

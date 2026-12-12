@@ -163,7 +163,7 @@ namespace Cde
 
 variable {σ : Cde.Region} {t u : Ty}
 
-/-- Embed an index literal that fits the generator's `USize`. The LLVM emitter also checks the target width. -/
+/-- Embed an index literal that fits the generator's `USize`. The native backend also checks the target width. -/
 abbrev index (C : Cde) {σ : Cde.Region} (n : Nat) (fits : n < USize.size := by
     first | assumption | exact Nat.lt_of_lt_of_le (by decide) USize.le_size) : C.Exp σ .index :=
   let value : Fin USize.size := ⟨n, fits⟩

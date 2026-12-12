@@ -1,6 +1,8 @@
 import LeanGen.Cde.Notation
-import LeanGen.LLVM.KernelPreservation
-import LeanGen.LLVM.ModulePreservation
-import LeanGen.LLVM.Preservation
-import LeanGen.LLVM.WordPreservation
+import LeanGen.Cde.ScalarRepresentation
+import LeanGen.Cde.Uniform
+import LeanGen.Semantics.ModuleReplay
+import LeanGen.Kraken.Execute
+import LeanGen.Kraken.LeafCorrectness
+import LeanGen.Kraken.KernelPreservation
 import LeanGen.Examples

@@ -52,7 +52,7 @@ mutual
   /-- Object types. A pointer records the lexical region in which its address is valid. -/
   inductive Ty where
     | scalar (kind : Scalar)
-    /-- A length or cursor, represented by `Nat` in the semantics and a target-width integer in LLVM. -/
+    /-- A length or cursor, represented by `Nat` in the semantics and a 64-bit word on AArch64. -/
     | index
     | bool
     | unit

@@ -1,4 +1,4 @@
-import LeanGenTests.LLVM
+import LeanGenTests.Kraken
 import LeanGen.Testing.Differential
 import LeanGenTests.Scalars
 import LeanGenTests.Memory
@@ -64,14 +64,14 @@ def naturalProperty (compiled : Compiled (ArrayArgs UInt32) UInt32) :
     liftResult := fun raw => raw |>.toNat |> Except.ok }
   invokeMany := compiled.invokeMany
 
-private def checkNaturalAdapter (compiled : Compiled (ArrayArgs UInt32) UInt32) (mode : NativeCall.CompilerMode)
+private def checkNaturalAdapter (compiled : Compiled (ArrayArgs UInt32) UInt32) (runner : NativeCall.Runner)
     (config : Configuration) : IO Nat := do
   let _ : Plausible.Arbitrary (List Nat) := ⟨naturalInputGenerator⟩
   let test := naturalProperty compiled
   let report ← test.run config
     #[[], [0], [1, 2, 3, 4], [UInt32.size, UInt32.size + 1, UInt32.size + 2],
       [2 * UInt32.size + 4, 3 * UInt32.size + 6]]
-  checkReport "sum_squares (Nat adapter)" compiled mode config test report
+  checkReport "sum_squares (Nat adapter)" compiled runner config test report
 
 /-- Exercise the IO comparator and Plausible shrinking against a compiled kernel using
 a deliberately false spec. An always-off-by-one oracle must fail even on []. -/
@@ -119,19 +119,19 @@ def pairProperty {α : Type} (compiled : Compiled (NativeCall.PairArgs α) UInt3
   adapter := { lower := NativeCall.PairArgs.ofLists index, liftResult := .ok }
   invokeMany := compiled.invokeMany
 
-private def checkPairs (directory : System.FilePath) (mode : NativeCall.CompilerMode) (config : Configuration)
+private def checkPairs (directory : System.FilePath) (runner : NativeCall.Runner) (config : Configuration)
     (element : Cde.Scalar) [Repr element.denote] [Plausible.Shrinkable element.denote]
     (generator : Plausible.Gen (List element.denote)) (examples : Array (PairExample (.scalar element)))
     (inputs : Array (List element.denote × List element.denote)) : IO Nat := do
   let _ : Plausible.Arbitrary (List element.denote × List element.denote) :=
     ⟨do return (← generator, ← generator)⟩
-  let compiled ← examples |>.map (fun e => (e.name, e.program LLVMCde.backend))
-    |> NativeCall.compileArrays directory mode element element .u32
+  let compiled ← examples |>.map (fun e => (e.name, e.program KrakenCde.backend))
+    |> NativeCall.compileArrays directory runner element element .u32
   let mut count := 0
   for (e, i) in examples.zipIdx do
     let test := pairProperty compiled i e.spec
     let report ← test.run config inputs
-    count := count + (← checkReport e.name compiled mode config test report)
+    count := count + (← checkReport e.name compiled runner config test report)
   return count
 
 /-- Exercise the same take kernels with budgets that end before or inside the second row. -/
@@ -165,46 +165,38 @@ private def firstAvailable : PairExample .u32 where
 
 def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
   let directory : System.FilePath := (← IO.getEnv "LEAN_GEN_TEST_DIR").getD "build/differential"
-  LLVM.checkExecutable
+  let runner ← NativeCall.runner
+  KrakenModel.checkExecutable
   let _ : Plausible.Arbitrary (List UInt32) := ⟨inputGenerator⟩
-  let mut modes := NativeCall.compilerModes
-  if (← IO.getEnv "LEAN_GEN_TEST_I386") == some "1" then
-    modes := #[]
-    for level in ["O0", "O2"] do
-      modes := modes.push {
-        name := s!"i386-{level}"
-        flags := #["-" ++ level, "-m32", "-msse2", "-mfpmath=sse"]
-        target := ⟨.w32, "i386-unknown-linux-gnu"⟩ }
-  for mode in modes do
-    let compiled ← arrayExamples |>.map (fun e => (e.name, e.program))
-      |> NativeCall.compileArray directory mode .u32 .u32
-    checkNativeCall directory mode compiled
-    checkFailureDetection compiled
-    let config : Configuration := { seed, numTests }
-    let mut count := 0
-    for (sample, i) in arrayExamples |>.zipIdx do
-      let test := arrayProperty compiled i sample.spec
-      let checked ← (← test.run config boundaryInputs)
-        |> checkReport sample.name compiled mode config test
-      count := count + checked
-    let closedConfig := { config with numTests := 0 }
-    for sample in closedExamples do
-      let entry ← NativeCall.compileProc directory mode sample.name (sample.program LLVMCde.top)
-      let test : Differential Unit UInt32 Unit UInt32 := {
-        spec := sample.spec
-        adapter := { lower := id, liftResult := .ok }
-        invokeMany := entry.invokeMany }
-      let report ← test.run closedConfig #[()]
-      checkReport sample.name entry mode closedConfig test report |> discard
-    let words ← checkPairs directory mode config .u32 inputGenerator
-      (wordPairs ++ takeFixtures ++ #[bitwiseAndFixture, firstAvailable]) wordPairInputs
-    let bytes ← checkPairs directory mode config .u8 (Plausible.Gen.listOf byte) bytePairs bytePairInputs
-    let naturalChecked ← checkNaturalAdapter compiled mode { config with seed := seed + 1 }
-    let scalarChecked ← checkScalars directory mode config
-    let memoryChecked ← Memory.check directory mode config
-    let proceduresChecked ← Procedures.check directory mode config
-    IO.println (s!"{mode.name}: {count} unary + {words} word-pair + {bytes} byte-pair + {closedExamples.size} closed + " ++
-      s!"{naturalChecked} Nat adapter + {scalarChecked} typed scalar + {memoryChecked} memory + " ++
-      s!"{proceduresChecked} procedure checks passed (LLVM kernels vs Lean specs, Plausible seed {seed})")
+  let compiled ← arrayExamples |>.map (fun e => (e.name, e.program))
+    |> NativeCall.compileArray directory runner .u32 .u32
+  checkNativeCall directory runner compiled
+  checkFailureDetection compiled
+  let config : Configuration := { seed, numTests }
+  let mut count := 0
+  for (sample, i) in arrayExamples |>.zipIdx do
+    let test := arrayProperty compiled i sample.spec
+    let checked ← (← test.run config boundaryInputs)
+      |> checkReport sample.name compiled runner config test
+    count := count + checked
+  let closedConfig := { config with numTests := 0 }
+  for sample in closedExamples do
+    let entry ← NativeCall.compileProc directory runner sample.name (sample.program KrakenCde.top)
+    let test : Differential Unit UInt32 Unit UInt32 := {
+      spec := sample.spec
+      adapter := { lower := id, liftResult := .ok }
+      invokeMany := entry.invokeMany }
+    let report ← test.run closedConfig #[()]
+    checkReport sample.name entry runner closedConfig test report |> discard
+  let words ← checkPairs directory runner config .u32 inputGenerator
+    (wordPairs ++ takeFixtures ++ #[bitwiseAndFixture, firstAvailable]) wordPairInputs
+  let bytes ← checkPairs directory runner config .u8 (Plausible.Gen.listOf byte) bytePairs bytePairInputs
+  let naturalChecked ← checkNaturalAdapter compiled runner { config with seed := seed + 1 }
+  let scalarChecked ← checkScalars directory runner config
+  let memoryChecked ← Memory.check directory runner config
+  let proceduresChecked ← Procedures.check directory runner config
+  IO.println (s!"{runner.name}: {count} unary + {words} word-pair + {bytes} byte-pair + {closedExamples.size} closed + " ++
+    s!"{naturalChecked} Nat adapter + {scalarChecked} typed scalar + {memoryChecked} memory + " ++
+    s!"{proceduresChecked} procedure checks passed (Kraken kernels vs Lean specs, Plausible seed {seed})")
 
 end LeanGenTests

@@ -40,14 +40,16 @@ def sumLevels (C : Cde) {n m}
 ```
 
 `Cde` supports signed and unsigned 8-, 16-, 32-, and 64-bit integers,
-Lean `Float32` (LLVM `float`), and Lean `Float` (LLVM `double`). For multiplication,
+Lean `Float32`, and Lean `Float`. For multiplication,
 Lean selects the `Cde.Num` operations that the backend supplies for the operands'
 type. Fixed-width integer arithmetic wraps at its declared width.
 
 Float-to-integer conversion truncates toward zero, clamps to the destination
 range, and maps NaN to zero. Floating-point kernels target IEEE binary32 and
-binary64. The LLVM backend emits each operation at its declared precision with no
-fast-math flags. [Scalar operations](../../LeanGen/Cde/Scalar.lean)
+binary64. The pinned Kraken model lacks floating-point instructions. Generated code
+passes raw bits to [Lean helpers](../../LeanGen/Kraken/Runtime.lean) for arithmetic,
+comparison and conversion. The kernel and the spec share the scalar conversion
+implementation, so the differential test checks how those conversions are called. [Scalar operations](../../LeanGen/Cde/Scalar.lean)
 
 ## Proof and native test
 

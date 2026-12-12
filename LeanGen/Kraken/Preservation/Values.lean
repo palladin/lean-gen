@@ -1,0 +1,200 @@
+import LeanGen.Kraken.Preservation.Kernel
+
+/-! A typed representation of live source values. Pointers carry paths
+through lexical locals and subscripts. Array values can denote caller
+storage or the current contents of a local array. -/
+
+set_option autoImplicit false
+namespace LeanGen.AArch64
+namespace Preservation
+
+open Cde (Region Ty Dim)
+open CdeTop.Operations (Derives)
+open KrakenCde (kernelOperations operand expressionAction statementAction resultAction)
+
+/-- Number of consecutive leaf cells occupied by one value, before conversion to bytes. -/
+def cellCount (env : Dim.Env) : Ty → Nat
+  | .array n t => n.eval env * cellCount env t
+  | _ => 1
+
+/-- The compiler's multiplication of nested dimensions yields the semantic row stride. -/
+theorem fold_arrayDimensions (env : Dim.Env) (t : Ty) (start : Nat) :
+    (arrayDimensions t).foldl (fun acc n => acc * n.eval env) start = start * cellCount env t := by
+  induction t using cellCount.induct generalizing start with
+  | case1 n t ih =>
+    simpa only [arrayDimensions, cellCount, List.foldl_cons, Nat.mul_assoc] using ih (start * n.eval env)
+  | case2 t notArray => cases t <;> first | exact (notArray _ _ rfl).elim | exact (Nat.mul_one start).symm
+
+/-- A source lvalue can only denote a local, an enclosing local, or an element of an array lvalue. -/
+inductive LocationPath (env : Dim.Env) : Region → Ty → Type where
+  | here {r t} : LocationPath env (.local t r) t
+  | outer {r t cell} : LocationPath env r t → LocationPath env (.local cell r) t
+  | element {r n t} : LocationPath env r (.array n t) → Fin (n.eval env) → LocationPath env r t
+
+/-- The typed getter and setter interpreted by the source evaluator. -/
+def LocationPath.location {env : Dim.Env} {r : Region} {t : Ty} :
+    LocationPath env r t → Cde.Location (r.denoteIn env) (t.denoteIn env)
+  | .here => .fst
+  | .outer loc => Semantics.Location.weaken loc.location
+  | .element base i => Semantics.elementLocation base.location i
+
+/-- Stack slots are numbered from the outside so entering a nested local preserves outer addresses. -/
+def depth : Region → Nat
+  | .root | .closed => 0
+  | .local _ parent => depth parent + 1
+
+/-- A local allocation starts at a byte offset. Its subscript counts leaf cells. -/
+structure CellAddress where
+  allocation : Nat
+  index : Nat
+
+/-- Resolve an lvalue using the frame's assignment of lexical slots to physical allocations. -/
+def LocationPath.address {env : Dim.Env} (slots : Nat → Nat) {r : Region} {t : Ty} :
+    LocationPath env r t → CellAddress
+  | @LocationPath.here _ parent _ => ⟨slots (depth parent), 0⟩
+  | .outer loc => loc.address slots
+  | .element base i => let a := base.address slots; { a with index := a.index + i.val * cellCount env t }
+
+/-- Weaken a path through arbitrarily many enclosing locals, as required by a borrow. -/
+def LocationPath.lift {env : Dim.Env} {r outer : Region} {t : Ty} (p : LocationPath env r t) :
+    Cde.Suffix r outer → LocationPath env outer t
+  | .here => p
+  | .under h => .outer (p.lift h)
+
+theorem LocationPath.lift_location {env : Dim.Env} {r outer : Region} {t : Ty} (p : LocationPath env r t)
+    (scope : Cde.Suffix r outer) :
+    (p.lift scope).location = scope.location (types := .ofEnv env) p.location := by
+  induction scope with
+  | here => rfl
+  | under parent ih => exact congrArg Semantics.Location.weaken ih
+
+theorem LocationPath.lift_address {env : Dim.Env} {r outer : Region} {t : Ty} (p : LocationPath env r t)
+    (scope : Cde.Suffix r outer) (slots : Nat → Nat) : (p.lift scope).address slots = p.address slots := by
+  induction scope with
+  | here => rfl
+  | under parent ih => exact ih
+
+/-- The linked code and call frame stay fixed throughout a kernel.
+A binder extends the placement of lexical slots and the set of writable words. -/
+structure World where
+  image : Image
+  origin : Nat
+  c : Activation
+  args : List Actual
+  extra : Nat
+  rest : DataMem
+  runtime : RuntimeLinked image extra
+  outside : c.caller = Preservation.outside c.initial (Build.frameBytes c.final + 16) extra rest args
+  passed : Passed c.initial.regs 0 args
+  slots : Nat → Nat
+  mutableWord : Nat → Prop
+  level : Nat
+
+/-- Identify a buffer by its declared argument and actual address register. -/
+inductive InputBuffer (r : Reg64s) (k : Cde.Scalar) (xs : Array k.denote) (addr : UInt64) :
+    Nat → List Actual → Prop
+  | here {i as} : addr = arg r (i+1) → InputBuffer r k xs addr i (.array k xs :: as)
+  | base {i as k' x} : InputBuffer r k xs addr (i+1) as →
+      InputBuffer r k xs addr i (.scalar k' x :: as)
+  | buffer {i as k' ys} : InputBuffer r k xs addr (i+2) as →
+      InputBuffer r k xs addr i (.array k' ys :: as)
+
+def extent (env : Dim.Env) (t : Ty) := cellCount env t * (leafType t).bytes
+
+/-- Representation independent of the current contents of mutable locals.
+Only read-only array arguments can be captured directly by a binder. -/
+def Raw (env : Dim.Env) (g : World) : (t : Ty) → t.denoteIn env → UInt64 → Prop
+  | .unit, _, _ => False
+  | .scalar k, x, v => Admissible (.scalar k) v ∧ Runtime.decode k v = x
+  | .bool, b, v => v = if b then 1 else 0
+  | .index, i, v => v.toNat = i
+  | .fin _, i, v => v.toNat = i.val
+  | .ptr t r, loc, v =>
+    Cde.IsBase t ∧ depth r ≤ g.level ∧ ∃ p : LocationPath env r t, loc = p.location ∧
+      ∀ slots, (∀ i, i < g.level → slots i = g.slots i) →
+        let a := p.address slots
+        v = g.c.sp + (a.allocation + a.index * (leafType t).bytes).toUInt64
+  | .array _ (.scalar k), xs, v => InputBuffer g.c.initial.regs k xs.toArray v 0 g.args
+  | .array _ _, _, _ => False
+
+/-- Packed local cells are little-endian. The supported byte widths divide
+eight, so no leaf value straddles two stack words. -/
+def localBytes (w : Words) (off width : Nat) : List UInt8 :=
+  ((w (off/8)).toBytes.drop (off%8)).take width
+
+def storeValue (width : Nat) (v : UInt64) := (v.toBitVec.setWidth (8*width)).toInt
+
+def Encoded (w : Words) (off width : Nat) (v : UInt64) : Prop :=
+  localBytes w off width = Int.toBytes width (storeValue width v)
+
+/-- A local is a tree of consecutive leaf values. Each leaf occupies its
+native number of little-endian bytes inside a frame word. -/
+def Stored (env : Dim.Env) (g : World) (w : Words) :
+    (t : Ty) → t.denoteIn env → Nat → Prop
+  | .array n t, xs, off =>
+    ∀ i : Fin (n.eval env), Stored env g w t xs[i] (off + i.val * extent env t)
+  | t, x, off => ∃ v, Raw env g t x v ∧ Encoded w off (nativeType t).bytes v
+
+def Contents (env : Dim.Env) (g : World) (w : Words) :
+    (t : Ty) → t.denoteIn env → UInt64 → Prop
+  | .array n t, xs, v => Raw env g (.array n t) xs v ∨
+    ∃ off, v = g.c.sp + off.toUInt64 ∧ off % (leafType t).bytes = 0 ∧
+      off + extent env (.array n t) ≤ g.c.capacity * 8 ∧
+      (∀ i, i < extent env (.array n t) → g.mutableWord ((off+i)/8)) ∧
+      Cde.IsBase t ∧ Stored env g w (.array n t) xs off
+  | t, x, v => Raw env g t x v
+
+def highWater (env : Dim.Env) (g : World) : Region → Nat
+  | .closed | .root => 0
+  | .local t parent => g.slots (depth parent) + extent env t
+
+/-- Each lexical scope owns a nonempty, disjoint allocation above its parent. -/
+def Active (env : Dim.Env) (g : World) (w : Words) :
+    (σ : Region) → σ.denoteIn env → Prop
+  | .closed, _ => True
+  | .root, _ => False
+  | .local t parent, st =>
+    let off := g.slots (depth parent)
+    Active env g w parent st.2 ∧ Stored env g w t st.1 off ∧
+    highWater env g parent ≤ off ∧ off % 8 = 0 ∧ off + extent env t ≤ g.c.capacity * 8 ∧
+    (∀ i, i < extent env t → g.mutableWord ((off+i)/8)) ∧ Cde.Live parent t ∧ Cde.IsBase t ∧ 0 < extent env t
+
+def Protected (g : World) : Slot → Prop
+  | .stack off => ¬g.mutableWord (off/8)
+  | _ => True
+
+def Earlier (s : BuildState) : Slot → Prop
+  | .stack off => off < s.size
+  | .address off => off < s.size
+  | .literal _ => True
+
+def Represents {env : Dim.Env} (g : World) (w : Words)
+    (t : Ty) (x : t.denoteIn env) (v : Slot) : Prop :=
+  Protected g v ∧ ∃ raw, Holds g.c w v raw ∧ Contents env g w t x raw
+
+structure Bindings {env : Dim.Env} (g : World) (R : Relation env) (w : Words) : Prop where
+  value {σ t a b} : R.exp σ t a b →
+    ∃ x v, a = (fun _ => .ok x) ∧ expressionAction b = pure v ∧
+      Protected g v ∧ ∃ raw, Holds g.c w v raw ∧ Raw env g t x raw
+  closed {ps k a b} : R.symbol ps k a b → False
+
+/-- Static scope facts can be reused at each iteration. -/
+structure Scope {env : Dim.Env} (g : World) (R : Relation env) (s : BuildState) : Prop where
+  aligned : s.size % 8 = 0
+  allocated {i : Nat} : g.mutableWord i → i * 8 < s.size
+  vars {σ t a b} : R.exp σ t a b → ∃ v, expressionAction b = pure v ∧ Earlier s v
+  dims {i : Nat} {v} : s.dimensions[i]? = some v → Earlier s v
+  closed {ps k a b} : R.symbol ps k a b → False
+
+def Dims (env : Dim.Env) (g : World) (ds : Array Slot) (w : Words) : Prop :=
+  ∀ i v, ds[i]? = some v → Protected g v ∧ ∃ raw, Holds g.c w v raw ∧ raw.toNat = env i
+
+def Invariant {env : Dim.Env} (g : World) (R : Relation env) (ds : Array Slot)
+    (σ : Region) (st : σ.denoteIn env) (d : MachineData) : Prop :=
+  g.c.inside d ∧ ∃ w, g.c.storage w d ∧ Bindings g R w ∧ Dims env g ds w ∧ Active env g w σ st
+
+def Placed (g : World) (t : BuildState) : Prop :=
+  Loaded g.image g.origin t ∧ t.size ≤ g.c.final.size
+
+end Preservation
+end LeanGen.AArch64
