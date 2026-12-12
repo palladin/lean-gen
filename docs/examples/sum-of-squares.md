@@ -121,14 +121,14 @@ interpreter gives a nonterminating loop the mathematical denotation
 ## Compiling and executing with Kraken
 
 The [procedure](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean) binds one array.
-[KrakenCde](../../LeanGen/KrakenCde.lean) builds a Kraken program for that procedure.
+[AArch64Cde](../../LeanGen/AArch64Cde.lean) builds a Kraken AArch64 program for that procedure.
 The [model runner](../../LeanGen/Kraken/Execute.lean) steps those instructions with a
 bounded execution budget. For this example, `x0` holds the length and `x1` points
 to the first array element. The result comes back in `x0`.
 
 ```lean
 def squares := Examples.Strymonas.Benchmarks.Kernel.sumOfSquaresProc 0
-def compiledSquares := KrakenCde.compileKernel "sum_squares_u64" squares
+def compiledSquares := AArch64Cde.compileKernel "sum_squares_u64" squares
 
 #eval show Except String UInt64 from do
   let fs ← compiledSquares
@@ -236,7 +236,8 @@ Here the native result already has the spec's output type, so `Except.ok` passes
 
 ```lean
 def checkNative (dir : System.FilePath) : IO Bool := do
-  let compiled ← NativeCall.compileProc dir (← NativeCall.runner) "sum_squares_u64" (squares KrakenCde.top)
+  let runner ← NativeCall.runner
+  let compiled ← NativeCall.compileProc dir runner "sum_squares_u64" (squares runner.compiler.top)
   let test : Differential (List UInt64) UInt64 _ _ := {
     spec := Spec.sumOfSquares
     adapter := ⟨List.toArray, Except.ok⟩
@@ -248,7 +249,7 @@ def checkNative (dir : System.FilePath) : IO Bool := do
 ```
 
 The suite also exercises input and output adaptation with a `List Nat → Nat`
-spec. On an AArch64 host, run the following from the repository root. [Test suite](../../LeanGenTests/Differential.lean)
+spec. On an AArch64 or x86-64 host, run the following from the repository root. [Test suite](../../LeanGenTests/Differential.lean)
 
 ```sh
 lake build
