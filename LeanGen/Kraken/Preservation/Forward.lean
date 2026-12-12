@@ -144,9 +144,15 @@ local macro "stepForward" : tactic =>
     | split
     | intro _)
 
-theorem invoke (name : String) (args : Array Slot) : Forward (Build.invoke name args) := by
-  unfold Build.invoke
-  repeat' stepForward
+theorem loadArgs (i : Nat) (args : List Slot) : Forward (Build.loadArgs i args) := by
+  induction args generalizing i with
+  | nil => exact pure _
+  | cons a args ih =>
+    rw [Build.loadArgs]
+    exact (liftExcept _).bind fun x => (load x a).bind fun _ => ih _
+
+theorem invoke (name : String) (args : Array Slot) : Forward (Build.invoke name args) :=
+  (loadArgs 0 _).bind fun _ => (emit _).bind fun _ => save _
 
 theorem fp (k : Cde.Scalar) (op : Runtime.FloatOp) (a b : Slot) : Forward (Build.fp k op a b) :=
   invoke ..
@@ -254,7 +260,7 @@ def stable (env : Cde.Dim.Env) : Relation env where
   exp _ _ _ b := Forward (expressionAction b)
   stm _ _ _ b := Forward (statementAction b)
   proc _ _ _ _ := True
-  symbol _ _ _ _ := False
+  symbol _ _ _ _ := True
 
 variable {env : Cde.Dim.Env}
 
@@ -285,12 +291,45 @@ theorem sizes (σ : Cde.Region) : Cde.Relation.SizeLaws (stable env).toRelation 
       Cde.indexDiv, Cde.indexMod, Cde.indexLt, Cde.indexEq, Cde.byteIndex]
     repeat' first | with_reducible apply bounded | opForward
 
+theorem call (name : String) (sig : Signature) (args : Array Slot) :
+    Forward (Build.call name sig args) := by
+  intro s v t h
+  by_cases eq : (sig.args.size == args.size) = true
+  · have step : Extends s {s with callees := s.callees.push (name,sig)} :=
+      ⟨List.prefix_refl _,Nat.le_refl _,rfl,.inl rfl⟩
+    apply step.trans
+    apply invoke name args
+    simpa [Build.call,eq] using h
+  · simp [Build.call,eq] at h
+    contradiction
+
+theorem arguments {σ : Cde.Region} {r : Cde.Scalar} (f : AArch64.Function)
+    (ps : List CdeTop.Param) (a : CdeTop.Call ((Semantics.kernelOperations env).Exp σ) r ps)
+    (args : Build (Array Slot)) (ok : Forward args) :
+    (stable env).calls σ r ps a (KrakenCde.applyCall f ps args) := by
+  induction ps generalizing args with
+  | nil => exact ok.bind (call f.name f.signature)
+  | cons p ps ih =>
+    cases p with
+    | base k =>
+      intro x y h
+      rw [KrakenCde.applyCall]
+      exact ih (a x) _ (ok.bind fun _ => Forward.bind
+        (show Forward (KrakenCde.expressionAction y) from h) (fun _ => pure _))
+    | array k =>
+      intro n x y h
+      rw [KrakenCde.applyCall]
+      exact ih (a x) _ (ok.bind fun _ => (dimension n).bind fun _ => Forward.bind
+        (show Forward (KrakenCde.expressionAction y) from h) (fun _ => pure _))
+
 theorem laws : (stable env).Laws := by
   refine { num := arithmetic _ , sizeOps := sizes _
            procBody := by intro _ _ _ _; exact True.intro
            argBase := by intro _ _ _ _ _ _ _; exact True.intro
            argArray := by intros; trivial
-           call := by intros; contradiction
+           call := by
+             intro σ ps r a b _
+             exact arguments (KrakenCde.callee b) ps _ _ (pure #[])
            convert := ?_
            modConst := ?_
            logAnd := ?_
@@ -366,16 +405,21 @@ theorem Formals.forward (h : Formals env R s args S t)
     · simp only [spill] at room fits
       omega
 
-theorem Entry.forward {r : Cde.Scalar} {v : Except Semantics.Fault r.denote} {ret : Slot}
-    (h : Entry env r (empty env) s args v ret t) :
+theorem Entry.forward_of {r : Cde.Scalar} {v : Except Semantics.Fault r.denote} {ret : Slot}
+    (h : Entry env r R s args v ret t) (ctx : R.Assumptions (Forward.stable env)) :
     s.code.toList <+: t.code.toList ∧ s.size ≤ t.size ∧
       (t.size = s.size ∨ t.size ≤ 32768 ∧ t.size % 8 = s.size % 8) := by
   obtain ⟨_, _, _, _, args, derived, _, built⟩ := h.opened
-  obtain ⟨ctx, prefixCode, space, room⟩ := args.forward
-    ⟨fun h => False.elim h, fun h => False.elim h⟩
+  obtain ⟨ctx, prefixCode, space, room⟩ := args.forward ctx
   have b := Forward.result (derived.interpret Forward.laws ctx) built
   have := b.space
   exact ⟨prefixCode.trans b.code, Nat.le_trans space b.size, by omega⟩
+
+theorem Entry.forward {r : Cde.Scalar} {v : Except Semantics.Fault r.denote} {ret : Slot}
+    (h : Entry env r (empty env) s args v ret t) :
+    s.code.toList <+: t.code.toList ∧ s.size ≤ t.size ∧
+      (t.size = s.size ∨ t.size ≤ 32768 ∧ t.size % 8 = s.size % 8) :=
+  h.forward_of ⟨fun h => False.elim h, fun _ => trivial⟩
 
 end Preservation
 end LeanGen.AArch64

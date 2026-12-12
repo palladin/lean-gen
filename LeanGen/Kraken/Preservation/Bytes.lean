@@ -70,19 +70,17 @@ theorem splice_at (bs : List UInt8) (pos n : Nat) :
     bs.take pos ++ (bs.drop pos).take n ++ bs.drop (pos+n) = bs := by
   rw [← List.take_add, List.take_append_drop]
 
-theorem focus_bytes {a : BitVec 64} {l x r : List UInt8} (h : l.length + x.length + r.length ≤ 2^64) :
-    Eq ((l ++ x ++ r).At a) =
-      Eq (x.At (a + BitVec.ofNat 64 l.length)) ⋆
-        (Eq (l.At a) ⋆ Eq (r.At (a + BitVec.ofNat 64 (l.length+x.length)))) := by
-  rw [Mem.At_append_sep _ _ _ (by rw [List.length_append]; exact h),
-    Mem.At_append_sep _ _ _ (by omega), List.length_append, sep_assoc, sep_comm_l]
+theorem localBytes_length (w : Words) (fit : off%8+n ≤ 8) : (localBytes w off n).length = n := by
+  simp only [localBytes, List.length_take, List.length_drop, UInt64.toBytes_length]
+  omega
 
-
-
-theorem slice_access {c : Activation} {m : DataMem} (within : off / 8 < c.capacity)
-    (fit : off%8+n ≤ 8) (held : c.frame.holds w m) :
-    Mem.loadInt m (c.sp + off.toUInt64).toBitVec n = some (Int.ofBytes (localBytes w off n)) ∧
-    ∀ x : Int, c.frame.holds (patch w off n x) (Mem.storeInt m (c.sp + off.toUInt64).toBitVec n x) := by
+/-- Isolate a byte range in a stack word. The same remaining memory
+works for borrowing the range in a call and for writing a new value. -/
+theorem stack_cell {c : Activation} (within : off / 8 < c.capacity) (fit : off%8+n ≤ 8) :
+    ∃ tail, cells c.frame.start w c.frame.count =
+      Eq ((localBytes w off n).At (c.sp + off.toUInt64).toBitVec) ⋆ tail ∧
+    ∀ x : Int, cells c.frame.start (patch w off n x) c.frame.count =
+      Eq ((Int.toBytes n x).At (c.sp + off.toUInt64).toBitVec) ⋆ tail := by
   let i := off/8
   let addr := wordAddr c.frame.start i
   let l := (w i).toBytes.take (off%8)
@@ -90,9 +88,7 @@ theorem slice_access {c : Activation} {m : DataMem} (within : off / 8 < c.capaci
   let bytes := localBytes w off n
   have ll : l.length = off%8 := by simp only [l, List.length_take, UInt64.toBytes_length]; omega
   have rl : r.length = 8 - (off%8+n) := by simp [r, UInt64.toBytes_length]
-  have len : bytes.length = n := by
-    simp only [bytes, localBytes, List.length_take, List.length_drop, UInt64.toBytes_length]
-    omega
+  have len : bytes.length = n := localBytes_length w fit
   have addrEq : addr + BitVec.ofNat 64 l.length = (c.sp + off.toUInt64).toBitVec := by
     change c.sp.toBitVec + BitVec.ofNat 64 (off/8*8) + _ = c.sp.toBitVec + BitVec.ofNat 64 off
     rw [BitVec.add_assoc, ← BitVec.ofNat_add, ll, show off/8*8 + off%8 = off by omega]
@@ -106,9 +102,8 @@ theorem slice_access {c : Activation} {m : DataMem} (within : off / 8 < c.capaci
   have heq : w.set i (w i) = w := by funext j; by_cases eq : j = i <;> simp [Words.set, eq]
   have old : (w i).toBytes = l ++ bytes ++ r := (splice_at _ _ _).symm
   rw [heq, UInt64.At, old, split bytes len] at before
-  unfold Frame.holds at held
-  rw [before, sep_assoc, sep_assoc] at held
-  refine ⟨Mem.loadInt_sep _ _ _ _ _ held len (by omega), ?_⟩
+  rw [sep_assoc] at before
+  refine ⟨_,before,?_⟩
   intro x
   have after := focus (patch w off n x i)
   have heq : w.set i (patch w off n x i) = patch w off n x := by
@@ -118,8 +113,23 @@ theorem slice_access {c : Activation} {m : DataMem} (within : off / 8 < c.capaci
     · exact (ite_eq_right h).trans (patch_same h).symm
   have new : (patch w off n x i).toBytes = l ++ Int.toBytes n x ++ r := patch_bytes x fit
   rw [heq, UInt64.At, new, split _ (Int.toBytes_length _ _)] at after
+  rw [sep_assoc] at after
+  exact after
+
+theorem slice_access {c : Activation} {m : DataMem} (within : off / 8 < c.capacity)
+    (fit : off%8+n ≤ 8) (held : c.frame.holds w m) :
+    Mem.loadInt m (c.sp + off.toUInt64).toBitVec n = some (Int.ofBytes (localBytes w off n)) ∧
+    ∀ x : Int, c.frame.holds (patch w off n x) (Mem.storeInt m (c.sp + off.toUInt64).toBitVec n x) := by
+  obtain ⟨tail,before,after⟩ := stack_cell (w := w) within fit
+  have len := localBytes_length w fit
+  unfold Frame.holds at held
+  rw [before, sep_assoc] at held
+  refine ⟨Mem.loadInt_sep _ _ _ _ _ held len (by omega), ?_⟩
+  intro x
   unfold Frame.holds
-  rw [after, sep_assoc, sep_assoc]
+  have preserved := c.frame.borrow.kept (w := w) (v := patch w off n x)
+    (fun j hj => patch_same (by have := c.space; omega))
+  rw [after, Borrow.separate, preserved, ← Borrow.separate, sep_assoc]
   exact Mem.storeInt_sep _ _ _ _ _ ⟨held,len⟩ x
 
 end Preservation

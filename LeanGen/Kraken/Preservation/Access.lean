@@ -1,4 +1,4 @@
-import LeanGen.Kraken.Preservation.Bytes
+import LeanGen.Kraken.Preservation.Buffer
 import LeanGen.Kraken.Preservation.Integer
 
 /-! Kraken instruction semantics for all supported memory widths. -/
@@ -110,11 +110,11 @@ theorem take_part (x : BitVec 64) {n : Nat} (le : n ≤ 32) :
     BitVec.toNat_setWidth, BitVec.toNat_setWidth, Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow _ le)]
 
 theorem write_step {c : Activation} (width : Width n) (hd : m.program[k]? = some (writeOp n))
-    (fit : off%8+n ≤ 8) (within : off/8 < c.capacity) (addr : r.X10 = c.sp + off.toUInt64)
+    (fit : off%8+n ≤ 8) (within : Fits c off n) (addr : r.X10 = c.address off)
     (h : Reaches m.program c.frame post (k+1) r flags (patch w off n (storeValue n r.X9))) :
     Reaches m.program c.frame post k r flags w := by
   intro mem' hm
-  obtain ⟨read, write⟩ := slice_access within fit hm
+  obtain ⟨read, write⟩ := range_access within width.pos fit hm
   rw [← addr] at read write
   have next := h _ (write (storeValue n r.X9))
   rcases width with rfl | rfl | rfl | rfl

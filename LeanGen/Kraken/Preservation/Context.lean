@@ -47,7 +47,7 @@ theorem Formals.scope (h : Formals env R s args S u)
     let next := {w with dimensions := w.dimensions.push (.stack s.size)}
     have old : Scope g R next := by
       refine ⟨by dsimp [next]; have := ctx.aligned; omega,
-        fun h => Nat.lt_of_lt_of_le (ctx.allocated h) (by dsimp [next]; omega), ?_, ?_, ctx.closed⟩
+        fun h => (ctx.allocated h).imp_left (fun h => by dsimp [next]; omega), ?_, ?_, ctx.linked⟩
       · intro _ _ _ _ h
         obtain ⟨a, read, earlier⟩ := ctx.vars h
         exact ⟨_, read, earlier.mono (by dsimp [next]; omega)⟩
@@ -62,9 +62,7 @@ theorem Formals.scope (h : Formals env R s args S u)
     exact ih (old.bind (v := .stack v.size) (show v.size < w.size by omega))
 
 theorem Formals.inputs (h : Formals env R s args S u)
-    (passed : Passed g.c.initial.regs s.params.size args)
-    (buffers : ∀ {k xs addr}, InputBuffer g.c.initial.regs k xs addr s.params.size args →
-        InputBuffer g.c.initial.regs k xs addr 0 g.args)
+    (passed : Conforms g.c.initial.regs g.memory s.params.size args)
     (free : ∀ i, ¬g.mutableWord i) (start : s.size = s.params.size * 8)
     (fits : u.size ≤ g.c.final.size)
     (stored : ∀ i < u.params.size, w i = arg g.c.initial.regs i)
@@ -84,28 +82,17 @@ theorem Formals.inputs (h : Formals env R s args S u)
       have := tail.aligned aligned
       have := tail.prefixCode.2
       omega
-    have read : Holds g.c w (.stack s.size) (k.toBits x).toUInt64 := by
-      rw [start, ← bits, ← stored _ live]
+    have read : Holds g.c w (.stack s.size) (arg g.c.initial.regs s.params.size) := by
+      rw [start, ← stored _ live]
       exact .slot (Nat.lt_of_lt_of_le live room)
-    have val : Raw env g (.scalar k) x (k.toBits x).toUInt64 := by
-      have fit : k.toBits x < UInt64.size := by
-        apply Nat.lt_of_lt_of_le (k.toBits_lt x)
-        cases k with
-        | int i => cases i <;> decide
-        | _ => decide
-      exact ⟨scalar_fits x, by rw [Runtime.decode, Nat.toUInt64,
-        UInt64.toNat_ofNat_of_lt' fit, Cde.Scalar.ofBits_toBits]⟩
-    apply ih (by rw [params]; exact passed') _ aligned stored (rel.bind (free _) read val)
+    apply ih (by rw [params]; exact passed') aligned stored (rel.bind (free _) read bits)
       (by rw [parameter_dims p]; exact ds) room
-    intro k xs addr found
-    rw [params] at found
-    exact buffers (.base found)
   | @array R S s u v t k xs len ptr rest size p q tail ih =>
     obtain ⟨_, one, i₁⟩ := parameter_code p
     obtain ⟨_, two, i₂⟩ := parameter_code q
     obtain ⟨_, _, _, rfl, _⟩ := parameter_ok p
     obtain ⟨_, _, _, rfl, _⟩ := parameter_ok q
-    obtain ⟨count, fits, _, passed'⟩ := passed
+    obtain ⟨count, readable, passed'⟩ := passed
     have aligned : v.size = v.params.size * 8 := by omega
     have live : u.params.size < t.params.size := by
       have := tail.aligned aligned
@@ -117,14 +104,10 @@ theorem Formals.inputs (h : Formals env R s args S u)
       exact .slot (Nat.lt_of_lt_of_le live room)
     have val : Raw env g (.array (.param v.dimensions.size) (.scalar k))
         (xs.toVector.cast size) (arg g.c.initial.regs (s.params.size+1)) := by
-      change InputBuffer _ _ (xs.toVector.cast size).toArray _ _ _
-      simpa using buffers (k := k) (xs := xs) (.here rfl)
-    apply ih (by dsimp only; rw [i₂, i₁]; exact passed') _ aligned stored (rel.bind (free _) read val)
+      change Readable _ _ (xs.toVector.cast size).toArray _
+      simpa using readable
+    apply ih (by dsimp only; rw [i₂, i₁]; exact passed') aligned stored (rel.bind (free _) read val)
       _ room
-    · intro k xs addr found
-      dsimp only at found
-      rw [i₂, i₁] at found
-      exact buffers (.buffer found)
     · intro i a ha
       simp only [Array.getElem?_push] at ha
       split at ha
@@ -134,7 +117,7 @@ theorem Formals.inputs (h : Formals env R s args S u)
         refine ⟨free _, w s.params.size, ?_, ?_⟩
         · rw [start]
           exact .slot (by omega)
-        · rw [stored _ (by omega), count, Nat.toUInt64, UInt64.toNat_ofNat_of_lt' fits, size]
+        · rw [stored _ (by omega), count, size]
       · rw [parameter_dims q, parameter_dims p] at ha
         exact ds _ _ ha
 
@@ -147,7 +130,8 @@ def StatementSound : Prop :=
 
 theorem body_of_statement (proved : StatementSound) : BodyCorrect := by
   intro env k R s u a b ret name args m o extra rest c formals derived built placed fits runtime out passed
-  let g : World := ⟨m, o, c, args, extra, rest, runtime, out, passed, fun _ => 0, fun _ => False, 0⟩
+  let g : World := ⟨m, o, c, extra, caller c.initial.regs rest 0 args, runtime,
+    by rw [out, outside, c.offset], fun _ => 0, fun _ => False, 0⟩
   have scope : Scope g R s := formals.scope
     ⟨rfl, fun h => False.elim h, fun h => False.elim h, by simp, fun h => False.elim h⟩
   have space := Forward.result (derived.interpret Forward.laws scope.stable) built
@@ -164,7 +148,7 @@ theorem body_of_statement (proved : StatementSound) : BodyCorrect := by
       refine ⟨⟨w, hw⟩, regs ▸ rfl, ?_⟩
       simp only [Kraken.AArch64.AAPCS64.SavedRegs, regs, and_self]
     have bound : s.size ≤ g.c.final.size := Nat.le_trans space.size fits
-    obtain ⟨bindings, ds⟩ := formals.inputs (g := g) passed (fun h => h) (fun _ h => h)
+    obtain ⟨bindings, ds⟩ := formals.inputs (g := g) passed.conforms (fun _ h => h)
       rfl bound values ⟨fun h => False.elim h, fun h => False.elim h⟩ (by simp [Dims])
     have pre : Invariant g R s.dimensions .closed () d := ⟨inside, w, hw, bindings, ds, trivial⟩
     have actual := run d pre

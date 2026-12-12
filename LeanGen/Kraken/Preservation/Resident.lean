@@ -20,7 +20,7 @@ structure Resident (env : Dim.Env) (g : World) (w : Words)
     (t : Ty) (x : t.denoteIn env) (off : Nat) : Prop where
   base : Cde.IsBase t
   aligned : off % (leafType t).bytes = 0
-  fits : off + extent env t ≤ g.c.capacity * 8
+  fits : Fits g.c off (extent env t)
   owned : ∀ i, i < extent env t → g.mutableWord ((off+i)/8)
   stored : Stored env g w t x off
 
@@ -32,7 +32,7 @@ theorem child_end (i : Fin (dim.eval env)) :
 theorem Resident.child (h : Resident env g w (.array dim t) xs off) (i : Fin (dim.eval env)) :
     Resident env g w t xs[i] (off + i.val * extent env t) := by
   have bound := child_end (t := t) i
-  refine ⟨h.base.element, ?_, by have := h.fits; omega, ?_, h.stored i⟩
+  refine ⟨h.base.element, ?_, by have := h.fits; unfold Fits at *; omega, ?_, h.stored i⟩
   · rw [extent, ← Nat.mul_assoc, Nat.add_mul_mod_self_right]
     exact h.aligned
   · intro j lt
@@ -82,27 +82,42 @@ theorem Stored.update (h : Stored env g w (.array dim t) xs off) (base : Cde.IsB
       rw [Nat.succ_mul] at h
       omega
 
+theorem Fits.separated {c : Activation} {a b i j : Nat}
+    (_left : Fits c a i) (right : Fits c b j) (order : rank a + i ≤ rank b) :
+    a + i ≤ b ∨ b + j ≤ a := by
+  have := c.space
+  unfold Fits bufferStart at _left right
+  unfold rank bufferStart at order
+  split at order <;> split at order <;> omega
+
 theorem Active.above {pos len : Nat} (h : Active env g w σ st) (outside : Outside w w' pos len)
-    (above : highWater env g σ ≤ pos) : Active env g w' σ st := by
+    (space : Fits g.c pos len) (above : highWater env g σ ≤ rank pos) : Active env g w' σ st := by
   induction σ using depth.induct with
   | case1 => contradiction
   | case2 => trivial
   | case3 cell parent ih =>
     obtain ⟨prior, val, order, align, fits, owned, live, base, size⟩ := h
     rw [highWater] at above
-    exact ⟨ih prior (by omega), val.disjoint base outside (.inl above), order, align, fits, owned, live, base, size⟩
+    exact ⟨ih prior (by omega), val.disjoint base outside (fits.separated space above), order, align, fits, owned, live, base, size⟩
 
 theorem Active.bound (h : Active env g w σ st) (ctx : Scope g R s) :
-    highWater env g σ ≤ s.size := by
+    highWater env g σ ≤ 2^64 + s.size := by
   cases σ with
   | root => contradiction
   | closed => exact Nat.zero_le _
   | «local» t r =>
-    obtain ⟨_, _, _, _, _, owned, _, _, positive⟩ := h
-    have := ctx.allocated (owned (extent env t - 1) (by omega))
+    obtain ⟨_, _, _, _, fits, owned, _, _, positive⟩ := h
     have align := ctx.aligned
-    rw [highWater]
-    omega
+    have sz := g.c.space
+    have ext := g.c.borrow.fits
+    unfold Fits bufferStart at fits
+    unfold bufferStart at positive
+    rw [highWater,rank]
+    unfold bufferStart
+    split
+    · have := ctx.allocated (owned (extent env t - 1) (by omega))
+      omega
+    · omega
 
 def LocationPath.offset (p : LocationPath env σ t) (g : World) :=
   let a := p.address g.slots
@@ -114,7 +129,7 @@ theorem LocationPath.element_offset (p : LocationPath env σ (.array dim t)) (i 
 
 theorem LocationPath.resident (p : LocationPath env σ t) (h : Active env g w σ st) :
     Resident env g w t (p.location.get st) (p.offset g) ∧
-      p.offset g + extent env t ≤ highWater env g σ := by
+      rank (p.offset g) + extent env t ≤ highWater env g σ := by
   induction p with
   | @here r t =>
     obtain ⟨_, stored, _, aligned, fits, owned, _, base, _⟩ := h
@@ -128,7 +143,23 @@ theorem LocationPath.resident (p : LocationPath env σ t) (h : Active env g w σ
   | @element r n t p i ih =>
     obtain ⟨res, le⟩ := ih h
     rw [element_offset]
-    exact ⟨res.child i, by have := child_end (t := t) i; omega⟩
+    have := child_end (t := t) i
+    rw [(res.fits.add (i := i.val * extent env t) (by omega)).2]
+    exact ⟨res.child i, by omega⟩
+
+theorem LocationPath.physical (p : LocationPath env σ t) (h : Active env g w σ st) :
+    let a := p.address g.slots
+    g.c.address a.allocation + (a.index * (leafType t).bytes).toUInt64 =
+      g.c.address (p.offset g) := by
+  induction p with
+  | here =>
+    simp [offset, address, show Nat.toUInt64 0 = 0 by rfl]
+  | outer p ih => exact ih h.1
+  | @element r n t p i ih =>
+    have := child_end (t := t) i
+    rw [element_offset, ((p.resident h).1.fits.add (by omega)).1, ← ih h]
+    simp only [address, leafType, extent, Nat.add_mul, Nat.mul_assoc, Nat.toUInt64,
+      UInt64.ofNat_add, UInt64.add_assoc]
 
 
 theorem LocationPath.replace (p : LocationPath env σ t) (h : Active env g w σ st)
@@ -139,11 +170,11 @@ theorem LocationPath.replace (p : LocationPath env σ t) (h : Active env g w σ 
   | @here r t =>
     obtain ⟨parent, _, order, align, fits, owned, live, base, size⟩ := h
     simp only [offset, address, Nat.zero_mul, Nat.add_zero] at write other
-    exact ⟨parent.above other order, write, order, align, fits, owned, live, base, size⟩
+    exact ⟨parent.above other fits order, write, order, align, fits, owned, live, base, size⟩
   | outer p ih =>
     obtain ⟨parent, stored, order, align, fits, owned, live, base, size⟩ := h
-    have le := (p.resident parent).2
-    exact ⟨ih parent write other, stored.disjoint base other (.inr (Nat.le_trans le order)),
+    obtain ⟨res,le⟩ := p.resident parent
+    exact ⟨ih parent write other, stored.disjoint base other (Or.symm (res.fits.separated fits (Nat.le_trans le order))),
       order, align, fits, owned, live, base, size⟩
   | @element r n t p i ih =>
     rw [element_offset] at write other

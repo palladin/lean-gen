@@ -5,4 +5,6 @@ import LeanGen.Semantics.ModuleReplay
 import LeanGen.Kraken.Execute
 import LeanGen.Kraken.LeafCorrectness
 import LeanGen.Kraken.KernelPreservation
+import LeanGen.Kraken.MutArrayPreservation
+import LeanGen.Kraken.ModulePreservation
 import LeanGen.Examples

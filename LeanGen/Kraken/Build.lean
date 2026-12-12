@@ -164,8 +164,15 @@ def parameter (ty : NativeType) : Build Slot := do
   narrow r (ty.bytes * 8)
   save r
 
+/-- Load the argument words in signature order, starting at register i. -/
+def loadArgs (i : Nat) : List Slot → Build Unit
+  | [] => pure ()
+  | x :: xs => do
+    load (← ofExcept (argReg i)) x
+    loadArgs (i+1) xs
+
 def invoke (name : String) (args : Array Slot) : Build Slot := do
-  for x in args, i in [0:args.size] do load (← ofExcept (argReg i)) x
+  loadArgs 0 args.toList
   emit (.BL (.label name))
   save .X0
 

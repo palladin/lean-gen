@@ -34,10 +34,10 @@ theorem Protected.leave (h : Protected (g.enter off n) i) : Protected g i := by
 theorem Scope.enter (ctx : Scope g R s) (e : Extends s u) (space : s.size + n ≤ u.size) :
     Scope (g.enter s.size n) R u where
   aligned := (ctx.advance e).aligned
-  allocated h := h.elim (fun h => (ctx.advance e).allocated h) (fun h => Nat.lt_of_lt_of_le h.2 space)
+  allocated h := h.elim (fun h => (ctx.advance e).allocated h) (fun h => .inl (Nat.lt_of_lt_of_le h.2 space))
   vars h := (ctx.advance e).vars h
   dims h := (ctx.advance e).dims h
-  closed := ctx.closed
+  linked := ctx.linked
 
 theorem Bindings.enter (bs : Bindings g R w) (ctx : Scope g R s) :
     Bindings (g.enter s.size n) R w where
@@ -47,7 +47,7 @@ theorem Bindings.enter (bs : Bindings g R w) (ctx : Scope g R s) :
     obtain rfl : v = i := congrArg (fun p : Build Slot =>
       ((p.run s).toOption.map Prod.fst).getD default) (slot.symm.trans code)
     exact ⟨x,v,eq,slot,safe.enter early,raw,read,rep.enter⟩
-  closed := bs.closed
+  linked := bs.linked
 
 theorem Bindings.leave (bs : Bindings (g.enter off n) R w') (before : Bindings g R w) :
     Bindings g R w' where
@@ -55,7 +55,7 @@ theorem Bindings.leave (bs : Bindings (g.enter off n) R w') (before : Bindings g
     obtain ⟨x,v,eq,slot,safe,raw,read,rep⟩ := bs.value h
     obtain ⟨_,_,_,_,_,_,_,old⟩ := before.value h
     exact ⟨x,v,eq,slot,safe.leave,raw,read,rep.leave old.scoped⟩
-  closed := bs.closed
+  linked := bs.linked
 
 theorem Dims.enter (ds : Dims env g s.dimensions w) (ctx : Scope g R s) :
     Dims env (g.enter s.size n) s.dimensions w := by
@@ -79,19 +79,22 @@ theorem State.local_entry [live : Cde.Live σ t]
     Invariant (g.enter s.size (extent env t)) (localBinding R σ t s.size) s.dimensions
       (.local t σ) (x,st) d := by
   have level := Nat.le_of_eq lev
+  have small : s.size < bufferStart := by have := g.c.space; unfold bufferStart; omega
   have addr : Raw env (g.enter s.size (extent env t)) (.ptr t (.local t σ))
       .fst (g.c.sp + s.size.toUInt64) := by
     refine ⟨base,by rw [depth,lev]; exact Nat.le_refl _,.here,rfl,?_⟩
     intro slots same
     have eq := same (depth σ) (by rw [lev]; exact Nat.lt_succ_self _)
     rw [lev] at eq
-    simp only [LocationPath.address,eq, World.enter,lev, ↓reduceIte,Nat.zero_mul,Nat.add_zero]
+    simp only [LocationPath.address,eq, World.enter,lev, ↓reduceIte,Nat.zero_mul,
+      Activation.address,small, show Nat.toUInt64 0 = 0 by rfl, UInt64.add_zero]
   refine ⟨pre.1,w,pre.2.1,(pre.2.2.1.enter ctx).bind (v := .address s.size)
     trivial (.addr) addr,pre.2.2.2.1.enter ctx,?_⟩
   rw [Active]
   have atSlot : (g.enter s.size (extent env t)).slots (depth σ) = s.size := ite_eq_left lev
   simp only [atSlot, highWater_enter level]
-  refine ⟨pre.2.2.2.2.enter level,val.enter base,pre.2.2.2.2.bound ctx,ctx.aligned,room,?_,live,base,pos⟩
+  refine ⟨pre.2.2.2.2.enter level,val.enter base,?_,ctx.aligned,.inl room,?_,live,base,.inl pos⟩
+  · rw [rank, ite_eq_left small]; exact pre.2.2.2.2.bound ctx
   intro i hi
   exact .inr (by have := ctx.aligned; omega)
 
@@ -105,12 +108,12 @@ variable {ret : Ty}
 
 theorem Returned.local_exit [live : Cde.Live σ ret]
     {y : ret.denoteIn env × (Ty.denoteIn env t × σ.denoteIn env)}
-    (lev : depth σ = g.level) (space : highWater env g σ ≤ s.size) (before : Bindings g R w)
+    (lev : depth σ = g.level) (space : highWater env g σ ≤ 2^64 + s.size) (limit : s.size + extent env t ≤ 32768) (before : Bindings g R w)
     (res : Returned (g.enter s.size (extent env t)) (localBinding R σ t s.size) s u
       (.local t σ) ret out y d) : Returned g R s u σ ret out (y.1,y.2.2) d := by
   obtain ⟨w', ⟨inside,store,bs,ds,active⟩,result⟩ := res
   have level := Nat.le_of_eq lev
-  refine ⟨w', ⟨inside,store,bs.drop.leave before,ds.leave (s := s),active.1.leave level space⟩,?_⟩
+  refine ⟨w', ⟨inside,store,bs.drop.leave before,ds.leave (s := s),active.1.leave level space limit⟩,?_⟩
   cases out with
   | none => exact result
   | some i =>
@@ -143,7 +146,8 @@ theorem Statement.scoped [Cde.Live σ t] [Cde.Live σ ret] {start : BuildState}
   have result : Returned (g.enter s.size (extent env t)) (localBinding R σ t s.size) s z
       (.local t σ) _ out (res,inner,st') q.data :=
     ⟨w',state.change e.dims.symm,ret⟩
-  obtain ⟨w'',state',returned⟩ := result.local_exit lev (pre.2.2.2.2.bound ctx) pre.2.2.1
+  obtain ⟨w'',state',returned⟩ := result.local_exit lev (pre.2.2.2.2.bound ctx)
+    (by have := g.c.bound; omega) pre.2.2.1
   exact ⟨pc,w'',state'.change dims.symm,returned⟩
 
 theorem allocation {ty : NativeType} {count : Nat}
@@ -215,6 +219,7 @@ theorem Statement.newRef [Cde.ByValue t] [Cde.Live σ t] [Cde.Live σ ret]
   have keep : Kept m w1 (writeWord w1 m.size (nativeType t).bytes raw) := by
     intro j lt
     have := scope.aligned
+    have := g.c.space
     exact patch_same (by omega)
   have before := (state.change e.dims).kept scope keep inside mem
   refine Statement.scoped body scope lev e.dims base (by omega)

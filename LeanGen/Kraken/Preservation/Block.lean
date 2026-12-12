@@ -26,12 +26,12 @@ theorem Placed.before (p : Placed g u) (e : Extends s u) : Placed g s :=
 
 theorem Scope.advance (ctx : Scope g R s) (e : Extends s u) : Scope g R u where
   aligned := by have := ctx.aligned; have := e.space; omega
-  allocated h := Nat.lt_of_lt_of_le (ctx.allocated h) e.size
+  allocated h := (ctx.allocated h).imp_left (fun h => Nat.lt_of_lt_of_le h e.size)
   vars h := by
     obtain ⟨v, eq, old⟩ := ctx.vars h
     exact ⟨v, eq, old.mono e.size⟩
   dims h := by rw [e.dims] at h; exact (ctx.dims h).mono e.size
-  closed := ctx.closed
+  linked := ctx.linked
 
 theorem Scope.bind {x : t.denoteIn env} {v : Slot}
     (ctx : Scope g R s) (earlier : Earlier s v) :
@@ -43,7 +43,7 @@ theorem Scope.bind {x : t.denoteIn env} {v : Slot}
     | here => exact ⟨v, rfl, earlier⟩
     | outer h => exact ctx.vars h
   dims := ctx.dims
-  closed := ctx.closed
+  linked := ctx.linked
 
 theorem Bindings.bind {x : t.denoteIn env} {v : Slot} {raw : UInt64}
     (ctx : Bindings g R w) (safe : Protected g v) (read : Holds g.c w v raw)
@@ -53,12 +53,12 @@ theorem Bindings.bind {x : t.denoteIn env} {v : Slot} {raw : UInt64}
     cases h with
     | here => exact ⟨x, v, rfl, rfl, safe, raw, read, value⟩
     | outer h => exact ctx.value h
-  closed := ctx.closed
+  linked := ctx.linked
 
 theorem Bindings.drop {a : (Semantics.kernelOperations env).Exp σ t}
     {b : kernelOperations.Exp σ t} (ctx : Bindings g (R.bind a b) w) : Bindings g R w where
   value h := ctx.value (.outer h)
-  closed := ctx.closed
+  linked := ctx.linked
 
 theorem Scope.stable (ctx : Scope g R s) : R.Assumptions (Forward.stable env) where
   exp := by
@@ -67,10 +67,10 @@ theorem Scope.stable (ctx : Scope g R s) : R.Assumptions (Forward.stable env) wh
     change Forward (expressionAction b)
     rw [eq]
     exact .pure _
-  symbol h := ctx.closed h
+  symbol _ := trivial
 
 def Kept (s : BuildState) (before after : Words) : Prop :=
-  ∀ i, i*8 < s.size → after i = before i
+  ∀ i, i*8 < s.size ∨ 8192 ≤ i → after i = before i
 
 def State {env : Dim.Env} (g : World) (R : Relation env) (s : BuildState)
     (σ : Region) (st : σ.denoteIn env) (w : Words) (d : MachineData) : Prop :=

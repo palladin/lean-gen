@@ -105,6 +105,7 @@ theorem fill_cell {a : BuildState} (ctx : Scope g R s) (flat : Flat env g s w t 
   refine ⟨pc,inside',_,memory,?_,?_⟩
   · intro j lt
     have := ctx.aligned
+    have := g.c.space
     exact (patch_same (show j ≠ off/8 by unfold off; omega)).trans (prior j lt)
   · intro j lt
     by_cases last : j = i
@@ -119,7 +120,7 @@ theorem fill_cell {a : BuildState} (ctx : Scope g R s) (flat : Flat env g s w t 
       rw [patch_outside _ _ (width.fit aligned) _ _ (.inl (by unfold off; omega))]
       have hold : (s.size + j.val * ty.bytes)/8 * 8 < a.size := by omega
       unfold localBytes
-      rw [k _ hold]
+      rw [k _ (.inl hold)]
       exact enc
 
 

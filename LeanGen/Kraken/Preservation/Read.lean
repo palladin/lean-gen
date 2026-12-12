@@ -27,11 +27,11 @@ theorem read_value [h : Cde.ByValue t] (p : Slot) :
     KrakenCde.read t p = Build.read (nativeType t) p := by cases h <;> rfl
 
 theorem Resident.contents (res : Resident env g w (.array dim t) xs off) :
-    Contents env g w (.array dim t) xs (g.c.sp + off.toUInt64) :=
+    Contents env g w (.array dim t) xs (g.c.address off) :=
   .inr ⟨off, rfl, res.aligned, res.fits, res.owned, res.base.element, res.stored⟩
 
 theorem Resident.read (ctx : Scope g R s) (res : Resident env g w t x off)
-    (ptr : Operand g s w p (g.c.sp + off.toUInt64)) :
+    (ptr : Operand g s w p (g.c.address off)) :
     Evaluates g R s w st t (KrakenCde.read t p) (.ok x) := by
   rcases byValue_or_array res.base with val | ⟨n,l,rfl⟩
   · rw [read_value]
@@ -43,13 +43,12 @@ theorem Resident.read (ctx : Scope g R s) (res : Resident env g w t x off)
     rw [size] at fits
     rw [ty] at width align
     have pos := width.pos
-    have room : off/8 < g.c.capacity := by omega
     have owned : g.mutableWord (off/8) := res.owned 0 (size.symm ▸ pos)
     refine Evaluates.make rep ?_
     intro u w1 e k scope out z
     refine produces_read scope (ptr.keep e k).2.2 rep.admissible ?_
     intro m hm
-    rw [(slice_access room (width.fit align) hm).1]
+    rw [(range_access fits pos (width.fit align) hm).1]
     unfold localBytes
     rw [k _ (ctx.allocated owned), show ((w (off/8)).toBytes.drop (off%8)).take _ = _ from enc]
   · constructor
@@ -62,10 +61,11 @@ theorem Resident.read (ctx : Scope g R s) (res : Resident env g w t x off)
 theorem Raw.lvalue {loc : Cde.Location (r.denoteIn env) (t.denoteIn env)}
     (path : Cde.Suffix r σ) (rep : Raw env g (.ptr t r) loc raw) :
     ∃ p : LocationPath env σ t, path.location (types := .ofEnv env) loc = p.location ∧
-      raw = g.c.sp + (p.offset g).toUInt64 := by
+      let a := p.address g.slots
+      raw = g.c.address a.allocation + (a.index * (leafType t).bytes).toUInt64 := by
   obtain ⟨_, _, p, rfl, addr⟩ := rep
   refine ⟨p.lift path, (p.lift_location path).symm, ?_⟩
-  rw [LocationPath.offset, LocationPath.lift_address]
+  rw [LocationPath.lift_address]
   exact addr _ (fun _ _ => rfl)
 
 theorem Expression.load {path : Cde.Suffix r σ}
@@ -84,6 +84,7 @@ theorem Expression.load {path : Cde.Suffix r σ}
   constructor
   intro m z out w2 l h scope run pl data pre
   have res := (p.resident pre.2.2.2.2).1
+  rw [p.physical pre.2.2.2.2] at ptr
   exact (res.read scope (ptr.keep l h)).run (.refl _) (.refl _ _) scope run pl data pre
 
 

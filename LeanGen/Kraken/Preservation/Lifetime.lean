@@ -117,7 +117,7 @@ theorem Active.enter (h : Active env g w σ st) (lev : depth σ ≤ g.level) :
     exact ⟨ih prior outer, val.enter base, order, align, fits, fun i lt => .inl (owned i lt), live, base, pos⟩
 
 theorem Active.leave (h : Active env (g.enter off n) w σ st)
-    (lev : depth σ ≤ g.level) (space : highWater env g σ ≤ off) : Active env g w σ st := by
+    (lev : depth σ ≤ g.level) (space : highWater env g σ ≤ 2^64 + off) (limit : off+n ≤ 32768) : Active env g w σ st := by
   induction σ using depth.induct with
   | case1 => contradiction
   | case2 => trivial
@@ -132,7 +132,8 @@ theorem Active.leave (h : Active env (g.enter off n) w σ st)
     intro i lt
     rcases owned i lt with used | ⟨ge,_⟩
     · exact used
-    · omega
+    · unfold rank bufferStart at space
+      split at space <;> omega
 
 
 end Preservation

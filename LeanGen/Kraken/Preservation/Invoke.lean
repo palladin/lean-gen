@@ -22,16 +22,15 @@ theorem invoke_three (name : String) (i j k : Slot) :
       Build.load .X2 k
       Build.emit (.BL (.label name))
       Build.save .X0) := by
-  simp [Build.invoke, ← Array.forIn_toList, List.forIn_cons, bind_assoc, Std.Stream.next?,
-    Std.toStream, argReg, ofExcept]
+  simp [Build.invoke, Build.loadArgs, bind_assoc, argReg, ofExcept]
   rfl
 
 theorem helper_memory (g : World) (w : Words) (d : DataMem) :
     g.c.frame.holds w d ↔
       d =⋆ Kraken.Stack.Reserve g.extra g.c.sp.toBitVec ⋆
-        (cells g.c.frame.start w g.c.frame.count ⋆ caller g.c.initial.regs g.rest 0 g.args) := by
-  change (d =⋆ cells g.c.frame.start w g.c.frame.count ⋆ g.c.caller) ↔ _
-  rw [g.outside, outside, ← g.c.offset, sep_comm_l]
+        ((cells g.c.frame.start w g.c.frame.count ⋆ g.c.borrow.part w) ⋆ g.memory) := by
+  change (d =⋆ cells g.c.frame.start w g.c.frame.count ⋆ g.c.borrow.attach w g.c.caller) ↔ _
+  rw [Borrow.separate, ← sep_assoc, g.outside, sep_comm_l]
 
 
 theorem produces_invoke {name : String} {fn : UInt64 → UInt64 → UInt64 → UInt64}
@@ -57,7 +56,7 @@ theorem produces_invoke {name : String} {fn : UInt64 → UInt64 → UInt64 → U
   have eq : push l (instr (.BL (.label name))) = h := (Prod.mk.inj (Except.ok.inj transfer)).2
   subst h
   obtain ⟨entry, call⟩ := link _ ph.1.last
-  let frame := cells g.c.frame.start w g.c.frame.count ⋆ caller g.c.initial.regs g.rest 0 g.args
+  let frame := (cells g.c.frame.start w g.c.frame.count ⋆ g.c.borrow.part w) ⋆ g.memory
   apply load_exec (r := data.regs) (flags := data.status) first
     (pq.before two).1 sp a _ data.dmem mem
   refine load_exec second pq.1 sp b ?_

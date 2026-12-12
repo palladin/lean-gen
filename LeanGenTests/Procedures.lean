@@ -1,4 +1,5 @@
 import LeanGen.Examples.Procedures.Correctness
+import LeanGen.Kraken.ModulePreservation
 import LeanGenTests.While
 
 set_option autoImplicit false
@@ -136,6 +137,31 @@ private def aliasEntry (C : CdeTop) : C.Module (CdeTop.Ref C [] .u64) :=
   aliasModule.exportProcedure (p := nestedPair) .here C
 
 example : ((Semantics.runModule aliasEntry).map (·.symbol ())) = .ok (.ok 10) := by rfl'
+
+-- The compiled call chain passes the same array to both read-only
+-- parameters of read_pair.
+example : ∃ fs, KrakenCde.compileModule (aliasEntry KrakenCde.top) = .ok fs ∧
+    ∃ bytes, bytes ≤ 3 * 32784 ∧ bytes % 16 = 0 ∧
+      AArch64.Preservation.ModuleAgrees fs bytes "nested_pair" [] .u64 (fun _ => .ok 10) := by
+  have success : (KrakenCde.compileModule (aliasEntry KrakenCde.top)).isOk := by rfl'
+  cases h : KrakenCde.compileModule (aliasEntry KrakenCde.top) with
+  | error msg => rw [h] at success; contradiction
+  | ok fs =>
+    refine ⟨fs,rfl,AArch64.compileModule_spec aliasModule (p := nestedPair) .here
+      (fun refs => refs (p := nestedPair) .here) (fun _ => (10 : UInt64)) h ?_⟩
+    rintro ⟨⟩
+    rfl'
+
+-- The selector inlines square. The same proof also applies when the native
+-- export is a record containing procedures of different signatures.
+example {fs : AArch64.Module} (h : KrakenCde.compileModule (procedures KrakenCde.top) = .ok fs) :
+    ∃ bytes, bytes ≤ 4 * 32784 ∧ bytes % 16 = 0 ∧
+      AArch64.Preservation.ModuleAgrees fs bytes "square_plus_one" [.base .u64] .u64
+        (fun x => .ok (Spec.squarePlusOne x)) := by
+  apply AArch64.compileModule_spec procedureModule (p := plusDecl) (.there (.there .here))
+    (selectExports KrakenCde.top) Spec.squarePlusOne h
+  intro x
+  rfl'
 
 /-- A call must evaluate an argument even when the callee discards its value. -/
 private def checkedCall (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u64] .u64) := do

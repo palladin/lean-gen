@@ -51,7 +51,7 @@ theorem Stored.stable {x : t.denoteIn env} {off : Nat}
     exact val
 
 theorem Kept.trans (h : Kept s w w') (sz : s.size ≤ u.size) (k : Kept u w' w'') :
-    Kept s w w'' := fun i hi => (k i (Nat.lt_of_lt_of_le hi sz)).trans (h i hi)
+    Kept s w w'' := fun i hi => (k i (hi.imp_left (fun h => Nat.lt_of_lt_of_le h sz))).trans (h i hi)
 
 theorem Holds.kept (h : Holds g.c w v raw) (early : Earlier s v) (keep : Kept s w w') :
     Holds g.c w' v raw := by
@@ -59,7 +59,7 @@ theorem Holds.kept (h : Holds g.c w v raw) (early : Earlier s v) (keep : Kept s 
   | lit fit => exact .lit fit
   | addr => exact .addr
   | @slot i hi =>
-    rw [← keep i early]
+    rw [← keep i (.inl early)]
     exact .slot hi
 
 theorem Active.kept (h : Active env g w σ st) (ctx : Scope g R s) (keep : Kept s w w') :
@@ -82,7 +82,7 @@ theorem Bindings.kept (h : Bindings g R w) (ctx : Scope g R s) (keep : Kept s w 
       ((p.run s).toOption.map Prod.fst).getD default) (slot.symm.trans action)
     subst i
     exact ⟨x, v, eq, slot, protectedSlot, raw, read.kept early keep, val⟩
-  closed := h.closed
+  linked := h.linked
 
 theorem Dims.kept (h : Dims env g s.dimensions w) (ctx : Scope g R s) (keep : Kept s w w') :
     Dims env g s.dimensions w' := by

@@ -68,6 +68,7 @@ theorem State.set_counter (pre : State g R s σ st w d) (ctx : Scope g R s)
     (x : UInt64) (eq : x.toNat = i) {m : DataMem} (store : g.c.frame.holds (w.set (s.size/8) x) m) :
     Counter g R s hi limit i st {d with dmem := m} := by
   obtain ⟨ins, written⟩ := pre.set_word room x store
+  have := g.c.space
   have kept : Kept s w (w.set (s.size/8) x) := by
     intro j h
     have := ctx.aligned

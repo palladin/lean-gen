@@ -45,18 +45,20 @@ theorem Contents.subscript (a : Contents env g w (.array dim t) xs addr)
   rcases a with input | ⟨off,rfl,align,fits,owned,base,stored⟩
   · obtain ⟨k, rfl⟩ := input.buffer
     have bound : i.val < xs.toArray.size := by rw [Vector.size_toArray]; exact i.isLt
-    have h : InputBuffer g.c.initial.regs k xs.toArray addr 0 g.args := input
+    have h : Readable g.memory k xs.toArray addr := input
     rw [read_value]
-    refine Evaluates.make (scalar_word (k := k) xs[i]) ?_
+    obtain ⟨x,ok,eq,tail,cell⟩ := h i bound
+    rw [Vector.getElem_toArray] at eq
+    refine Evaluates.make (raw := x) (show Raw env g (.scalar k) xs[i] x from ⟨ok,eq⟩) ?_
     intro u w1 e k' scope out z
-    have read := h.fetch (w := w1) bound
-    rw [Vector.getElem_toArray] at read
     have eq : extent env (.scalar k) = k.width/8 := by
       simp [extent, cellCount, leafType, nativeType, NativeType.bytes]
     rw [eq] at ptr
-    exact produces_read scope (ptr.keep e k').2.2 (scalar_fits _) read
+    apply produces_read scope (ptr.keep e k').2.2 ok
+    exact fetch_cell (k := k) cell
   · have res : Resident env g w (.array dim t) xs off := ⟨.array base,align,fits,owned,stored⟩
-    rw [UInt64.add_assoc, Nat.toUInt64, ← UInt64.ofNat_add] at ptr
+    have := child_end (t := t) i
+    rw [← (fits.add (i := i.val * extent env t) (by omega)).1] at ptr
     exact (res.child i).read ctx ptr
 
 theorem Expression.arrayGet

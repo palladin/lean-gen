@@ -34,7 +34,7 @@ theorem State.mutated {d' : MachineData} {newState : σ.denoteIn env}
     (h : State g R s σ st w d) (keep : ∀ i, ¬g.mutableWord i → w' i = w i)
     (inside : g.c.inside d') (store : g.c.storage w' d') (stack : Active env g w' σ newState) :
     State g R s σ newState w' d' := by
-  refine ⟨inside,store,⟨?_, h.2.2.1.closed⟩, ?_, stack⟩
+  refine ⟨inside,store,⟨?_, h.2.2.1.linked⟩, ?_, stack⟩
   · intro σ t a b bound
     obtain ⟨x, i, eq, slot, safe, bits, read, val⟩ := h.2.2.1.value bound
     exact ⟨x,i,eq,slot,safe,bits,read.protected_word safe keep,val⟩
@@ -44,7 +44,7 @@ theorem State.mutated {d' : MachineData} {newState : σ.denoteIn env}
 
 theorem LocationPath.write [Cde.ByValue t] (loc : LocationPath env σ t)
     (state : State g R s σ st w d)
-    (ptr : Holds g.c w p (g.c.sp + (loc.offset g).toUInt64))
+    (ptr : Holds g.c w p (g.c.address (loc.offset g)))
     (src : Holds g.c w i raw) (val : Raw env g t x raw)
     (run : (Build.store (nativeType t) p i).run u = .ok ((),z)) (pl : Placed g z) :
     Eventually g.image.step (At g.image g.origin z (Invariant g R s.dimensions σ (loc.location.set x st)))
@@ -57,9 +57,8 @@ theorem LocationPath.write [Cde.ByValue t] (loc : LocationPath env σ t)
   rw [eq] at fits
   rw [ty] at align width
   have pos := width.pos
-  have room : loc.offset g / 8 < g.c.capacity := by omega
   have owned : g.mutableWord (loc.offset g/8) := res.owned 0 (eq.symm ▸ pos)
-  refine eventually_weaken _ _ _ _ ?_ (write_exec ptr src width align room run pl state.1 state.2.1)
+  refine eventually_weaken _ _ _ _ ?_ (write_range ptr src width align fits run pl state.1 state.2.1)
   rintro q ⟨pc,inside,store⟩
   refine ⟨pc, (state.mutated ?_ inside store (loc.replace state.2.2.2.2 ?_ ?_)).invariant⟩
   · intro j h
@@ -94,6 +93,7 @@ theorem Statement.store [Cde.ByValue t] {path : Cde.Suffix r σ}
   apply At.cases hit
   rintro data ⟨w1,state,_,early,_,bits,read,rep⟩
   obtain ⟨dest,eq,rfl⟩ := rep.raw.lvalue path
+  rw [dest.physical state.2.2.2.2] at read
   refine (value.run (ctx.advance e) comp pl (Nat.le_of_eq lev) st w1 data (state.change e.dims)).bind ?_
   intro val r hr
   apply At.cases hr

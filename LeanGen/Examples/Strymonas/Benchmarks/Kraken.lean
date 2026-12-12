@@ -59,7 +59,7 @@ namespace Context
 private def fp (c : Context) := c.t.regs.SP - 16
 private def sp (c : Context) := c.fp - 80
 private def frame (c : Context) : Frame :=
-  ⟨c.sp.toBitVec, 12, inputWords c.xs c.ptr c.rest⟩
+  ⟨c.sp.toBitVec, 12, inputWords c.xs c.ptr c.rest, .empty, by decide⟩
 
 private def registers (c : Context) : Reg64s :=
   { c.t.regs with X29 := c.fp, SP := c.sp }

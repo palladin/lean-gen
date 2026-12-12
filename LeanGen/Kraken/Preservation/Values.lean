@@ -80,26 +80,35 @@ structure World where
   image : Image
   origin : Nat
   c : Activation
-  args : List Actual
   extra : Nat
-  rest : DataMem
+  memory : DataMem → Prop
   runtime : RuntimeLinked image extra
-  outside : c.caller = Preservation.outside c.initial (Build.frameBytes c.final + 16) extra rest args
-  passed : Passed c.initial.regs 0 args
+  outside : c.caller = Std.ExtHashMap.sep (Kraken.Stack.Reserve extra c.sp.toBitVec) memory
   slots : Nat → Nat
   mutableWord : Nat → Prop
   level : Nat
 
-/-- Identify a buffer by its declared argument and actual address register. -/
-inductive InputBuffer (r : Reg64s) (k : Cde.Scalar) (xs : Array k.denote) (addr : UInt64) :
-    Nat → List Actual → Prop
-  | here {i as} : addr = arg r (i+1) → InputBuffer r k xs addr i (.array k xs :: as)
-  | base {i as k' x} : InputBuffer r k xs addr (i+1) as →
-      InputBuffer r k xs addr i (.scalar k' x :: as)
-  | buffer {i as k' ys} : InputBuffer r k xs addr (i+2) as →
-      InputBuffer r k xs addr i (.array k' ys :: as)
-
 def extent (env : Dim.Env) (t : Ty) := cellCount env t * (leafType t).bytes
+
+/-- A logical byte range lies entirely in one allocation domain. -/
+def Fits (c : Activation) (off n : Nat) : Prop :=
+  off + n ≤ c.capacity * 8 ∨ bufferStart ≤ off ∧ off + n ≤ bufferStart + c.borrow.size
+
+/-- Order borrowed storage before every nested stack allocation. -/
+def rank (off : Nat) := if off < bufferStart then 2^64 + off else off - bufferStart
+
+def Activation.address (c : Activation) (off : Nat) : UInt64 :=
+  if off < bufferStart then c.sp + off.toUInt64 else c.borrow.ptr + (off-bufferStart).toUInt64
+
+theorem Fits.add {c : Activation} {off n i : Nat} (h : Fits c off n) (le : i ≤ n) :
+    c.address (off+i) = c.address off + i.toUInt64 ∧ rank (off+i) = rank off + i := by
+  have := c.space
+  unfold Fits at h
+  simp only [Activation.address, rank, bufferStart] at *
+  split <;> split <;> try omega
+  · simp [Nat.toUInt64, UInt64.ofNat_add, UInt64.add_assoc, Nat.add_assoc]
+  · simp [show off+i-65536 = off-65536+i by omega, Nat.toUInt64, UInt64.ofNat_add,
+      UInt64.add_assoc]
 
 /-- Representation independent of the current contents of mutable locals.
 Only read-only array arguments can be captured directly by a binder. -/
@@ -113,8 +122,8 @@ def Raw (env : Dim.Env) (g : World) : (t : Ty) → t.denoteIn env → UInt64 →
     Cde.IsBase t ∧ depth r ≤ g.level ∧ ∃ p : LocationPath env r t, loc = p.location ∧
       ∀ slots, (∀ i, i < g.level → slots i = g.slots i) →
         let a := p.address slots
-        v = g.c.sp + (a.allocation + a.index * (leafType t).bytes).toUInt64
-  | .array _ (.scalar k), xs, v => InputBuffer g.c.initial.regs k xs.toArray v 0 g.args
+        v = g.c.address a.allocation + (a.index * (leafType t).bytes).toUInt64
+  | .array _ (.scalar k), xs, v => Readable g.memory k xs.toArray v
   | .array _ _, _, _ => False
 
 /-- Packed local cells are little-endian. The supported byte widths divide
@@ -138,17 +147,17 @@ def Stored (env : Dim.Env) (g : World) (w : Words) :
 def Contents (env : Dim.Env) (g : World) (w : Words) :
     (t : Ty) → t.denoteIn env → UInt64 → Prop
   | .array n t, xs, v => Raw env g (.array n t) xs v ∨
-    ∃ off, v = g.c.sp + off.toUInt64 ∧ off % (leafType t).bytes = 0 ∧
-      off + extent env (.array n t) ≤ g.c.capacity * 8 ∧
+    ∃ off, v = g.c.address off ∧ off % (leafType t).bytes = 0 ∧
+      Fits g.c off (extent env (.array n t)) ∧
       (∀ i, i < extent env (.array n t) → g.mutableWord ((off+i)/8)) ∧
       Cde.IsBase t ∧ Stored env g w (.array n t) xs off
   | t, x, v => Raw env g t x v
 
 def highWater (env : Dim.Env) (g : World) : Region → Nat
   | .closed | .root => 0
-  | .local t parent => g.slots (depth parent) + extent env t
+  | .local t parent => rank (g.slots (depth parent)) + extent env t
 
-/-- Each lexical scope owns a nonempty, disjoint allocation above its parent. -/
+/-- Each lexical scope owns a disjoint allocation above its parent. -/
 def Active (env : Dim.Env) (g : World) (w : Words) :
     (σ : Region) → σ.denoteIn env → Prop
   | .closed, _ => True
@@ -156,8 +165,8 @@ def Active (env : Dim.Env) (g : World) (w : Words) :
   | .local t parent, st =>
     let off := g.slots (depth parent)
     Active env g w parent st.2 ∧ Stored env g w t st.1 off ∧
-    highWater env g parent ≤ off ∧ off % 8 = 0 ∧ off + extent env t ≤ g.c.capacity * 8 ∧
-    (∀ i, i < extent env t → g.mutableWord ((off+i)/8)) ∧ Cde.Live parent t ∧ Cde.IsBase t ∧ 0 < extent env t
+    highWater env g parent ≤ rank off ∧ off % 8 = 0 ∧ Fits g.c off (extent env t) ∧
+    (∀ i, i < extent env t → g.mutableWord ((off+i)/8)) ∧ Cde.Live parent t ∧ Cde.IsBase t ∧ (0 < extent env t ∨ bufferStart ≤ off)
 
 def Protected (g : World) : Slot → Prop
   | .stack off => ¬g.mutableWord (off/8)
@@ -176,15 +185,17 @@ structure Bindings {env : Dim.Env} (g : World) (R : Relation env) (w : Words) : 
   value {σ t a b} : R.exp σ t a b →
     ∃ x v, a = (fun _ => .ok x) ∧ expressionAction b = pure v ∧
       Protected g v ∧ ∃ raw, Holds g.c w v raw ∧ Raw env g t x raw
-  closed {ps k a b} : R.symbol ps k a b → False
+  linked {ps k a b} : R.symbol ps k a b → g.c.borrow = .empty ∧
+    Callee g.image g.extra (KrakenCde.callee b).name ps k (Semantics.applyInputs ps a)
 
 /-- Static scope facts can be reused at each iteration. -/
 structure Scope {env : Dim.Env} (g : World) (R : Relation env) (s : BuildState) : Prop where
   aligned : s.size % 8 = 0
-  allocated {i : Nat} : g.mutableWord i → i * 8 < s.size
+  allocated {i : Nat} : g.mutableWord i → i * 8 < s.size ∨ 8192 ≤ i
   vars {σ t a b} : R.exp σ t a b → ∃ v, expressionAction b = pure v ∧ Earlier s v
   dims {i : Nat} {v} : s.dimensions[i]? = some v → Earlier s v
-  closed {ps k a b} : R.symbol ps k a b → False
+  linked {ps k a b} : R.symbol ps k a b → g.c.borrow = .empty ∧
+    Callee g.image g.extra (KrakenCde.callee b).name ps k (Semantics.applyInputs ps a)
 
 def Dims (env : Dim.Env) (g : World) (ds : Array Slot) (w : Words) : Prop :=
   ∀ i v, ds[i]? = some v → Protected g v ∧ ∃ raw, Holds g.c w v raw ∧ raw.toNat = env i

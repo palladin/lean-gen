@@ -71,14 +71,23 @@ structure Activation where
   initial : MachineData
   final : BuildState
   bound : final.size ≤ 32768
-  entry : Call (Build.frameBytes final + 16) caller ra initial
+  index : Nat
+  borrow : Borrow
+  input : Words
+  entry : Call (Build.frameBytes final + 16) (borrow.attach input caller) ra initial
 
 namespace Activation
 def capacity (c : Activation) := Build.frameBytes c.final / 8
 def fp (c : Activation) := c.initial.regs.SP - 16
 def sp (c : Activation) := c.fp - UInt64.ofNat (Build.frameBytes c.final)
-def frame (c : Activation) : Frame := ⟨c.sp.toBitVec, c.capacity + 2, c.caller⟩
+
 def regs (c : Activation) : Reg64s := {c.initial.regs with X29 := c.fp, SP := c.sp}
+
+def frame (c : Activation) : Frame :=
+  ⟨c.sp.toBitVec, c.capacity + 2, c.caller, c.borrow, by
+    have := c.bound
+    simp only [capacity, Build.frameBytes]
+    omega⟩
 
 def storage (c : Activation) (w : Words) (d : MachineData) : Prop :=
   c.frame.holds w d.dmem ∧ w c.capacity = c.initial.regs.X29 ∧
@@ -91,8 +100,8 @@ def inside (c : Activation) (d : MachineData) : Prop :=
 def start (c : Activation) (d : MachineData) : Prop :=
   (∃ w, c.storage w d) ∧ d.regs = c.regs ∧ d.status = c.initial.status
 
-def returned (c : Activation) {k : Cde.Scalar} (x : k.denote) (q : MachineState) : Prop :=
-  q.pc = c.ra ∧ Ret (Build.frameBytes c.final + 16) c.caller c.ra c.initial q.data ∧
+def withMemory (c : Activation) (R : DataMem → Prop) {k : Cde.Scalar} (x : k.denote) (q : MachineState) : Prop :=
+  q.pc = c.ra ∧ Ret (Build.frameBytes c.final + 16) R c.ra c.initial q.data ∧
     Runtime.decode k q.data.regs.X0 = x
 
 variable (c : Activation)
@@ -126,16 +135,24 @@ theorem alignment : c.initial.regs.SP.toBitVec % 16#64 = 0#64 ∧
     simp [BitVec.toNat_sub, Build.frameBytes]
     omega
 
-theorem enter : ∃ w, c.frame.holds w c.initial.dmem := by
+theorem attach_empty (w : Words) (R : DataMem → Prop) :
+    Borrow.empty.attach w R = R := rfl
+
+theorem enter (plain : c.borrow = .empty) : ∃ w, c.frame.holds w c.initial.dmem := by
   have h := c.entry.2.2
   unfold Kraken.AArch64.Stack.Reserve at h
   rw [← c.offset] at h
   have len : (c.capacity + 2)*8 = Build.frameBytes c.final + 16 := by have := c.bytes; omega
   rw [← len] at h
-  exact cells_of_owned (n := c.capacity + 2) (by have := c.space; omega) h
+  rw [plain, attach_empty] at h
+  obtain ⟨w, hw⟩ := cells_of_owned (n := c.capacity + 2) (by have := c.space; omega) h
+  refine ⟨w, ?_⟩
+  change _ =⋆ cells c.sp.toBitVec w (c.capacity + 2) ⋆ c.borrow.attach w c.caller
+  rw [plain, attach_empty]
+  exact hw
 
 theorem leave {mem : DataMem} {w : Words} (hm : c.frame.holds w mem) :
-    mem =⋆ Kraken.Stack.Reserve (Build.frameBytes c.final + 16) c.initial.regs.SP.toBitVec ⋆ c.caller := by
+    mem =⋆ Kraken.Stack.Reserve (Build.frameBytes c.final + 16) c.initial.regs.SP.toBitVec ⋆ c.borrow.attach w c.caller := by
   have len : (c.capacity + 2)*8 = Build.frameBytes c.final + 16 := by have := c.bytes; omega
   unfold Kraken.Stack.Reserve
   rw [← c.offset, ← len]
@@ -144,14 +161,14 @@ theorem leave {mem : DataMem} {w : Words} (hm : c.frame.holds w mem) :
 
 variable {m : Image} {name : String} {k : Cde.Scalar} {tail : Program}
 
-abbrev origin (c : Activation) (name : String) := (Build.prologue name c.final).length
+abbrev origin (c : Activation) (name : String) := c.index + (Build.prologue name c.final).length
 
 def linked (c : Activation) (m : Image) (name : String) (k : Cde.Scalar) (tail : Program) :=
-  m.program = (Build.finish name (.scalar k) c.final).code ++ tail
+  m.program.drop c.index = (Build.finish name (.scalar k) c.final).code ++ tail
 
 theorem suffix (h : c.linked m name k tail) :
     m.program.drop (c.origin name) = c.final.code.toList ++ (Build.epilogue ++ tail) := by
-  rw [h, origin, Build.finish]
+  rw [origin, ← List.drop_drop, h, Build.finish]
   simp only [List.append_assoc, List.drop_left]
 
 theorem loaded (h : c.linked m name k tail) : Loaded m (c.origin name) c.final := by
@@ -159,21 +176,21 @@ theorem loaded (h : c.linked m name k tail) : Loaded m (c.origin name) c.final :
   rw [c.suffix h]
   exact List.prefix_append ..
 
-theorem prologue (h : c.linked m name k tail) :
-    Eventually m.step (At m (c.origin name) {name} c.start) (m.atPC 0 c.initial) := by
-  obtain ⟨w, hw⟩ := c.enter
+theorem prologue (plain : c.borrow = .empty) (h : c.linked m name k tail) :
+    Eventually m.step (At m (c.origin name) {name} c.start) (m.atPC c.index c.initial) := by
+  obtain ⟨w, hw⟩ := c.enter plain
   let post := At m (c.origin name) {name} c.start
-  suffices Reaches m.program c.frame post 0 c.initial.regs c.initial.status w from
+  suffices Reaches m.program c.frame post c.index c.initial.regs c.initial.status w from
     this _ hw
   have prog := h
   unfold linked Build.finish Build.prologue at prog
   simp only [List.append_assoc, List.cons_append, List.nil_append] at prog
-  refine Reaches.label (name := name) (by rw [prog]; rfl) ?_
-  refine Reaches.push c.capacity (by rw [prog]; rfl) (Reaches.aligned_sp c.alignment.1)
+  refine Reaches.label (name := name) (at_head prog) ?_
+  refine Reaches.push c.capacity (at_head (after_head prog)) (Reaches.aligned_sp c.alignment.1)
     (Nat.lt_succ_self _) c.saveAddr ?_
-  refine Reaches.add .X29 .SP 0 (by rw [prog]; rfl) ?_
+  refine Reaches.add .X29 .SP 0 (at_head (after_head (after_head prog))) ?_
   refine adjust (Build.frameBytes c.final)
-    (tail := c.final.code.toList ++ (Build.epilogue ++ tail)) (by rw [prog]; rfl) ?_
+    (tail := c.final.code.toList ++ (Build.epilogue ++ tail)) (after_head (after_head (after_head prog))) ?_
   intro mem hm
   simp only [BitVec.add_zero]
   apply Eventually.done
@@ -184,14 +201,17 @@ theorem prologue (h : c.linked m name k tail) :
   · simp [Words.set]
   · simp [Words.set]
 
-theorem epilogue (h : c.linked m name k tail) {x : k.denote} {d : MachineData}
-    (ready : c.inside d) (result : Runtime.decode k d.regs.X0 = x) :
-    Eventually m.step (c.returned (k := k) x) (m.atPC (pos (c.origin name) c.final) d) := by
+theorem epilogue_register (h : c.linked m name k tail) {x : k.denote} {d : MachineData}
+    {w : Words} (hold : c.storage w d) (ready : c.inside d) (result : Runtime.decode k d.regs.X0 = x) :
+    Eventually m.step (fun q => c.withMemory (c.borrow.attach w c.caller) (k := k) x q ∧
+      q.data.regs.X0 = d.regs.X0) (m.atPC (pos (c.origin name) c.final) d) := by
   have prog : m.program.drop (pos (c.origin name) c.final) = Build.epilogue ++ tail := by
     rw [pos, ← List.drop_drop, c.suffix h, ← Array.length_toList, List.drop_left]
-  obtain ⟨⟨w, hw, savedFP, savedLR⟩, _, saved⟩ := ready
+  obtain ⟨hw, savedFP, savedLR⟩ := hold
+  have saved := ready.2.2
   have fpEq : d.regs.X29 = c.fp := saved.2.2.2.2.2.2.2.2.2.2
-  suffices Reaches m.program c.frame (c.returned (k := k) x)
+  suffices Reaches m.program c.frame (fun q => c.withMemory (c.borrow.attach w c.caller) (k := k) x q ∧
+      q.data.regs.X0 = d.regs.X0)
       (pos (c.origin name) c.final) d.regs d.status w from this _ hw
   unfold Build.epilogue at prog
   simp only [List.cons_append, List.nil_append] at prog
@@ -203,25 +223,34 @@ theorem epilogue (h : c.linked m name k tail) {x : k.denote} {d : MachineData}
   rw [savedFP, savedLR]
   refine Reaches.ret c.ra (at_head (after_head (after_head prog))) c.entry.2.1 ?_
   intro mem hm
-  refine ⟨rfl, ⟨?_, ?_, c.leave hm⟩, result⟩
+  refine ⟨⟨rfl, ⟨?_, ?_, c.leave hm⟩, result⟩,rfl⟩
   · exact congrArg UInt64.toBitVec (UInt64.sub_add_cancel _ 16)
   · obtain ⟨a,b,c,d,e,f,g,h,i,j,_⟩ := saved
     exact ⟨a,b,c,d,e,f,g,h,i,j,rfl⟩
 
 
+theorem epilogue (h : c.linked m name k tail) {x : k.denote} {d : MachineData}
+    {w : Words} (hold : c.storage w d) (ready : c.inside d) (result : Runtime.decode k d.regs.X0 = x) :
+    Eventually m.step (c.withMemory (c.borrow.attach w c.caller) (k := k) x) (m.atPC (pos (c.origin name) c.final) d) := by
+  exact eventually_weaken _ _ _ _ (fun _ h => h.1) (c.epilogue_register h hold ready result)
+
 /-- Machine-level procedure composition. This includes a real return for
 success, a transfer to abort for a fault, and all finite execution prefixes
 in the divergent case. -/
-theorem call (h : c.linked m name k tail) {source : Except Semantics.Fault k.denote}
+theorem call (plain : c.borrow = .empty) (h : c.linked m name k tail) {source : Except Semantics.Fault k.denote}
     (body : Simulates m (c.origin name) {name} c.final source c.start
       (fun x d => c.inside d ∧ Runtime.decode k d.regs.X0 = x)) :
-    Observes m source (c.returned (k := k)) (m.atPC 0 c.initial) := by
-  apply Observes.before (c.prologue h)
+    Observes m source (c.withMemory c.caller (k := k)) (m.atPC c.index c.initial) := by
+  apply Observes.before (c.prologue plain h)
   intro q hq
   apply (body.post hq).after
   intro x r hr
   apply At.cases hr
-  exact fun d hd => c.epilogue h hd.1 hd.2
+  intro d hd
+  obtain ⟨w,hw⟩ := hd.1.1
+  have final := c.epilogue h hw hd.1 hd.2
+  rw [plain, attach_empty] at final
+  exact final
 
 end Activation
 

@@ -323,7 +323,7 @@ private def bindFunction {ps : List CdeTop.Param} {r : Cde.Scalar} (name : Strin
 
 /-- Accumulate the ABI operands in evaluation order. Each array contributes a length
 and an address, and argument evaluation finishes before the named call. -/
-private def applyCall {σ : Cde.Region} {r : Cde.Scalar} (f : AArch64.Function) (params : List CdeTop.Param)
+def applyCall {σ : Cde.Region} {r : Cde.Scalar} (f : AArch64.Function) (params : List CdeTop.Param)
     (args : Build (Array Slot)) : CdeTop.Call (Value σ) r params :=
   match params with
   | [] => ⟨args >>= Build.call f.name f.signature⟩
@@ -424,6 +424,10 @@ theorem compileKernel_of_leaf {ps : List CdeTop.Param} {r : Cde.Scalar} {name : 
 instantiated here without replaying the source or inspecting native output. -/
 abbrev kernelOperations := target.toOperations
 
+/-- The selected function behind a typed reference in a lowered procedure. -/
+def callee {ps : List CdeTop.Param} {r : Cde.Scalar} (s : kernelOperations.Symbol ps r) :
+    AArch64.Function := s.function
+
 def operand {σ : Cde.Region} {t : Cde.Ty} (v : Slot) : kernelOperations.Exp σ t := ⟨pure v⟩
 
 def expressionAction {σ : Cde.Region} {t : Cde.Ty} (v : kernelOperations.Exp σ t) : Build Slot := v.run
@@ -434,6 +438,70 @@ def resultAction {σ : Cde.Region} {t : Cde.Ty} (x : kernelOperations.Stm σ t) 
 
 def procedureAction {ps : List CdeTop.Param} {r : Cde.Scalar} (x : kernelOperations.Proc ps r) : Build Slot :=
   x.run
+
+/-- Expose the exact ordered entries used by the module compiler. -/
+theorem entries_of_compileModule {α : Type} (m : top.Module α) [CdeTop.CheckExport top α]
+    {fs : AArch64.Module} (compiled : compileModule m = .ok fs) :
+    ∃ value entries, m.linkWith @top.bindProc = .ok (value,entries) ∧
+      fs = entries.map (fun e => callee e.symbol.value) := by
+  obtain ⟨⟨value,entries⟩,linked,out⟩ := CdeTop.exists_of_bind_eq_ok compiled
+  unfold CdeTop.Module.link at linked
+  obtain ⟨⟨v,all⟩,built,result⟩ := CdeTop.exists_of_bind_eq_ok linked
+  obtain ⟨_,_,eq⟩ := CdeTop.exists_of_bind_eq_ok result
+  cases eq
+  cases out
+  exact ⟨_,_,built,rfl⟩
+
+/-- The selected function comes from the same validated open body, either
+by the unary selector or by running the general instruction builder. -/
+theorem bound_open {scope : List CdeTop.Prototype} {ps : List CdeTop.Param} {r : Cde.Scalar}
+    (p : CdeTop.OpenKernel scope ps r) (previous : CdeTop.Symbols top.Symbol scope)
+    {name : String} {sym : top.Symbol ps r}
+    (bound : top.bindProc (CdeTop.Symbols.entries scope previous) name (p.build top previous) = .ok sym) :
+    let describe := (p.build top previous).describe
+    CdeTop.Link.validate (CdeTop.Link.contains (CdeTop.Symbols.entries scope previous))
+      name ps r describe = .ok () ∧
+    sym.definition = ⟨name,ps,r,describe {}⟩ ∧
+    (callee sym.value).name = name ∧
+    (AArch64.leaf? ⟨name,ps,r,describe {}⟩ = some (callee sym.value) ∨
+      Build.function name (.scalar r)
+        (procedureAction (p.build kernelOperations (fun {_} i => (previous i).value))) =
+          .ok (callee sym.value)) := by
+  let defs := CdeTop.Symbols.entries scope previous
+  let proc := p.build top previous
+  refine ⟨CdeTop.Link.validate_of_bind (C := target) (interpret := @interpret) bound,
+    CdeTop.Link.definition_of_bind (C := target) (interpret := @interpret) bound, ?_⟩
+  have impl := CdeTop.Link.bind_value_of_ok (C := target) (interpret := @interpret)
+    (scope := defs) (name := name) (proc := proc) (symbol := sym) bound
+  unfold interpret at impl
+  cases h : AArch64.leaf? ⟨name,ps,r,proc.describe {}⟩ with
+  | some f =>
+    rw [h] at impl
+    have eq : f = callee sym.value := congrArg Symbol.function (Except.ok.inj impl)
+    refine ⟨?_, .inl (congrArg some eq)⟩
+    rw [← eq]
+    unfold AArch64.leaf? at h
+    split at h
+    · rename_i defn name' e key
+      obtain ⟨rfl,_,_,_⟩ := CdeTop.Link.Definition.mk.inj key
+      obtain ⟨_,_,made⟩ := Option.bind_eq_some_iff.mp h
+      cases made
+      rfl
+    · contradiction
+  | none =>
+    rw [h] at impl
+    have project := CdeTop.Link.lower_open (C := target) (vars := variables)
+      (link := @interpret) p @previous {}
+    change bindFunction name (proc.lower {}) = .ok sym.value at impl
+    unfold proc at impl
+    rw [project] at impl
+    obtain ⟨f,built,same⟩ := CdeTop.exists_of_bind_eq_ok impl
+    have eq : f = callee sym.value := congrArg Symbol.function (Except.ok.inj same)
+    refine ⟨?_,.inr (built.trans (congrArg Except.ok eq))⟩
+    unfold Build.function at built
+    obtain ⟨⟨_,_⟩,_,result⟩ := CdeTop.exists_of_bind_eq_ok built
+    rw [← eq,← Except.ok.inj result]
+    rfl
 
 /-- When the single-register selector declines a body, the linker returns
 exactly the program built by interpreting its final operations. -/

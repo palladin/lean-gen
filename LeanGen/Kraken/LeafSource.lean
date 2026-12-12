@@ -29,7 +29,8 @@ inductive Evaluates : Term → UInt64 → UInt64 → Prop where
 private def accepts : Term → Bool
   | .app f _ => accepts f
   | .op op => op == "lit" || op == "add" || op == "mul"
-  | .var _ | .reference .. => true
+  | .var _ => true
+  | .reference _ ps r _ => decide (ps = [.base .u64] ∧ r = .u64)
   | _ => false
 
 private theorem Evaluates.accepts_op {t : Term} {x v} (h : Evaluates t x v) :
@@ -76,13 +77,20 @@ private def checkProc (x : UInt64) : {ps : List Param} → {r : Cde.Scalar} →
   | _, _, .entry, a, b =>
     ∀ {e v}, b.describe {} = argument e → Evaluates e x v → a 0 x = .ok v
 
+/-- A recorded body accepted by the inliner agrees with the linked
+source function at every input and every argument of a nested call. -/
+def Inline {ps : List Param} {r : Cde.Scalar} (a : Semantics.Function ps r) (t : Term) : Prop :=
+  ∀ (hp : ps = [.base .u64]) (hr : r = .u64), by
+    subst ps r
+    exact ∀ {e x v}, t = argument e → Evaluates e x v → a x = .ok v
+
 private def relation (x : UInt64) : Operations.Relation source target where
   exp σ t a b := ∀ {v}, Evaluates (b.describe scope) x v →
     ∀ (hs : σ = .closed) (ht : t = .scalar .u64), expression a hs ht v
   stm σ t a b := ∀ {e v}, b.describe scope = .app (.op "ret") e → Evaluates e x v →
     ∀ (hs : σ = .closed) (ht : t = .scalar .u64), statement a hs ht v
   proc _ _ a b := ∀ pos, checkProc x pos a b
-  symbol _ _ _ _ := False
+  symbol ps r a b := b.definition.params = ps ∧ b.definition.result = r ∧ Inline a b.definition.body
 
 private theorem numeric (x : UInt64) (σ : Cde.Region) (k : Cde.Scalar) :
     (relation x).toRelation.NumLaws σ k where
@@ -142,6 +150,55 @@ local macro "unselected" : tactic => `(tactic| (
   first
     | (rename_i he hv hs ht; exact notReturn he rfl)
     | (rename_i hv hs ht; exact reject hv rfl)))
+
+private theorem dead (x : UInt64) {σ : Cde.Region} {r : Cde.Scalar}
+    (ps : List Param) (a : Call (source.Exp σ) r ps)
+    (b : Recorded (Call (KrakenCde.kernelOperations.Exp σ) r ps))
+    (h : accepts (b.describe scope) = false) :
+    (relation x).calls σ r ps a (Link.call ps b) := by
+  induction ps with
+  | nil => exact fun ev _ _ => False.elim (reject ev h)
+  | cons p ps ih =>
+    cases p with
+    | base =>
+      intro u v _
+      rw [Link.call]
+      exact ih (a u) _ h
+    | array =>
+      intro n u v _
+      rw [Link.call]
+      exact ih (a u) _ h
+
+private theorem ref_inv {name : String} {a b : Term} {x v}
+    (h : Evaluates (.app (.reference name [.base .u64] .u64 b) a) x v) :
+    ∃ e u, b = argument e ∧ Evaluates a x u ∧ Evaluates e u v := by
+  generalize he : Term.app _ a = t at h
+  cases h <;> simp at he
+  obtain ⟨⟨_,rfl⟩,rfl⟩ := he
+  exact ⟨_,_,rfl,by assumption,by assumption⟩
+
+private theorem inline_call (x : UInt64) {σ : Cde.Region} {ps : List Param} {r : Cde.Scalar}
+    {a : source.Symbol ps r} {b : target.Symbol ps r} (h : (relation x).symbol ps r a b) :
+    (relation x).calls σ r ps (source.call a) (target.call b) := by
+  obtain ⟨params,result,valid⟩ := h
+  by_cases sig : ps = [.base .u64] ∧ r = .u64
+  · obtain ⟨rfl,rfl⟩ := sig
+    intro u v arg val hv hs ht
+    subst σ
+    change Evaluates (.app (.reference b.definition.name b.definition.params b.definition.result
+      b.definition.body) (v.describe scope)) x val at hv
+    rw [params,result] at hv
+    obtain ⟨e,z,body,harg,hbody⟩ := ref_inv hv
+    have hz : u () = .ok z := arg harg rfl rfl
+    cases ht
+    change (do (← (do return a (← u ()) : Except Semantics.Fault (Except Semantics.Fault UInt64)))) = .ok val
+    rw [hz]
+    exact valid rfl rfl body hbody
+  · apply dead x ps
+    change accepts (.reference b.definition.name b.definition.params b.definition.result
+      b.definition.body) = false
+    rw [params,result,accepts]
+    simp [sig]
 
 private theorem laws (x : UInt64) : (relation x).Laws where
   num := numeric x _
@@ -203,7 +260,7 @@ private theorem laws (x : UInt64) : (relation x).Laws where
       rfl
     · exact (Term.app.inj he).2
   argArray := by intro _ _ _ _ _ _ _ pos; cases pos
-  call := by intro _ _ _ _ _ h; exact False.elim h
+  call := inline_call x
 
 /-- All standalone kernels recognized by the unary selector compute the value
 of their recorded expression under the direct interpreter. -/
@@ -212,5 +269,20 @@ theorem source_correct (p : Kernel [.base .u64] .u64) {e : Term} {x v : UInt64}
     Semantics.evalKernel p x = .ok v := by
   have rel := (p.construction source target (relation x)).preserves (laws x)
   exact rel .entry recorded h
+
+/-- The induction for a module retains the semantic interpretation of
+every earlier reference the selector might inline. -/
+theorem inline_open {decls : List Prototype} {ps : List Param} {r : Cde.Scalar}
+    (p : OpenKernel decls ps r) (prev : Symbols Semantics.Linked decls)
+    (native : Symbols KrakenCde.top.Symbol decls)
+    (prior : ∀ {q} (i : Declared decls q), (native i).definition.params = q.params ∧
+      (native i).definition.result = q.result ∧ Inline (prev i).value (native i).definition.body) :
+    Inline (Semantics.openFunction p prev) ((p.build KrakenCde.top native).describe {}) := by
+  intro hp hr
+  subst ps r
+  intro e x v recorded h
+  have inputs := p.construction source target (relation x)
+    (fun {_} i => (prev i).value) native (fun i => prior i)
+  exact (inputs.preserves (laws x)) .entry recorded h
 
 end LeanGen.AArch64.Leaf

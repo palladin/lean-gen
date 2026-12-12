@@ -10,13 +10,65 @@ namespace LeanGen.AArch64
 open Kraken (WellFormedLayout)
 open Std.ExtHashMap
 
+/-- The first 8192 logical words are reserved for the stack (at most
+4096 slots and a saved register pair). Higher indices describe the
+caller-owned bytes, independent of their actual machine address. -/
+abbrev bufferStart : Nat := 65536
+
+def Words.bytes (w : Words) (off n : Nat) : List UInt8 :=
+  List.ofFn fun i : Fin n =>
+    ((w ((off+i.val)/8)).toBytes)[(off+i.val)%8]'(by rw [UInt64.toBytes_length]; omega)
+
+structure Borrow where
+  ptr : UInt64
+  size : Nat
+  fits : size ≤ 2^64
+
+def Borrow.empty : Borrow := ⟨0, 0, Nat.zero_le _⟩
+
+def Borrow.part (b : Borrow) (w : Words) :=
+  Eq ((Words.bytes w bufferStart b.size).At b.ptr.toBitVec)
+
+def Borrow.attach (b : Borrow) (w : Words) (rest : DataMem → Prop) : DataMem → Prop :=
+  if b.size = 0 then rest else b.part w ⋆ rest
+
+theorem Borrow.separate (b : Borrow) (w : Words) (rest : DataMem → Prop) :
+    b.attach w rest = b.part w ⋆ rest := by
+  unfold attach
+  split
+  · rename_i h
+    rw [part, h]
+    have emptyPart : Eq ((Words.bytes w bufferStart 0).At b.ptr.toBitVec) = (emp : DataMem → Prop) := by
+      funext m
+      exact propext eq_comm
+    rw [emptyPart, emp_sep]
+  · rfl
+
+theorem Borrow.kept (b : Borrow) {w v : Words} (h : ∀ i, 8192 ≤ i → v i = w i) :
+    b.part v = b.part w := by
+  unfold part Words.bytes
+  congr 3
+  funext i
+  simp only [h _ (by unfold bufferStart; omega : 8192 ≤ (bufferStart + i.val) / 8)]
+
 structure Frame where
   start : BitVec 64
   count : Nat
   caller : DataMem → Prop
+  borrow : Borrow
+  bounded : count ≤ 8192
 
 def Frame.holds (f : Frame) (w : Words) (m : DataMem) :=
-  m =⋆ cells f.start w f.count ⋆ f.caller
+  m =⋆ cells f.start w f.count ⋆ f.borrow.attach w f.caller
+
+theorem Frame.write {f : Frame} {w : Words} {m : DataMem} {i : Nat} (hi : i < f.count)
+    (h : f.holds w m) (x : UInt64) :
+    f.holds (w.set i x) (Mem.storeInt m (wordAddr f.start i) 8 x.toBitVec.toInt) := by
+  have preserve := f.borrow.kept (w := w) (v := w.set i x)
+    (fun j hj => ite_eq_right (by have := f.bounded; omega))
+  unfold holds
+  rw [Borrow.separate, preserve, ← Borrow.separate]
+  exact (cells_load_store hi h).2 x
 
 /-- All byte memories satisfying this stack view must reach the postcondition. -/
 def Reaches (p : Program) [WellFormedLayout p] (f : Frame) (post : MachineState → Prop)
@@ -310,7 +362,7 @@ theorem str (d : RegOrZr .W64) (a : RegOrSp .W64) (off i : Nat)
   have hp := cells_load_store hi hm
   simp only [eval_mem, addr, regZr, MachineData.store, Kraken.Effects.All_require_write_access,
     show (RegWidth.W64 : MemWidth).bytes = 8 from rfl, hp.1, Kraken.Effects.All]
-  exact h _ (hp.2 _)
+  exact h _ (Frame.write hi hm _)
 
 /-- The prologue's pre-indexed store saves FP and LR in two adjacent slots. -/
 theorem push (i : Nat)
@@ -340,7 +392,7 @@ theorem push (i : Nat)
   have sp : r.setRegOrSp .SP (wordAddr f.start i) = {r with SP := r.SP - 16} := by
     rw [← addr]; rfl
   rw [sp]
-  exact h _ (hq.2 r.X30)
+  exact h _ (Frame.write hi (Frame.write (Nat.lt_of_succ_lt hi) hm _) _)
 
 theorem pop (i : Nat)
     (hd : p[k]? = some (instr (.LDP .X29 .X30 ⟨.SP, .imm ⟨16, some .Post⟩⟩)))

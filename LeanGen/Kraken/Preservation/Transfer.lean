@@ -56,8 +56,8 @@ theorem produces_read (ctx : Scope g R s) (ptr : Holds g.c w p addr)
 
 def writeWord (w : Words) (off n : Nat) (v : UInt64) := patch w off n (storeValue n v)
 
-theorem write_exec (ptr : Holds g.c w p (g.c.sp + off.toUInt64)) (val : Holds g.c w i raw)
-    (width : Width ty.bytes) (aligned : off % ty.bytes = 0) (room : off/8 < g.c.capacity)
+theorem write_range (ptr : Holds g.c w p (g.c.address off)) (val : Holds g.c w i raw)
+    (width : Width ty.bytes) (aligned : off % ty.bytes = 0) (room : Fits g.c off ty.bytes)
     (built : (Build.store ty p i).run s = .ok ((), u)) (placed : Placed g u)
     (inside : g.c.inside d) (storage : g.c.storage w d) :
     Eventually g.image.step (At g.image g.origin u (fun data =>
@@ -73,10 +73,27 @@ theorem write_exec (ptr : Holds g.c w p (g.c.sp + off.toUInt64)) (val : Holds g.
   refine write_step width placed.1.last (width.fit aligned) room rfl ?_
   intro m hm
   let w' := writeWord w off ty.bytes raw
+  have disjoint : off/8 < g.c.capacity ∨ 8192 ≤ off/8 := by
+    have := width.pos
+    unfold Fits bufferStart at room
+    omega
+  have := g.c.space
   have fp : w' g.c.capacity = g.c.initial.regs.X29 := (patch_same (by omega)).trans storage.2.1
   have lr : w' (g.c.capacity+1) = g.c.initial.regs.X30 := (patch_same (by omega)).trans storage.2.2
   apply Eventually.done
   exact ⟨by rw [pos_push], ⟨⟨w',hm,fp,lr⟩,inside.2⟩,hm,fp,lr⟩
+
+theorem write_exec (ptr : Holds g.c w p (g.c.sp + off.toUInt64)) (val : Holds g.c w i raw)
+    (width : Width ty.bytes) (aligned : off % ty.bytes = 0) (room : off/8 < g.c.capacity)
+    (built : (Build.store ty p i).run s = .ok ((), u)) (placed : Placed g u)
+    (inside : g.c.inside d) (storage : g.c.storage w d) :
+    Eventually g.image.step (At g.image g.origin u (fun data =>
+      g.c.inside data ∧ g.c.storage (writeWord w off ty.bytes raw) data))
+      (g.image.atPC (pos g.origin s) d) := by
+  apply write_range (off := off) _ val width aligned (.inl (by have := width.fit aligned; omega))
+    built placed inside storage
+  rw [Activation.address, ite_eq_left (by have := g.c.space; unfold bufferStart; omega)]
+  exact ptr
 
 theorem produces_offset (ctx : Scope g R s) (ptr : Holds g.c w p addr)
     (idx : Holds g.c w i raw) (width : Width ty.bytes) :

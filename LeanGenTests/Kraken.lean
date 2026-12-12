@@ -1,6 +1,7 @@
 import LeanGen.Examples
 import LeanGen.Kraken.Execute
 import LeanGen.Kraken.KernelPreservation
+import LeanGen.Kraken.MutArrayPreservation
 import LeanGen.Testing.NativeCall
 
 set_option autoImplicit false
@@ -30,6 +31,19 @@ example : ∃ fs, KrakenCde.compileKernel "retarget" Examples.Memory.Kernel.reta
     rintro ⟨a,b⟩
     rfl
 
+-- The in-place compiler returns a count and updates exactly the input array.
+example : ∃ f, KrakenCde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace = .ok f ∧
+    MutArrayAgrees .u32 .u64 "square_in_place" f (fun xs =>
+      .ok ((Examples.Memory.Spec.squareInPlace xs).1.toUInt64, (Examples.Memory.Spec.squareInPlace xs).2)) := by
+  have success : (KrakenCde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace).isOk := by
+    rfl'
+  cases h : KrakenCde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace with
+  | error msg => rw [h] at success; contradiction
+  | ok f =>
+    exact ⟨f,rfl, compileMutArray_spec Examples.Memory.Kernel.squareInPlace
+      (fun xs => ((Examples.Memory.Spec.squareInPlace xs).1.toUInt64, (Examples.Memory.Spec.squareInPlace xs).2))
+      h Examples.Memory.squareInPlace_correct⟩
+
 -- The illustrated loop is a concrete well-formed image with no external calls.
 example (base : Int64) :
     Preservation.RuntimeLinked
@@ -42,6 +56,27 @@ example (base : Int64) :
 -- Exercise selection at both sides of the 12-bit immediate boundary.
 section
 open scoped LeanGen.Cde
+
+-- A byte array can start unaligned and end in the middle of a machine word.
+-- Leave the two neighbouring bytes outside the borrowed buffer.
+private def doubleBytes : CdeTop.MutArrayKernel .u8 .u64 := .argMutArray fun C {n} {_} xs =>
+  cde {
+    C.forFin n fun i => cde {
+      let x := xs[i]
+      xs[i] := x + x
+    }
+    return C.sizeOps.toUInt64 (C.dim n)
+  }
+
+private def checkBytes (xs expected : List UInt8) : Except String Bool := do
+  let f ← KrakenCde.compileMutArray "double_bytes" doubleBytes
+  let start := machine { X0 := xs.length.toUInt64, X1 := 0x101 } ((17 :: xs ++ [42]).At 0x100)
+  let final ← Module.execute #[f] "double_bytes" start 700
+  return final.regs.X0 == xs.length.toUInt64 &&
+    Mem.loadBytes final.dmem 0x100 (xs.length + 2) == some (17 :: expected ++ [42])
+
+#guard (checkBytes [] []).toOption == some true
+#guard (checkBytes [255, 0, 1, 128, 5, 6, 7, 8, 9] [254, 0, 2, 0, 10, 12, 14, 16, 18]).toOption == some true
 
 private def nested : CdeTop.Kernel [.base .u64] .u64 := .of fun C =>
   C.argBase "x" fun x =>

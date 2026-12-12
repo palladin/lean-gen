@@ -72,7 +72,7 @@ theorem return_exec {s t : BuildState} {m : Image} {o : Nat} {ret : Slot}
   apply Eventually.done
   exact ⟨rfl, ⟨⟨_, memory, fp, lr⟩, sp, saved⟩, decode⟩
 
-private theorem selector_signature {name : String} {ps : List Param} {k : Cde.Scalar}
+theorem selector_signature {name : String} {ps : List Param} {k : Cde.Scalar}
     {body : CdeTop.Link.Term} {f : AArch64.Function}
     (h : leaf? ⟨name, ps, k, body⟩ = some f) : ps = [.base .u64] ∧ k = .u64 := by
   unfold leaf? at h
@@ -117,6 +117,17 @@ private theorem leaf_agrees {name : String} {p : Kernel [.base .u64] .u64} {f : 
   · rw [← same, Runtime.decode, ← Cde.Scalar.toBits_u64, Cde.Scalar.ofBits_toBits]
 
 
+/-- A typed export in this image can be called at its actual entry label,
+with any read-only argument representations and any caller-owned remainder. -/
+def Callee (m : Image) (bytes : Nat) (name : String) (ps : List Param) (k : Cde.Scalar)
+    (source : ProcArgs ps → Except Semantics.Fault k.denote) : Prop :=
+  ∃ idx : Nat, m.program[idx]? = some (.label name) ∧
+  ∀ (xs : ProcArgs ps) (d : MachineData) (ra : Int64) (P : DataMem → Prop),
+    Conforms d.regs P 0 (actuals ps xs) → Call bytes P ra d →
+    Observes m (source xs) (fun x q =>
+      q.pc = ra ∧ Ret bytes P ra d q.data ∧ Admissible (.scalar k) q.data.regs.X0 ∧
+        Runtime.decode k q.data.regs.X0 = x) (m.atPC idx d)
+
 def BodyCorrect : Prop :=
   ∀ {env : Cde.Dim.Env} {k : Cde.Scalar} {R : Relation env} {s t : BuildState}
     {a : (Semantics.kernelOperations env).Stm .closed (.scalar k)}
@@ -130,7 +141,7 @@ def BodyCorrect : Prop :=
     Passed c.initial.regs 0 args →
     Simulates m o s t (Semantics.executeWith env a) (c.filled s.params.size) (c.result ret k)
 
-private theorem has_inputs (ps : List Param) : Nonempty (ProcArgs ps) := by
+theorem has_inputs (ps : List Param) : Nonempty (ProcArgs ps) := by
   induction ps with
   | nil => exact ⟨()⟩
   | cons p ps ih =>
@@ -159,16 +170,16 @@ private theorem regular_agrees {ps : List Param} {k : Cde.Scalar} {p : Kernel ps
       (Build.finish name (.scalar k) final).code by simp [Module.program]] at linked
   refine ⟨by rw [linked]; rfl, ?_⟩
   intro extra runtime xs initial ra rest inputs preserved passed call
-  let c : Activation := ⟨preserved, ra, initial, final, bound, call⟩
-  have link : c.linked m name k tail := linked
+  let c : Activation := ⟨preserved, ra, initial, final, bound, 0, .empty, fun _ => 0, call⟩
+  have link : c.linked m name k tail := by simpa only [show c.index = 0 from rfl, List.drop_zero, Activation.linked] using linked
   have placed := c.loaded link
   have midPlaced := placed.before load
-  apply c.call link
+  apply c.call rfl link
   obtain ⟨R, s, a, b, formals, derived, value, built⟩ := (entry xs).opened
   obtain ⟨ctx, _⟩ := formals.forward ⟨fun h => False.elim h, fun h => False.elim h⟩
   have e := Forward.result (derived.interpret Forward.laws ctx) built
   have setup := formals.execute c rfl (Nat.le_trans e.size load.size)
-    (midPlaced.before e) passed
+    (midPlaced.before e) (passed.conforms (rest := rest))
   have work := bodies (c := c) (rest := rest) formals derived built midPlaced load.size runtime rfl passed
   rw [value]
   intro d hd

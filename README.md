@@ -45,9 +45,20 @@ For the [loop above](LeanGen/Examples/Strymonas/Benchmarks/Kraken.lean),
 `sumOfSquares_machine_spec` gives the result for every input array with
 an explicit 96-byte stack requirement.
 
-Separate proofs cover [linked procedures](LeanGen/Examples/Procedures/Kraken.lean)
-and the [writable array example](LeanGen/Examples/Memory/Kraken.lean).
-The native tests also exercise assembly printing, linking and execution on hardware.
+Two more theorems extend this agreement to writable arrays and named procedures.
+
+- [`compileMutArray_correct`](LeanGen/Kraken/MutArrayPreservation.lean) covers
+  every successfully compiled `MutArrayKernel`. On return, the scalar result
+  and every element of the borrowed array match Lean. The rest of the caller’s
+  memory is preserved.
+- [`compileModule_correct`](LeanGen/Kraken/ModulePreservation.lean) covers
+  every declared procedure in a successfully compiled `KernelModule`.
+  Calls to earlier definitions may be inlined or use a branch and return.
+  Read-only arguments may share storage.
+
+Both proofs use the same assumptions about valid calls, stack space, program
+layout and runtime helpers. The native tests also exercise assembly printing,
+linking and execution on hardware.
 
 ## Examples
 

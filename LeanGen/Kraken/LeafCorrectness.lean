@@ -113,6 +113,33 @@ def Agrees (p : Program) (name : String) (source : UInt64 → Except Semantics.F
       (fun t s => source t.regs.X0 = .ok s.regs.X0 ∧
         s = { t with regs := { t.regs with X0 := s.regs.X0 } }) h
 
+private theorem execute_at {fn : UInt64 → Except Semantics.Fault UInt64} {e : Term} {code : Program}
+    (name : String) (recorded : ∀ {x v}, Evaluates e x v → fn x = .ok v)
+    (compiled : unary e = some code) {image tail : Program} [WellFormedLayout image]
+    {idx : Nat} (linked : image.drop idx = packaged name code ++ tail)
+    (t : MachineData) (ra : Int64) (lr : t.regs.X30.toBitVec = ra.toBitVec) :
+    Eventually (step1 image.toExecutable) (fun s =>
+      s.pc = ra ∧ fn t.regs.X0 = .ok s.data.regs.X0 ∧
+      s.data = { t with regs := { t.regs with X0 := s.data.regs.X0 } })
+      ⟨t, image.toExecutable.addrOf idx⟩ := by
+  obtain ⟨v, hv, run⟩ := unary_correct compiled t.regs.X0
+  let f : Frame := ⟨0, 0, Eq t.dmem, .empty, by decide⟩
+  let post := fun s : MachineState => s.pc = ra ∧ fn t.regs.X0 = .ok s.data.regs.X0 ∧
+    s.data = { t with regs := { t.regs with X0 := s.data.regs.X0 } }
+  suffices Reaches image f post idx t.regs t.status (fun _ => 0) from
+    this t.dmem (by simp [Frame.holds, f, Borrow.attach, Borrow.empty, cells, Std.ExtHashMap.emp_sep])
+  refine Reaches.label (name := name) (atHead linked) ?_
+  refine run (tail := instr (.RET .X30) :: tail) t.regs ?_ ?_
+  · rw [← List.drop_drop,linked]
+    simp [packaged, List.append_assoc]
+  refine Reaches.ret ra (atHead (tail := tail) ?_) lr ?_
+  · rw [← List.drop_drop, ← List.drop_drop,linked]
+    simp [packaged, List.append_assoc]
+  intro m hm
+  have he : t.dmem = m := by simpa [Frame.holds, f, Borrow.attach, Borrow.empty, cells, Std.ExtHashMap.emp_sep] using hm
+  subst m
+  exact ⟨rfl, recorded hv, rfl⟩
+
 private theorem execute {p : Kernel [.base .u64] .u64} {e : Term} {code : Program}
     (name : String) (recorded : (p KrakenCde.top).describe {} = argument e)
     (compiled : unary e = some code) {image tail : Program} [WellFormedLayout image]
@@ -122,23 +149,24 @@ private theorem execute {p : Kernel [.base .u64] .u64} {e : Term} {code : Progra
       s.pc = ra ∧ Semantics.evalKernel p t.regs.X0 = .ok s.data.regs.X0 ∧
       s.data = { t with regs := { t.regs with X0 := s.data.regs.X0 } })
       ⟨t, image.toExecutable.addrOf 0⟩ := by
-  obtain ⟨v, hv, run⟩ := unary_correct compiled t.regs.X0
-  let f : Frame := ⟨0, 0, Eq t.dmem⟩
-  let post := fun s : MachineState => s.pc = ra ∧ Semantics.evalKernel p t.regs.X0 = .ok s.data.regs.X0 ∧
-    s.data = { t with regs := { t.regs with X0 := s.data.regs.X0 } }
-  suffices Reaches image f post 0 t.regs t.status (fun _ => 0) from
-    this t.dmem (by simp [Frame.holds, f, cells, Std.ExtHashMap.emp_sep])
-  refine Reaches.label (name := name) (by rw [linked]; rfl) ?_
-  refine run (tail := instr (.RET .X30) :: tail) t.regs ?_ ?_
-  · rw [linked]
-    simp [packaged, List.append_assoc]
-  refine Reaches.ret ra (atHead (tail := tail) ?_) lr ?_
-  · rw [linked, ← List.drop_drop]
-    simp [packaged, List.append_assoc]
-  intro m hm
-  have he : t.dmem = m := by simpa [Frame.holds, f, cells, Std.ExtHashMap.emp_sep] using hm
-  subst m
-  exact ⟨rfl, source_correct p recorded hv, rfl⟩
+  exact execute_at name (fun h => source_correct p recorded h) compiled
+    (idx := 0) (tail := tail) (by rwa [List.drop_zero]) t ra lr
+
+/-- An inlined body runs at its own label in a larger module. -/
+theorem inline_exec {name : String} {f : AArch64.Function} {term : Term}
+    {fn : Semantics.Function [.base .u64] .u64}
+    (valid : Inline fn term) (selected : leaf? ⟨name,[.base .u64],.u64,term⟩ = some f)
+    {image tail : Program} [WellFormedLayout image] {idx : Nat}
+    (linked : image.drop idx = f.code ++ tail) :
+    image[idx]? = some (.label name) ∧ ∀ (t : MachineData) (ra : Int64),
+    t.regs.X30.toBitVec = ra.toBitVec →
+    Eventually (step1 image.toExecutable) (fun s =>
+      s.pc = ra ∧ fn t.regs.X0 = .ok s.data.regs.X0 ∧
+      s.data = { t with regs := { t.regs with X0 := s.data.regs.X0 } })
+      ⟨t, image.toExecutable.addrOf idx⟩ := by
+  obtain ⟨e, code, recorded, built, shape⟩ := selected_shape selected
+  rw [shape] at linked
+  exact ⟨atHead linked,execute_at name (valid rfl rfl recorded) built linked⟩
 
 /-- The register selector remains correct in a larger linked image. -/
 theorem selected_exec {p : Kernel [.base .u64] .u64} {name : String} {f : AArch64.Function}

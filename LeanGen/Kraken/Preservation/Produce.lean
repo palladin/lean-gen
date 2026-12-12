@@ -67,6 +67,7 @@ theorem save_exec {out : Slot} {x : XReg}
     omega
   have free : ¬g.mutableWord slot := by
     intro h
+    have := g.c.space
     have := ctx.allocated h
     omega
   let post := At g.image g.origin (push after store)
@@ -92,6 +93,7 @@ theorem save_exec {out : Slot} {x : XReg}
     w', ⟨hm, fp, lr⟩, ?_, ?_⟩
   · rw [pos_push]
   · intro j hj
+    have := g.c.space
     exact ite_eq_right (by omega)
   · have eq : w' slot = v := ite_eq_left rfl
     have read := Holds.slot (c := g.c) (w := w') room

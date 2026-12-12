@@ -67,7 +67,7 @@ theorem select_exec [Cde.ByValue t] {a : BuildState} {final : BuildState}
   let slot := s.size/8
   have align : slot*8 = s.size := by unfold slot; have := ctx.aligned; omega
   have cap : slot < g.c.capacity := by have := g.c.space; omega
-  have free : ¬g.mutableWord slot := by intro h; have := ctx.allocated h; omega
+  have free : ¬g.mutableWord slot := by have := g.c.space; intro h; have := ctx.allocated h; omega
   apply load_exec (r := data.regs) (flags := data.status) load pl.1 valid.1.2.1 read _ data.dmem valid.2.1.1
   refine Reaches.str .X9 .SP _ slot placed.1.last (Reaches.aligned_sp ?_)
     (Nat.lt_trans cap (Nat.lt_add_of_pos_right (by decide))) ?_ ?_
@@ -82,7 +82,8 @@ theorem select_exec [Cde.ByValue t] {a : BuildState} {final : BuildState}
   let new := words.set slot bits
   have kept : Kept s w new := by
     intro j hj
-    exact (ite_eq_right (show ¬j = slot by omega)).trans (keep j (Nat.lt_of_lt_of_le hj e.size))
+    have := g.c.space
+    exact (ite_eq_right (show ¬j = slot by omega)).trans (keep j (hj.imp_left (fun h => Nat.lt_of_lt_of_le h e.size)))
   have loaded : Holds g.c new (.stack s.size) bits := by
     have h := Holds.slot (c := g.c) (w := new) cap
     rw [align, show new slot = bits from ite_eq_left rfl] at h

@@ -1,4 +1,4 @@
-import LeanGen.Kraken.Preservation.Fill
+import LeanGen.Kraken.Preservation.Pending
 
 /-! Fundamental lemma for every derivation of the supported final operations. -/
 
@@ -24,14 +24,14 @@ private theorem under {a : (Semantics.kernelOperations env).Exp σ t} {b : kerne
     (h : R.Assumptions S) : (R.bind a b).Assumptions (S.bind a b) :=
   (more h).bind .here
 
-/-- Procedure arguments are handled at entry. A closed standalone kernel has
-no procedure symbols, so no call can be derived under its scope. -/
+/-- Procedure arguments are handled at entry. Each partially applied call
+tracks its remaining parameters and the earlier procedure it will invoke. -/
 def Sound (R : Relation env) : (q : Form) → q.denote (Semantics.kernelOperations env) →
     q.denote kernelOperations → Prop
   | .exp _ _, a, b => Expression R a b
   | .stm _ _, a, b => Statement R a b
   | .init _ _, a, b => Initializer R a b
-  | .call .., _, _ => R.Assumptions (Forward.stable env) → False
+  | .call σ ps r, a, b => Applied R σ ps r a b
   | .proc _ _, a, b => Procedure R a b
 
 private theorem procedure_case {ps : List CdeTop.Param} {r : Cde.Scalar} {a b}
@@ -233,19 +233,19 @@ theorem fundamental {q : Form} {a b} (d : Derives R q a b) :
     exact procedure_case (.argArray name (fun n {_ _} => (body n (under h)).1))
   | invoke x =>
     intro S h
-    exact ⟨.invoke (h.symbol x), fun ctx => ctx.symbol (h.symbol x)⟩
+    exact ⟨.invoke (h.symbol x), Applied.invoke (h.symbol x)⟩
   | baseArg _ _ a b =>
     intro S h
     exact ⟨.baseArg (a h).1 (b h).1,
-      (a h).2⟩
+      Applied.scalar (a h).2 (b h).1 (b h).2⟩
   | arrayArg _ _ a b =>
     intro S h
     exact ⟨.arrayArg (a h).1 (b h).1,
-      (a h).2⟩
+      Applied.array (a h).2 (b h).1 (b h).2⟩
   | callResult _ a =>
     intro S h
     exact ⟨.callResult (a h).1,
-      ⟨fun ctx => False.elim ((a h).2 ctx.stable)⟩⟩
+      Applied.result (a h).2⟩
 
 theorem statement_sound : StatementSound := by
   intro env R σ t a b d

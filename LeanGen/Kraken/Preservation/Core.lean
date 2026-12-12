@@ -152,7 +152,7 @@ theorem Forward.binaryCore (n : Nat) (op : Build.Binary) :
 theorem Produced.before {out : Slot} {raw : UInt64} (h : Produced g u z w out raw d)
     (e : Extends s u) : Produced g s z w out raw d := by
   obtain ⟨ins, early, safe, w', store, keep, read⟩ := h
-  exact ⟨ins, early, safe, w', store, fun i h => keep i (Nat.lt_of_lt_of_le h e.size), read⟩
+  exact ⟨ins, early, safe, w', store, fun i h => keep i (h.imp_left (fun h => Nat.lt_of_lt_of_le h e.size)), read⟩
 
 abbrev applyTwo (left right : Slot) (act : Build Unit) : Build Slot := do
   Build.load .X9 left

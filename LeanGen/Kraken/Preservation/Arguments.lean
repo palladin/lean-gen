@@ -89,6 +89,108 @@ theorem scalar_fits {k : Cde.Scalar} (x : k.denote) :
   exact ⟨sizes.1, by rw [Nat.toUInt64, UInt64.toNat_ofNat_of_lt' fits]; exact bound⟩
 
 
+theorem focus_bytes {a : BitVec 64} {l x r : List UInt8} (h : l.length + x.length + r.length ≤ 2^64) :
+    Eq ((l ++ x ++ r).At a) =
+      Eq (x.At (a + BitVec.ofNat 64 l.length)) ⋆
+        (Eq (l.At a) ⋆ Eq (r.At (a + BitVec.ofNat 64 (l.length+x.length)))) := by
+  rw [Mem.At_append_sep _ _ _ (by rw [List.length_append]; exact h),
+    Mem.At_append_sep _ _ _ (by omega), List.length_append, sep_assoc, sep_comm_l]
+
+
+
+section
+variable {k : Cde.Scalar} {xs : Array k.denote} {addr : UInt64} {i : Nat}
+
+theorem packed_len (l : List k.denote) :
+    (l.flatMap fun x => Int.toBytes (k.width / 8) (k.toBits x)).length = l.length * (k.width / 8) := by
+  induction l with
+  | nil => simp
+  | cons x l ih =>
+    rw [List.flatMap_cons, List.length_append, Int.toBytes_length, ih, List.length_cons, Nat.succ_mul, Nat.add_comm]
+
+theorem packed_focus (hi : i < xs.size) (le : xs.size * (k.width/8) ≤ 2^64) :
+    ∃ tail, Eq ((packed k xs).At addr.toBitVec) =
+      Eq ((Int.toBytes (k.width/8) (k.toBits xs[i])).At
+        (addr + (i * (k.width/8)).toUInt64).toBitVec) ⋆ tail := by
+  let encode := fun x => Int.toBytes (k.width / 8) (k.toBits x)
+  let left := (xs.toList.take i).flatMap encode
+  let right := (xs.toList.drop (i+1)).flatMap encode
+  have bound : i < xs.toList.length := by simpa
+  have eq : packed k xs = left ++ encode xs[i] ++ right := by
+    have split : xs.toList = xs.toList.take i ++ xs.toList[i] :: xs.toList.drop (i+1) := by
+      rw [List.getElem_cons_drop bound, List.take_append_drop]
+    change xs.toList.flatMap encode = _
+    conv => lhs; rw [split, List.flatMap_append, List.flatMap_cons, Array.getElem_toList, ← List.append_assoc]
+  have size := packed_len (k := k) xs.toList
+  change (packed k xs).length = _ at size
+  rw [eq, List.length_append, List.length_append, Array.length_toList] at size
+  have ll : left.length = i * (k.width/8) := by
+    unfold left encode
+    rw [packed_len, List.length_take, Nat.min_eq_left (Nat.le_of_lt bound)]
+  rw [eq, focus_bytes (Nat.le_trans (Nat.le_of_eq size) le), ll]
+  exact ⟨_,rfl⟩
+
+end
+
+/-- Each element can be isolated in the same footprint. Two arguments
+can therefore refer to overlapping read-only storage. -/
+def Readable (P : DataMem → Prop) (k : Cde.Scalar) (xs : Array k.denote) (addr : UInt64) : Prop :=
+  ∀ i (hi : i < xs.size), ∃ x : UInt64, Admissible (.scalar k) x ∧ Runtime.decode k x = xs[i] ∧
+    ∃ tail, P = Eq ((Int.toBytes (k.width/8) x.toNat).At
+      (addr + (i * (k.width/8)).toUInt64).toBitVec) ⋆ tail
+
+def Conforms (r : Reg64s) (P : DataMem → Prop) : Nat → List Actual → Prop
+  | _, [] => True
+  | i, .scalar k x :: as =>
+    (Admissible (.scalar k) (arg r i) ∧ Runtime.decode k (arg r i) = x) ∧ Conforms r P (i+1) as
+  | i, .array k xs :: as =>
+    (arg r i).toNat = xs.size ∧ Readable P k xs (arg r (i+1)) ∧ Conforms r P (i+2) as
+
+theorem Readable.frame {P Q : DataMem → Prop} {k : Cde.Scalar} {xs : Array k.denote} {addr : UInt64}
+    (h : Readable P k xs addr) : Readable (Q ⋆ P) k xs addr := by
+  intro i hi
+  obtain ⟨x,ok,eq,rest,split⟩ := h i hi
+  exact ⟨x,ok,eq,_,by rw [split,sep_comm_l]⟩
+
+theorem Conforms.frame {P Q : DataMem → Prop} {r : Reg64s} {i : Nat} {args : List Actual}
+    (h : Conforms r P i args) : Conforms r (Q ⋆ P) i args := by
+  induction args generalizing i with
+  | nil => trivial
+  | cons a xs ih =>
+    cases a with
+    | scalar => exact ⟨h.1, ih h.2⟩
+    | array => exact ⟨h.1, h.2.1.frame, ih h.2.2⟩
+
+theorem Passed.conforms {r : Reg64s} {rest : DataMem} {i : Nat} {args : List Actual}
+    (h : Passed r i args) : Conforms r (caller r rest i args) i args := by
+  induction args generalizing i with
+  | nil => trivial
+  | cons a xs ih =>
+    cases a with
+    | scalar k x =>
+      refine ⟨?_,ih h.2⟩
+      have fits : k.toBits x < UInt64.size :=
+        Nat.lt_of_lt_of_le (k.toBits_lt _) (Nat.pow_le_pow_right (by decide) (by
+          cases k with
+          | int i => cases i <;> decide
+          | _ => decide : k.width ≤ 64))
+      rw [h.1]
+      exact ⟨scalar_fits x,by rw [Runtime.decode,Nat.toUInt64,UInt64.toNat_ofNat_of_lt' fits,
+        Cde.Scalar.ofBits_toBits]⟩
+    | array k ys =>
+      obtain ⟨len,sz,le,tail⟩ := h
+      refine ⟨by rw [len,Nat.toUInt64,UInt64.toNat_ofNat_of_lt' sz],?_,(ih tail).frame⟩
+      intro j hj
+      have fits : k.toBits ys[j] < UInt64.size :=
+        Nat.lt_of_lt_of_le (k.toBits_lt _) (Nat.pow_le_pow_right (by decide) (by
+          cases k with
+          | int i => cases i <;> decide
+          | _ => decide : k.width ≤ 64))
+      obtain ⟨part,focus⟩ := packed_focus (addr := arg r (i+1)) hj le
+      refine ⟨_,scalar_fits ys[j],?_,part ⋆ caller r rest (i+2) xs,?_⟩
+      · rw [Runtime.decode,Nat.toUInt64,UInt64.toNat_ofNat_of_lt' fits,Cde.Scalar.ofBits_toBits]
+      · rw [caller,focus,sep_assoc,Nat.toUInt64,UInt64.toNat_ofNat_of_lt' fits]
+
 namespace Activation
 def filled (c : Activation) (i : Nat) (d : MachineData) : Prop :=
   (∃ w, c.storage w d ∧ ∀ j < i, w j = arg c.initial.regs j) ∧
@@ -195,9 +297,9 @@ theorem Formals.prefixCode (h : Formals env R s args S t) :
 
 /-- All spills succeed with the actual word values in exactly the slots
 recorded in the compiler's bindings. No register or flag changes. -/
-theorem Formals.execute (c : Activation) (h : Formals env R s args S t)
+theorem Formals.execute (c : Activation) {P : DataMem → Prop} (h : Formals env R s args S t)
     (aligned : s.size = s.params.size * 8) (fits : t.size ≤ c.final.size)
-    (placed : Loaded m o t) (passed : Passed c.initial.regs s.params.size args) :
+    (placed : Loaded m o t) (passed : Conforms c.initial.regs P s.params.size args) :
     Simulates m o s t (.ok ()) (c.filled s.params.size) (fun _ => c.filled t.params.size) := by
   induction h with
   | nil => exact Simulates.pure fun _ h => h
@@ -205,14 +307,14 @@ theorem Formals.execute (c : Activation) (h : Formals env R s args S t)
     obtain ⟨_, size, params⟩ := parameter_code p
     obtain ⟨inPlace, left⟩ := passed
     have load := parameter_exec c p aligned (Nat.le_trans tail.prefixCode.2 fits)
-      (tail.prefixCode.1.trans placed) (by rw [inPlace]; exact scalar_fits x)
+      (tail.prefixCode.1.trans placed) inPlace.1
     have next := ih (by omega) fits placed (by rw [params]; exact left)
     intro d hd
     exact Observes.before (load d hd) (fun _ h => next.post h)
   | @array _ _ s u v t k xs len ptr rest _ p q tail ih =>
     obtain ⟨_, size, params⟩ := parameter_code p
     obtain ⟨_, size', params'⟩ := parameter_code q
-    obtain ⟨_, _, _, left⟩ := passed
+    obtain ⟨_, _, left⟩ := passed
     have avail : v.size ≤ c.final.size := Nat.le_trans tail.prefixCode.2 fits
     have atV : Loaded m o v := tail.prefixCode.1.trans placed
     have a := parameter_exec c p aligned (by omega) (parameter_before q atV)

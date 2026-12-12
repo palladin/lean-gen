@@ -61,6 +61,7 @@ theorem iterations (ctx : Scope g R s) (lev : depth σ = g.level) (room : s.size
   have early : Earlier a (.stack s.size) := Nat.lt_of_lt_of_le (Nat.lt_add_of_pos_right (by decide : 0 < 8)) step.size
   have free : Protected g (.stack s.size) := by
     intro used
+    have := g.c.space
     have := ctx.allocated used
     omega
   have save : Holds g.c w (.stack s.size) (w (s.size/8)) := by
