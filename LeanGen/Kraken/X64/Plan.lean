@@ -42,6 +42,8 @@ inductive Step where
   | store (size : Size) (src base : Word) (offset : Nat)
   | offset (dst base : Word) (bytes : Int)
   | index (dst base idx : Word) (scale : Size)
+  | addImm (subtract word32 : Bool) (value : Nat)
+  | add32 | sub32 | mul32 | and32 | or32 | xor32
   | sub (dst src : Word)
   | mul (dst src : Word)
   | bitAnd | bitOr | bitXor

@@ -113,6 +113,17 @@ public def lowerStep (id : Nat) : Step → Program
     [op (.lea (reg dst) ⟨some (.reg base.reg), none, .int64 (.ofInt bytes)⟩)]
   | .index dst base idx scale =>
     [op (.lea (reg dst) ⟨some (.reg base.reg), some ⟨idx.reg, scale.width⟩, .int64 0⟩)]
+  | .addImm sub word32 n =>
+    let w := if word32 then Width.W32 else Width.W64
+    let dst : Dst w := .reg (.low .rax w)
+    let src := Operand.imm (w := w) (.int64 (.ofNat n))
+    [.instr (.regular .W64 w (if sub then .sub dst src else .add dst src))]
+  | .add32 => [.instr (.regular .W64 .W32 (.add (.reg .eax) (.reg .r12d)))]
+  | .sub32 => [.instr (.regular .W64 .W32 (.sub (.reg .eax) (.reg .r12d)))]
+  | .mul32 => [.instr (.regular .W64 .W32 (.imul none (.reg .eax) (.reg .r12d)))]
+  | .and32 => [.instr (.regular .W64 .W32 (.and (.reg .eax) (.reg .r12d)))]
+  | .or32 => [.instr (.regular .W64 .W32 (.or (.reg .eax) (.reg .r12d)))]
+  | .xor32 => [.instr (.regular .W64 .W32 (.xor (.reg .eax) (.reg .r12d)))]
   | .sub dst src => [op (.sub (.reg (reg dst)) (.reg (reg src)))]
   | .mul dst src => [op (.imul none (.reg (reg dst)) (.reg (reg src)))]
   | .bitAnd => [op (.and (.reg .rax) (.reg .r12))]

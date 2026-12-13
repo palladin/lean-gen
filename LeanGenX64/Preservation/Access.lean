@@ -48,16 +48,32 @@ theorem load_value (n : Nat) (v : UInt64) :
 def sizeFor : Nat → Size
   | 1 => .byte | 2 => .half | 4 => .word | _ => .double
 
-def readOp (n : Nat) := Step.load (sizeFor n) .lhs .rhs 0
-def writeOp (n : Nat) := Step.store (sizeFor n) .lhs .rhs 0
+/-- A direct displacement uses the stack pointer. Otherwise the address register
+already contains the complete address. -/
+def resolved (disp : Option Nat) (sp tmp : UInt64) : UInt64 :=
+  match disp with
+  | none => tmp
+  | some off => sp + off.toUInt64
+
+theorem resolved_eq (disp : Option Nat) (r : Reg64s) :
+    r.get64 (Build.addressBase disp).reg + (Int64.ofNat (disp.getD 0)).toBitVec =
+      (resolved disp r.rsp r.r12).toBitVec := by
+  cases disp with
+  | none => exact BitVec.add_zero _
+  | some off => rfl
+
+variable {disp : Option Nat}
+
+def readOp (disp : Option Nat) (n : Nat) := Step.load (sizeFor n) .lhs (Build.addressBase disp) (disp.getD 0)
+def writeOp (disp : Option Nat) (n : Nat) := Step.store (sizeFor n) .lhs (Build.addressBase disp) (disp.getD 0)
 
 def Fetch (f : Storage) (w : Words) (addr : UInt64) (n : Nat) (v : UInt64) : Prop :=
   ∀ m, f.holds w m →
     Mem.loadInt m addr.toBitVec n = some (Int.ofBytes (Int.toBytes n (storeValue n v)))
 
-theorem read_step (width : Width n) (hd : Loaded m o (push s (readOp n)))
-    (fit : v.toNat < 2 ^ (n*8)) (read : Fetch f w r.r12 n v)
-    (h : Reaches m.program f post (pos o (push s (readOp n))) {r with rax := v} flags w) :
+theorem read_step (width : Width n) (hd : Loaded m o (push s (readOp disp n)))
+    (fit : v.toNat < 2 ^ (n*8)) (read : Fetch f w (resolved disp r.rsp r.r12) n v)
+    (h : Reaches m.program f post (pos o (push s (readOp disp n))) {r with rax := v} flags w) :
     Reaches m.program f post (pos o s) r flags w := by
   intro z data hm
   obtain ⟨tail,placed⟩ := hd.last
@@ -77,9 +93,11 @@ theorem read_step (width : Width n) (hd : Loaded m o (push s (readOp n)))
       List.cons_append,List.nil_append] at placed
     apply step_at (Frame.head placed)
     simp only [op,Directive.interp,Instr.interp,Operation.interp,Operand.interp,RegOrMem.interp,
-      mem,Word.reg,AddrExpr.interp,ConstExpr.interp!,BitVec.signed,BitVec.toAddressSize,
-      Width.bits, Kraken.Effects.All,Reg64s.get64,MachineData.load]
-    simp [take,BitVec.ofInt_toInt,Width.bytes, hv,Kraken.Effects.All_require_read_access]
+      mem,AddrExpr.interp,ConstExpr.interp!,BitVec.signed,BitVec.toAddressSize,
+      Width.bits, Kraken.Effects.All,MachineData.load]
+    simp only [take, BitVec.ofInt_add, BitVec.ofInt_toInt, Int.add_zero, BitVec.setWidth_eq,
+      show BitVec.ofInt 64 (Int64.ofNat (disp.getD 0)).toInt = (Int64.ofNat (disp.getD 0)).toBitVec from BitVec.ofInt_toInt,
+      resolved_eq disp r, Width.bytes, hv, Kraken.Effects.All_require_read_access]
   · change Frame.Runs m.program (k := pos o s + 1)
       ⟨{r with rax := .ofBitVec ((BitVec.ofInt (8*1) (Int.ofBytes _)).setWidth 64)},z,flags,false,data⟩ post
     rw [value]
@@ -97,9 +115,9 @@ theorem read_step (width : Width n) (hd : Loaded m o (push s (readOp n)))
     rw [bits,BitVec.setWidth_eq]
     exact h z data hm
 
-theorem write_step {c : Activation} (width : Width n) (hd : Loaded m o (push s (writeOp n)))
-    (fit : off%8+n ≤ 8) (within : Fits c off n) (addr : r.r12 = c.address off)
-    (h : Reaches m.program c.frame post (pos o (push s (writeOp n))) r flags (patch w off n (storeValue n r.rax))) :
+theorem write_step {c : Activation} (width : Width n) (hd : Loaded m o (push s (writeOp disp n)))
+    (fit : off%8+n ≤ 8) (within : Fits c off n) (addr : resolved disp r.rsp r.r12 = c.address off)
+    (h : Reaches m.program c.frame post (pos o (push s (writeOp disp n))) r flags (patch w off n (storeValue n r.rax))) :
     Reaches m.program c.frame post (pos o s) r flags w := by
   intro z data hm
   obtain ⟨tail,placed⟩ := hd.last
@@ -113,13 +131,15 @@ theorem write_step {c : Activation} (width : Width n) (hd : Loaded m o (push s (
   have take (x : BitVec 64) : x.take 64 = x := by simp [BitVec.take, BitVec.extractLsb']
   rcases width with rfl | rfl | rfl | rfl
   all_goals
-    simp only [writeOp,lowerStep,sizeFor,Size.width,Word.reg,List.cons_append,List.nil_append] at placed
+    simp only [writeOp,lowerStep,sizeFor,Size.width,show Word.lhs.reg = .rax from rfl,List.cons_append,List.nil_append] at placed
     apply step_at (Frame.head placed)
     simp only [Directive.interp,Instr.interp,Operation.interp,Operand.interp,RegOrMem.interp,
-      mem,Word.reg,AddrExpr.interp,ConstExpr.interp!,BitVec.signed,BitVec.toAddressSize,
-      Width.bits, Kraken.Effects.All,Reg64s.get64,MachineData.set,MachineData.store,get]
-    simp [take,BitVec.ofInt_toInt,Width.bytes,read,Kraken.Effects.All_require_write_access]
-    simp [storeValue] at cont
+      mem,AddrExpr.interp,ConstExpr.interp!,BitVec.signed,BitVec.toAddressSize,
+      Width.bits, Kraken.Effects.All,MachineData.set,MachineData.store,get]
+    simp only [take, BitVec.ofInt_add, BitVec.ofInt_toInt, Int.add_zero, BitVec.setWidth_eq,
+      show BitVec.ofInt 64 (Int64.ofNat (disp.getD 0)).toInt = (Int64.ofNat (disp.getD 0)).toBitVec from BitVec.ofInt_toInt,
+      resolved_eq disp r, Width.bytes,read,Kraken.Effects.All_require_write_access]
+    unfold storeValue at cont
     exact cont
 
 end Preservation

@@ -108,19 +108,19 @@ private theorem update (c : Context) {w : Words} {i : Nat} (hi : i < c.xs.size)
   exact mapPrefix_step hi c.fits hm
 
 private theorem header :
-    Counted program 8 36 2 ".L_square_in_place_0" ".L_square_in_place_1" :=
+    Counted program 8 35 2 ".L_square_in_place_0" ".L_square_in_place_1" :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 variable [WellFormedLayout program]
 
 private theorem leave (c : Context) {w : Words} (inv : c.Inv c.xs.size w)
     (a b : UInt64) (flags : StatusFlags) :
-    Reaches program (c.frame c.xs.size) c.finish 36 (c.running a b) flags w := by
+    Reaches program (c.frame c.xs.size) c.finish 35 (c.running a b) flags w := by
   refine Reaches.label (name := ".L_square_in_place_1") rfl ?_
   refine Reaches.ldr .X0 .SP 0 0 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
   refine Reaches.add .SP .X29 0 rfl ?_
-  change Reaches program (c.frame c.xs.size) c.finish 39
+  change Reaches program (c.frame c.xs.size) c.finish 38
     { c.running a b with X0 := w 0, SP := c.fp + 0 } flags w
   rw [UInt64.add_zero]
   refine Reaches.pop 8 rfl (Reaches.aligned_sp c.alignment.2.1)
@@ -182,12 +182,11 @@ private theorem body (c : Context) {i : Nat} {w : Words}
     (of_decide_eq_true rfl) rfl ?_
   refine Reaches.ldr .X10 .SP 32 4 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
-  refine Reaches.mul .X9 .X9 .X10 rfl ?_
-  simp only [x9, x10, set9, set10]
-  change Reaches program (c.frame i) c.finish 27 (c.running (x*x) x) t w₅
-  refine Reaches.narrow32 rfl ?_
-  change Reaches program (c.frame i) c.finish 28 (c.running (x*x).toUInt32.toUInt64 x) t w₅
-  rw [show (x*x).toUInt32 = square c.xs[i] by simp [x, square]]
+  refine Reaches.mul32 rfl ?_
+  simp only [set9, set10]
+  change Reaches program (c.frame i) c.finish 27
+    (c.running (x.toUInt32 * x.toUInt32).toUInt64 x) t w₅
+  rw [show x.toUInt32 * x.toUInt32 = square c.xs[i] by simp [x, square]]
   refine Reaches.str .X9 .SP 48 6 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
   refine Reaches.ldr .X10 .SP 40 5 rfl (Reaches.aligned_sp c.alignment.2.2)
@@ -197,7 +196,7 @@ private theorem body (c : Context) {i : Nat} {w : Words}
   simp only [x9, set9, set10]
   let y := (square c.xs[i]).toUInt64
   let w₆ := w₅.set 6 y
-  change Reaches program (c.frame i) c.finish 31 (c.running y addr) t w₆
+  change Reaches program (c.frame i) c.finish 30 (c.running y addr) t w₆
   have inv₆ : c.Inv i w₆ := ⟨inv.size, inv.ptr, inv.index, inv.savedFP, inv.savedLR⟩
   refine Reaches.store32 (c.frame (i+1)) c.xs[i] rfl ?_ ?_
   · intro m hm

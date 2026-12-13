@@ -277,7 +277,19 @@ theorem load (d : RegOrZr .W64) (a : RegOrSp .W64) (off : Nat) (v : UInt64)
   rw [hvb]
   exact h m hm
 
-/-- The mask emitted after 32-bit arithmetic discards the upper half. -/
+/-- A write to W9 also clears the upper half of X9. -/
+theorem mul32
+    (hd : p[k]? = some (.instr ⟨.W32, .MADD .W9 .W9 .W10 .WZR⟩))
+    (h : Reaches p f post (k+1)
+      (r.setRegOrZr .X9 (r.X9.toUInt32 * r.X10.toUInt32).toUInt64.toBitVec) flags w) :
+    Reaches p f post k r flags w := by
+  intro m hm
+  apply step_at hd
+  simp only [Directive.interp, Instr.interp, Kraken.Effects.All, Operation.interp,
+    show r.getRegOrZr .WZR = 0#32 from rfl, BitVec.add_zero, MachineData.setRegOrZr]
+  exact h m hm
+
+/-- Truncate a result computed in a 64-bit register to 32 bits. -/
 theorem narrow32
     (hd : p[k]? = some (instr (.UBFM .X9 .X9 0 31)))
     (h : Reaches p f post (k+1)

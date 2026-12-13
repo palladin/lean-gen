@@ -301,6 +301,45 @@ private def narrow (C : CdeTop) : C.Module (CdeTop.Ref C [.base .i8] .u16) := do
 
 #guard !(Build.function "too_large" .ptr (Build.alloc .flag 32769)).isOk
 
+-- Inspect the emitted operations before the function prologue and epilogue.
+-- A stack slot holding a pointer must still be loaded before dereferencing it.
+section
+private def selected {D α : Type} (action : Native.Build D α) : Array D :=
+  ((action.run {name := "selection", size := 16}).toOption.map (·.2.code)).getD #[]
+
+private def wordType : Native.NativeType := .scalar .i32
+
+#guard Build.directOffset wordType (.address 16380) == some 16380
+#guard Build.directOffset wordType (.address 16384) == none
+#guard Build.directOffset wordType (.address 2) == none
+#guard Build.directOffset wordType (.stack 8) == none
+#guard X64.Build.directOffset (.stack 8) == none
+#guard X64.Build.directOffset (.address 32760) == some 32760
+
+#guard selected (Build.read wordType (.address 8)) matches
+  #[.instr ⟨.W32, .LDR .W9 _⟩, _]
+#guard selected (Build.read wordType (.stack 8)) matches
+  #[_, .instr ⟨.W32, .LDR .W9 _⟩, _]
+#guard selected (Build.store wordType (.address 8) (.stack 0)) matches
+  #[_, .instr ⟨.W32, .STR .W9 _⟩]
+#guard selected (X64.Build.read wordType (.address 8)) matches
+  #[.load .word .lhs .stack 8, _]
+#guard selected (X64.Build.store wordType (.address 8) (.stack 0)) matches
+  #[_, .store .word .lhs .stack 8]
+#guard selected (X64.Build.read wordType (.stack 8)) matches
+  #[.load .double .rhs .stack 8, .load .word .lhs .rhs 0, _]
+
+-- A single word operation includes the truncation, even on the register fallback.
+#guard selected (Build.bin wordType .add (.stack 0) (.literal 4095)) matches
+  #[_, .instr ⟨.W32, .ADD_e .W9 .W9 _⟩, _]
+#guard selected (Build.bin wordType .sub (.stack 0) (.literal 4096)) matches
+  #[_, _, .instr ⟨.W32, .SUB_s .W9 .W9 _⟩, _]
+#guard selected (X64.Build.bin wordType .sub (.stack 0) (.literal 0x7fffffff)) matches
+  #[_, .addImm true true 0x7fffffff, _]
+#guard selected (X64.Build.bin wordType .add (.stack 0) (.literal 0x80000000)) matches
+  #[_, .literal .rhs 0x80000000, .add32, _]
+end
+
 /-- 4096 fits a System V LEA displacement, beyond the immediate range of
 the AArch64 leaf selector. The two targets make independent decisions. -/
 private def add4096 : CdeTop.Kernel [.base .u64] .u64 := .of fun C =>

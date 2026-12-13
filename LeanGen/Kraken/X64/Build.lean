@@ -175,15 +175,31 @@ def offset (ty : NativeType) (p i : Slot) : Build Slot := do
   emit (.index .lhs .lhs .rhs (← size ty.bytes))
   save .lhs
 
+/-- Frame addresses fit a signed 32-bit displacement. A stack value may itself
+contain a pointer, so only a known address can use the displacement directly. -/
+def directOffset : Slot → Option Nat
+  | .address off => if off < 2 ^ 31 then some off else none
+  | _ => none
+
+def addressBase : Option Nat → Word
+  | some _ => .stack
+  | none => .rhs
+
+def prepareAddress (p : Slot) : Option Nat → Build Unit
+  | some _ => pure ()
+  | none => load .rhs p
+
 def read (ty : NativeType) (p : Slot) : Build Slot := do
-  load .rhs p
-  emit (.load (← size ty.bytes) .lhs .rhs 0)
+  let off := directOffset p
+  prepareAddress p off
+  emit (.load (← size ty.bytes) .lhs (addressBase off) (off.getD 0))
   save .lhs
 
 def store (ty : NativeType) (p v : Slot) : Build Unit := do
-  load .rhs p
+  let off := directOffset p
+  prepareAddress p off
   load .lhs v
-  emit (.store (← size ty.bytes) .lhs .rhs 0)
+  emit (.store (← size ty.bytes) .lhs (addressBase off) (off.getD 0))
 
 def convert (src dst : Cde.Scalar) (a : Slot) : Build Slot := do
   if src == dst then return a
@@ -216,11 +232,47 @@ def binaryCore (ty : NativeType) (op : Binary) : Build Unit := do
     | .xor => .bitXor
   extend .lhs ty.bytes
 
-def bin (ty : NativeType) (op : Binary) (a b : Slot) : Build Slot := do
+def wideBin (ty : NativeType) (op : Binary) (a b : Slot) : Build Slot := do
   load .lhs a
   load .rhs b
   binaryCore ty op
   save .lhs
+
+/-- These operations commute with truncation to 32 bits. Division and
+remainder still need the full operand preparation in `wideBin`. -/
+def wordOp? : Binary → Option Step
+  | .add => some .add32
+  | .sub => some .sub32
+  | .mul => some .mul32
+  | .and => some .and32
+  | .or => some .or32
+  | .xor => some .xor32
+  | _ => none
+
+def registerBin (ty : NativeType) (op : Binary) (a b : Slot) : Build Slot := do
+  if ty.bytes = 4 then
+    if let some inst := wordOp? op then
+      load .lhs a
+      load .rhs b
+      emit inst
+      return ← save .lhs
+  wideBin ty op a b
+
+/-- A 32-bit destination clears the upper half without a second instruction. -/
+def addImmediate (ty : NativeType) (sub : Bool) (n : Nat) : Build Unit := do
+  emit (.addImm sub (ty.bytes == 4) n)
+  if ty.bytes < 4 then extend .lhs ty.bytes
+
+def immediateBin (ty : NativeType) (sub : Bool) (a : Slot) (n : Nat) : Build Slot := do
+  load .lhs a
+  addImmediate ty sub n
+  save .lhs
+
+def bin (ty : NativeType) (op : Binary) (a b : Slot) : Build Slot :=
+  match op, b with
+  | .add, .literal n => if n < 2 ^ 31 then immediateBin ty false a n else registerBin ty op a b
+  | .sub, .literal n => if n < 2 ^ 31 then immediateBin ty true a n else registerBin ty op a b
+  | _, _ => registerBin ty op a b
 
 def compareCore (ty : NativeType) (c : Native.Comparison) : Build Unit := do
   prepare ty (c matches .lt | .gt)

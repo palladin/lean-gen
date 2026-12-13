@@ -110,18 +110,17 @@ variable [WellFormedLayout program]
 
 private theorem leave (c : Context) {w : Words} {i : Nat} {acc : UInt64}
     (inv : c.Inv w i acc) (a b : UInt64) (flags : StatusFlags) :
-    Reaches program c.frame (c.finish acc) 41 (c.running a b) flags w := by
+    Reaches program c.frame (c.finish acc) 38 (c.running a b) flags w := by
   refine Reaches.label (name := ".L_sum_squares_u64_1") rfl ?_
-  refine Reaches.add .X10 .SP 16 rfl ?_
-  refine Reaches.ldr .X9 .X10 0 2 rfl (indirect _) (of_decide_eq_true rfl)
-    (BitVec.add_zero (wordAddr c.frame.start 2)) ?_
+  refine Reaches.ldr .X9 .SP 16 2 rfl (Reaches.aligned_sp c.alignment.2.2)
+    (of_decide_eq_true rfl) rfl ?_
   refine Reaches.str .X9 .SP 72 9 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
   refine Reaches.ldr .X0 .SP 72 9 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
   refine Reaches.add .SP .X29 0 rfl ?_
-  change Reaches program c.frame (c.finish acc) 47
-    { c.running (w 2) (c.sp + 16) with X0 := w 2, SP := c.fp + 0 } flags (w.set 9 (w 2))
+  change Reaches program c.frame (c.finish acc) 43
+    { c.running (w 2) b with X0 := w 2, SP := c.fp + 0 } flags (w.set 9 (w 2))
   rw [UInt64.add_zero]
   refine Reaches.pop 10 rfl (Reaches.aligned_sp c.alignment.2.1)
     (of_decide_eq_true rfl) c.saveAddr ?_
@@ -143,8 +142,8 @@ private theorem body (c : Context) {w : Words} {i : Nat} {acc : UInt64}
     (hi : i < c.xs.size) (inv : c.Inv w i acc) (a b : UInt64) (flags : StatusFlags)
     (post : MachineState → Prop)
     (next : ∀ w', c.Inv w' (i+1) (step acc c.xs[i]) → ∀ a' b',
-      Reaches program c.frame post 11 (c.running a' b') flags w') :
-    Reaches program c.frame post 16 (c.running a b) flags w := by
+      Reaches program c.frame post 10 (c.running a' b') flags w') :
+    Reaches program c.frame post 15 (c.running a b) flags w := by
   refine Reaches.ldr .X9 .SP 8 1 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
   refine Reaches.ldr .X10 .SP 24 3 rfl (Reaches.aligned_sp c.alignment.2.2)
@@ -157,20 +156,19 @@ private theorem body (c : Context) {w : Words} {i : Nat} {acc : UInt64}
   simp only [x9, x10, set9, set10]
   let addr := UInt64.ofBitVec (wordAddr (w 1).toBitVec (w 3).toNat)
   let w₄ := w.set 4 addr
-  change Reaches program c.frame post 21 (c.running addr addr) flags w₄
+  change Reaches program c.frame post 20 (c.running addr addr) flags w₄
   have inv₄ : c.Inv w₄ i acc :=
     ⟨inv.size, inv.ptr, inv.sum, inv.index, inv.savedFP, inv.savedLR⟩
   refine Reaches.load .X9 .X10 0 c.xs[i] rfl (indirect _) (fun _ hm => c.read hi inv₄ hm) ?_
   refine Reaches.str .X9 .SP 40 5 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
-  refine Reaches.add .X10 .SP 16 rfl ?_
-  refine Reaches.ldr .X9 .X10 0 2 rfl (indirect _) (of_decide_eq_true rfl)
-    (BitVec.add_zero (wordAddr c.frame.start 2)) ?_
+  refine Reaches.ldr .X9 .SP 16 2 rfl (Reaches.aligned_sp c.alignment.2.2)
+    (of_decide_eq_true rfl) rfl ?_
   refine Reaches.str .X9 .SP 48 6 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
-  simp only [x9, set9, getSp, set10sp]
+  simp only [x9, set9]
   let w₆ := (w₄.set 5 c.xs[i]).set 6 (w 2)
-  change Reaches program c.frame post 26 (c.running (w 2) (c.sp + 16)) flags w₆
+  change Reaches program c.frame post 24 (c.running (w 2) addr) flags w₆
   refine Reaches.ldr .X9 .SP 40 5 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
   refine Reaches.ldr .X10 .SP 40 5 rfl (Reaches.aligned_sp c.alignment.2.2)
@@ -181,7 +179,7 @@ private theorem body (c : Context) {w : Words} {i : Nat} {acc : UInt64}
   simp only [x9, x10, set9, set10]
   let sq := c.xs[i] * c.xs[i]
   let w₇ := w₆.set 7 sq
-  change Reaches program c.frame post 30 (c.running sq c.xs[i]) flags w₇
+  change Reaches program c.frame post 28 (c.running sq c.xs[i]) flags w₇
   refine Reaches.ldr .X9 .SP 48 6 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
   refine Reaches.ldr .X10 .SP 56 7 rfl (Reaches.aligned_sp c.alignment.2.2)
@@ -192,20 +190,19 @@ private theorem body (c : Context) {w : Words} {i : Nat} {acc : UInt64}
   simp only [x9, x10, set9, set10]
   let total := w 2 + sq
   let w₈ := w₇.set 8 total
-  change Reaches program c.frame post 34 (c.running total sq) flags w₈
-  refine Reaches.add .X10 .SP 16 rfl ?_
+  change Reaches program c.frame post 32 (c.running total sq) flags w₈
   refine Reaches.ldr .X9 .SP 64 8 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
-  refine Reaches.str .X9 .X10 0 2 rfl (indirect _) (of_decide_eq_true rfl)
-    (BitVec.add_zero (wordAddr c.frame.start 2)) ?_
+  refine Reaches.str .X9 .SP 16 2 rfl (Reaches.aligned_sp c.alignment.2.2)
+    (of_decide_eq_true rfl) rfl ?_
   refine Reaches.ldr .X9 .SP 24 3 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
   refine Reaches.add .X9 .X9 1 rfl ?_
   refine Reaches.str .X9 .SP 24 3 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
-  refine Reaches.jump ".L_sum_squares_u64_0" 11 rfl rfl ?_
-  simp only [x9, x9sp, set9, getSp, set10sp, set9sp]
-  refine next _ ?_ (w 3 + 1) (c.sp + 16)
+  refine Reaches.jump ".L_sum_squares_u64_0" 10 rfl rfl ?_
+  simp only [x9, x9sp, set9, set9sp]
+  refine next _ ?_ (w 3 + 1) sq
   refine ⟨inv.size, inv.ptr, ?_, ?_, inv.savedFP, inv.savedLR⟩
   · change w 2 + c.xs[i] * c.xs[i] = _
     rw [inv.sum]
@@ -216,7 +213,7 @@ private theorem body (c : Context) {w : Words} {i : Nat} {acc : UInt64}
 
 omit [WellFormedLayout program] in
 private theorem header :
-    Counted program 11 41 3 ".L_sum_squares_u64_0" ".L_sum_squares_u64_1" :=
+    Counted program 10 38 3 ".L_sum_squares_u64_0" ".L_sum_squares_u64_1" :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- At the loop head, folding the unprocessed suffix into the accumulator
@@ -224,7 +221,7 @@ still yields the original result. -/
 private theorem loop (c : Context) {w : Words} (initial : c.Inv w 0 0)
     (a b : UInt64) (flags : StatusFlags) :
     Reaches program c.frame (c.finish (c.xs.toList.foldl step 0))
-      11 (c.running a b) flags w := by
+      10 (c.running a b) flags w := by
   let total := c.xs.toList.foldl step 0
   let I := fun i w => ∃ acc, c.Inv w i acc ∧ (c.xs.toList.drop i).foldl step acc = total
   refine header.run c.xs.size c.registers (fun _ => c.frame) (c.finish total) I
@@ -261,14 +258,13 @@ private theorem start (c : Context) (w : Words) :
     (of_decide_eq_true rfl) rfl ?_
   refine Reaches.str .X1 .SP 8 1 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
-  refine Reaches.add .X10 .SP 16 rfl ?_
   refine Reaches.zero .X9 rfl ?_
-  refine Reaches.str .X9 .X10 0 2 rfl (indirect _) (of_decide_eq_true rfl)
-    (BitVec.add_zero (wordAddr c.frame.start 2)) ?_
+  refine Reaches.str .X9 .SP 16 2 rfl (Reaches.aligned_sp c.alignment.2.2)
+    (of_decide_eq_true rfl) rfl ?_
   refine Reaches.zero .X9 rfl ?_
   refine Reaches.str .X9 .SP 24 3 rfl (Reaches.aligned_sp c.alignment.2.2)
     (of_decide_eq_true rfl) rfl ?_
-  refine c.loop ?_ 0 (c.sp + 16) c.t.status
+  refine c.loop ?_ 0 c.t.regs.X10 c.t.status
   exact ⟨c.entry.1, c.entry.2.1, rfl, rfl, rfl, rfl⟩
 
 end Context

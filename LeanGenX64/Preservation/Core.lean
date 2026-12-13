@@ -67,11 +67,11 @@ theorem arithmetic_exec (r : Reg64s) (op : Build.Binary) :
     intro af
     apply cont
 
-theorem produces_bin {env : Cde.Dim.Env} {R : Relation env} {g : World} {s : BuildState} {w : Words}
+theorem produces_wideBin {env : Cde.Dim.Env} {R : Relation env} {g : World} {s : BuildState} {w : Words}
     {left right : Slot} {x y : UInt64}
     (ty : NativeType) (op : Build.Binary)
     (ctx : Scope g R s) (l : Holds g.c w left x) (h : Holds g.c w right y) :
-    Produces g s w (Build.bin ty op left right) (binResult ty op x y) := by
+    Produces g s w (Build.wideBin ty op left right) (binResult ty op x y) := by
   intro v t built placed
   have fw : Forward (Build.binaryCore ty op) := by
     unfold Build.binaryCore Build.prepare

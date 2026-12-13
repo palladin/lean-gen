@@ -161,9 +161,25 @@ theorem convert (src dst : Cde.Scalar) (a : Slot) : Forward (Build.convert src d
   unfold Build.convert
   repeat' first | apply invoke | stepForward
 
-theorem bin (ty : NativeType) (op : Build.Binary) (a b : Slot) : Forward (Build.bin ty op a b) := by
-  unfold Build.bin Build.binaryCore
+theorem wideBin (ty : NativeType) (op : Build.Binary) (a b : Slot) : Forward (Build.wideBin ty op a b) := by
+  unfold Build.wideBin Build.binaryCore
   repeat' stepForward
+
+theorem registerBin (ty : NativeType) (op : Build.Binary) (a b : Slot) :
+    Forward (Build.registerBin ty op a b) := by
+  unfold Build.registerBin
+  repeat' first | exact wideBin .. | stepForward
+
+theorem addImmediate (ty : NativeType) (sub : Bool) (n : Nat) :
+    Forward (Build.addImmediate ty sub n) := by
+  unfold Build.addImmediate
+  repeat' stepForward
+
+theorem bin (ty : NativeType) (op : Build.Binary) (a b : Slot) : Forward (Build.bin ty op a b) := by
+  unfold Build.bin
+  split
+  all_goals first | exact registerBin .. | split
+  all_goals first | exact registerBin .. | exact (load ..).bind fun _ => (addImmediate ..).bind fun _ => save _
 
 theorem cmp (ty : NativeType) (op : CondCode) (a b : Slot) : Forward (Build.cmp ty op a b) := by
   unfold Build.cmp Build.compareCore
@@ -173,13 +189,18 @@ theorem offset (ty : NativeType) (p i : Slot) : Forward (Build.offset ty p i) :=
   unfold Build.offset
   repeat' stepForward
 
+theorem prepareAddress (p : Slot) (o : Option Nat) : Forward (Build.prepareAddress p o) := by
+  cases o
+  · exact load ..
+  · exact pure _
+
 theorem read (ty : NativeType) (p : Slot) : Forward (Build.read ty p) := by
   unfold Build.read
-  repeat' stepForward
+  repeat' first | apply prepareAddress | stepForward
 
 theorem store (ty : NativeType) (p v : Slot) : Forward (Build.store ty p v) := by
   unfold Build.store
-  repeat' stepForward
+  repeat' first | apply prepareAddress | stepForward
 
 theorem alloc (ty : NativeType) (n : Nat) : Forward (Build.alloc ty n) :=
   (reserve _).bind fun _ => pure _

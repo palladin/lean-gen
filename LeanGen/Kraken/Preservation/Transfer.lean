@@ -17,18 +17,40 @@ variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {
 variable {ty : NativeType} {p i : Slot} {raw addr : UInt64} {off : Nat}
     {st : σ.denoteIn env} {w' : Words}
 
+private theorem prepareAddress_exec {m : Image} {o : Nat} {c : Activation}
+    {post : MachineState → Prop} {regs : Reg64s} {flags : StatusFlags} {disp : Option Nat}
+    (choice : Build.directOffset ty p = disp)
+    (built : (Build.prepareAddress p disp).run s = .ok ((), u)) (placed : Loaded m o u)
+    (sp : regs.SP = c.sp) (ptr : Holds c w p addr)
+    (next : ∀ tmp, resolved disp regs.SP tmp = addr →
+      Reaches m.program c.frame post (pos o u) {regs with X10 := tmp} flags w) :
+    Reaches m.program c.frame post (pos o s) regs flags w := by
+  cases disp with
+  | none => exact load_exec (x := .X10) built placed sp ptr (next addr rfl)
+  | some off =>
+    obtain rfl : s = u := (Prod.mk.inj (Except.ok.inj built)).2
+    apply next regs.X10
+    cases ptr with
+    | lit | slot => contradiction
+    | addr =>
+      rw [Build.directOffset] at choice
+      split at choice <;> try contradiction
+      cases choice
+      rw [sp]
+      rfl
+
 theorem read_code (width : Width ty.bytes) :
     Build.read ty p = (do
-      Build.load .X10 p
-      Build.push (readOp ty.bytes)
+      Build.prepareAddress p (Build.directOffset ty p)
+      Build.push (readOp (Build.directOffset ty p) ty.bytes)
       Build.save .X9) := by
   rcases width with h | h | h | h <;> unfold Build.read <;> rw [h] <;> rfl
 
 theorem write_code (width : Width ty.bytes) :
     Build.store ty p i = (do
-      Build.load .X10 p
+      Build.prepareAddress p (Build.directOffset ty p)
       Build.load .X9 i
-      Build.push (writeOp ty.bytes)) := by
+      Build.push (writeOp (Build.directOffset ty p) ty.bytes)) := by
   rcases width with h | h | h | h <;> unfold Build.store <;> rw [h] <;> rfl
 
 theorem produces_read (ctx : Scope g R s) (ptr : Holds g.c w p addr)
@@ -39,16 +61,20 @@ theorem produces_read (ctx : Scope g R s) (ptr : Holds g.c w p addr)
   rw [read_code width] at built
   obtain ⟨_, a, load, rest⟩ := Build.bind_ok built
   obtain ⟨_, b, op, save⟩ := Build.bind_ok rest
-  obtain rfl : push a (readOp ty.bytes) = b := (Prod.mk.inj (Except.ok.inj op)).2
-  have e := (Forward.load _ _ load).trans (Extends.push a (readOp ty.bytes))
+  obtain rfl : push a (readOp (Build.directOffset ty p) ty.bytes) = b := (Prod.mk.inj (Except.ok.inj op)).2
+  have e := (Forward.prepareAddress _ _ load).trans (Extends.push a (readOp (Build.directOffset ty p) ty.bytes))
   have before := placed.before (Forward.save _ save)
   obtain ⟨⟨_, sp, saved⟩, mem, fp, lr⟩ := pre
   apply g.image.prefix
-  apply load_exec (r := data.regs) (flags := data.status) load before.1.init sp ptr _ data.dmem mem
-  refine read_step width before.1.last fit.2 read ?_
+  apply prepareAddress_exec (ty := ty) (regs := data.regs) (flags := data.status)
+    rfl load before.1.init sp ptr _ data.dmem mem
+  intro tmp eq
+  refine read_step width before.1.last (sp ▸ g.c.alignment.2.2) fit.2 ?_ ?_
+  · change Fetch _ _ (resolved _ data.regs.SP tmp) _ _
+    rwa [eq]
   intro m hm
   apply Eventually.done
-  let d : MachineData := ⟨{data.regs with X9 := raw, X10 := addr}, data.status, m⟩
+  let d : MachineData := ⟨{data.regs with X9 := raw, X10 := tmp}, data.status, m⟩
   have held : g.c.storage w d := ⟨hm, fp, lr⟩
   have inside : g.c.inside d := ⟨⟨w, held⟩, sp, saved⟩
   have final := save_exec save (ctx.advance e) placed inside held
@@ -68,12 +94,13 @@ theorem write_range (ptr : Holds g.c w p (g.c.address off)) (val : Holds g.c w i
   rw [write_code width] at built
   obtain ⟨_, a, load, rest⟩ := Build.bind_ok built
   obtain ⟨_, b, read, op⟩ := Build.bind_ok rest
-  obtain rfl : push b (writeOp ty.bytes) = u := (Prod.mk.inj (Except.ok.inj op)).2
+  obtain rfl : push b (writeOp (Build.directOffset ty p) ty.bytes) = u := (Prod.mk.inj (Except.ok.inj op)).2
   apply g.image.lift
-  apply load_exec (r := d.regs) (flags := d.status) load
+  apply prepareAddress_exec (ty := ty) (regs := d.regs) (flags := d.status) rfl load
     (placed.1.init.before (Forward.load _ _ read)) inside.2.1 ptr _ d.dmem storage.1
+  intro tmp eq
   refine load_exec read placed.1.init inside.2.1 val ?_
-  refine write_step width placed.1.last (width.fit aligned) room rfl ?_
+  refine write_step width placed.1.last (inside.2.1 ▸ g.c.alignment.2.2) (width.fit aligned) room eq ?_
   intro m hm
   let w' := writeWord w off ty.bytes raw
   have disjoint : off/8 < g.c.capacity ∨ 8192 ≤ off/8 := by

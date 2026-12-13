@@ -36,41 +36,6 @@ theorem conversion_self (k : Cde.Scalar) (x : k.denote) : k.convert k x = x := b
     all_goals rw [BitVec.setWidth_setWidth_of_le _ le, BitVec.setWidth_eq]
   | _ => rfl
 
-abbrev applyOne (input : Slot) (act : Build Unit) : Build Slot := do
-  Build.load .X9 input
-  act
-  Build.save .X9
-
-theorem produces_one {i : Slot} {x : UInt64} {out : BitVec 64}
-    (ctx : Scope g R s) (h : Holds g.c w i x)
-    (act : Build Unit) (fw : Forward act)
-    (exec : ∀ (r : Reg64s) (a : StatusFlags),
-      Registers act {r with X9 := x} {r with X9 := UInt64.ofBitVec out} a a) :
-    Produces g s w (applyOne i act) (.ofBitVec out) := by
-  intro v t built placed data pre
-  unfold applyOne at built
-  obtain ⟨_, u, load, rest⟩ := Build.bind_ok built
-  obtain ⟨_, q, coreRun, save⟩ := Build.bind_ok rest
-  have one := Forward.load _ _ load
-  have two := fw coreRun
-  have before := one.trans two
-  have pq := placed.before (Forward.save _ save)
-  obtain ⟨⟨_, sp, saved⟩, mem, fp, lr⟩ := pre
-  apply g.image.prefix
-  apply load_exec (r := data.regs) (flags := data.status) load
-    (pq.before two).1 sp h _ data.dmem mem
-  refine exec data.regs data.status coreRun pq.1 ?_
-  intro m hm
-  apply Eventually.done
-  let d : MachineData := ⟨{data.regs with X9 := .ofBitVec out}, data.status, m⟩
-  have held : g.c.storage w d := ⟨hm, fp, lr⟩
-  have inside : g.c.inside d := ⟨⟨w, held⟩, sp, saved⟩
-  have final := save_exec save (ctx.advance before) placed inside held
-  refine eventually_weaken _ _ _ _ ?_ final
-  exact fun q hq => ⟨hq.1, hq.2.before before⟩
-
-
-
 def castCore (k l : Cde.IntType) : Build Unit := do
   if k.isSigned && k.width < l.width then Build.signExtend .X9 k.width
   Build.narrow .X9 l.width

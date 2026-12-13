@@ -154,6 +154,39 @@ theorem Produced.before {out : Slot} {raw : UInt64} (h : Produced g u z w out ra
   obtain ⟨ins, early, safe, w', store, keep, read⟩ := h
   exact ⟨ins, early, safe, w', store, fun i h => keep i (h.imp_left (fun h => Nat.lt_of_lt_of_le h e.size)), read⟩
 
+abbrev applyOne (input : Slot) (act : Build Unit) : Build Slot := do
+  Build.load .X9 input
+  act
+  Build.save .X9
+
+theorem produces_one {i : Slot} {x : UInt64} {out : BitVec 64}
+    (ctx : Scope g R s) (h : Holds g.c w i x)
+    (act : Build Unit) (fw : Forward act)
+    (exec : ∀ (r : Reg64s) (a : StatusFlags),
+      Registers act {r with X9 := x} {r with X9 := UInt64.ofBitVec out} a a) :
+    Produces g s w (applyOne i act) (.ofBitVec out) := by
+  intro v t built placed data pre
+  unfold applyOne at built
+  obtain ⟨_, u, load, rest⟩ := Build.bind_ok built
+  obtain ⟨_, q, coreRun, save⟩ := Build.bind_ok rest
+  have one := Forward.load _ _ load
+  have two := fw coreRun
+  have before := one.trans two
+  have pq := placed.before (Forward.save _ save)
+  obtain ⟨⟨_, sp, saved⟩, mem, fp, lr⟩ := pre
+  apply g.image.prefix
+  apply load_exec (r := data.regs) (flags := data.status) load
+    (pq.before two).1 sp h _ data.dmem mem
+  refine exec data.regs data.status coreRun pq.1 ?_
+  intro m hm
+  apply Eventually.done
+  let d : MachineData := ⟨{data.regs with X9 := .ofBitVec out}, data.status, m⟩
+  have held : g.c.storage w d := ⟨hm, fp, lr⟩
+  have inside : g.c.inside d := ⟨⟨w, held⟩, sp, saved⟩
+  have final := save_exec save (ctx.advance before) placed inside held
+  refine eventually_weaken _ _ _ _ ?_ final
+  exact fun q hq => ⟨hq.1, hq.2.before before⟩
+
 abbrev applyTwo (left right : Slot) (act : Build Unit) : Build Slot := do
   Build.load .X9 left
   Build.load .X10 right
@@ -197,14 +230,14 @@ def binResult (ty : NativeType) (op : Build.Binary) (x y : UInt64) : UInt64 :=
   let n := ty.bytes*8
   .ofBitVec (narrow n (binary n op x.toBitVec y.toBitVec))
 
-theorem produces_bin {left right : Slot} {x y : UInt64}
+theorem produces_wideBin {left right : Slot} {x y : UInt64}
     (ty : NativeType) (op : Build.Binary)
     (ctx : Scope g R s) (l : Holds g.c w left x) (h : Holds g.c w right y) :
-    Produces g s w (Build.bin ty op left right) (binResult ty op x y) := by
+    Produces g s w (Build.wideBin ty op left right) (binResult ty op x y) := by
   let n := ty.bytes*8
   let act : Build Unit := do Build.binaryCore n op; Build.narrow .X9 n
-  have eq : Build.bin ty op left right = applyTwo left right act := by
-    simp only [Build.bin, applyTwo, act, n, bind_assoc]
+  have eq : Build.wideBin ty op left right = applyTwo left right act := by
+    simp only [Build.wideBin, applyTwo, act, n, bind_assoc]
   rw [eq]
   intro v t built placed
   refine produces_two (out := (binResult ty op x y).toBitVec) ctx l h act

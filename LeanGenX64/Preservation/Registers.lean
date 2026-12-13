@@ -104,6 +104,40 @@ theorem Produced.before {out : Slot} {raw : UInt64} (h : Produced g u z w out ra
   obtain ⟨ins, early, safe, w', store, keep, read⟩ := h
   exact ⟨ins, early, safe, w', store, fun i h => keep i (h.imp_left (fun h => Nat.lt_of_lt_of_le h e.size)), read⟩
 
+abbrev applyOne (input : Slot) (act : Build Unit) : Build Slot := do
+  Build.load .lhs input
+  act
+  Build.save .lhs
+
+theorem produces_one {i : Slot} {x : UInt64} {out : BitVec 64}
+    (ctx : Scope g R s) (h : Holds g.c w i x)
+    (act : Build Unit) (fw : Forward act)
+    (exec : ∀ (r : Reg64s),
+      Registers act {r with rax := x} {r with rax := UInt64.ofBitVec out}) :
+    Produces g s w (applyOne i act) (.ofBitVec out) := by
+  intro v t built placed data pre
+  unfold applyOne at built
+  obtain ⟨_, u, load, rest⟩ := Build.bind_ok built
+  obtain ⟨_, q, coreRun, save⟩ := Build.bind_ok rest
+  have one := Forward.load _ _ load
+  have two := fw coreRun
+  have before := one.trans two
+  have pq := placed.before (Forward.save _ save)
+  apply g.image.flatten
+  apply Reaches.run _ pre.1 pre.2
+  obtain ⟨⟨_, sp, saved⟩, mem⟩ := pre
+  apply load_exec (r := data.regs) (flags := data.status) load
+    (pq.before two).1 sp h
+  refine exec data.regs coreRun pq.1 ?_
+  intro flags zs m hm
+  apply Eventually.done
+  let d : MachineData := ⟨{data.regs with rax := .ofBitVec out}, zs, flags, false, m⟩
+  have held : g.c.storage w d := hm
+  have inside : g.c.inside d := ⟨⟨w, held⟩, sp, saved.1,saved.2.1,rfl⟩
+  have final := save_exec save (ctx.advance before) placed inside held
+  refine eventually_weaken _ _ _ _ ?_ final
+  exact fun q hq => ⟨hq.1, hq.2.before before⟩
+
 abbrev applyTwo (left right : Slot) (act : Build Unit) : Build Slot := do
   Build.load .lhs left
   Build.load .rhs right

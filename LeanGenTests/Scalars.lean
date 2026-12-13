@@ -207,11 +207,27 @@ private def checkWideProduct (directory : System.FilePath) (runner : NativeCall.
     throw (IO.userError s!"Incorrect UInt32 product ({runner.name})")
   return 2
 
+private def localArithmetic (C : CdeTop) : C.Proc [.base .i32] .i32 :=
+  C.argBase "input" fun input => C.procBody <| cde {
+    let mut x := input
+    x += 1
+    return x - 4095
+  }
+
+private def checkLocalArithmetic (directory : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
+  let inputs : Array Int32 := #[Int32.minValue, -1, 0, 4094, Int32.maxValue]
+  let proc := localArithmetic runner.compiler.top
+  let compiled ← NativeCall.compileProc directory runner "local_arithmetic" proc
+  unless (← compiled.invokeMany inputs) == inputs.map (fun x => x + 1 - 4095) do
+    throw (IO.userError s!"Incorrect Int32 local arithmetic ({runner.name})")
+  return inputs.size
+
 def checkScalars (directory : System.FilePath) (runner : NativeCall.Runner)
     (config : Configuration) : IO Nat := do
   let generated ← WordPrograms.check directory runner config
   let mut count := generated + (← checkMixed directory runner config) + (← checkWideProduct directory runner)
-  for run in #[checkFamily directory runner config .u8,
+  for run in #[checkLocalArithmetic directory runner,
+      checkFamily directory runner config .u8,
       checkFamily directory runner config .u16, checkFamily directory runner config .u32,
       checkFamily directory runner config .u64, checkFamily directory runner config .i8,
       checkFamily directory runner config .i16, checkFamily directory runner config .i32,
