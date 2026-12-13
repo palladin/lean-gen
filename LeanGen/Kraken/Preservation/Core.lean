@@ -1,3 +1,4 @@
+import LeanGen.Kraken.WordArithmetic
 import LeanGen.Kraken.Preservation.Produce
 
 /-! Register execution of the arithmetic cores. The semantics of each
@@ -80,8 +81,7 @@ theorem Registers.extend (x : XReg) (n : Nat) :
   · rw [word_set_self]
     exact Registers.pure
 
-def divU (x y : BitVec 64) := if y == 0 then 0 else x / y
-def divS (x y : BitVec 64) := if y == 0 then 0 else x.sdiv y
+export LeanGen.Native (divU divS)
 
 def binary (n : Nat) (op : Build.Binary) (x y : BitVec 64) : BitVec 64 :=
   match op with

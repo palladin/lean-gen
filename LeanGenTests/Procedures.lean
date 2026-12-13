@@ -284,7 +284,8 @@ private def swappedDimensions (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8,
 
 private def unequalInputs : Array UInt8 × Array UInt8 := (#[0, 0, 0], #[0])
 
-private theorem swapped_source : ((Semantics.runModule swappedDimensions).map
+-- Distinct lengths expose a swapped dimension slot in the callee.
+example : ((Semantics.runModule swappedDimensions).map
     (fun f => f.symbol unequalInputs.1 unequalInputs.2)) =
     .ok (.ok 103) := by rfl'
 

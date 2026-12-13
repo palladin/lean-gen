@@ -1,19 +1,12 @@
+import LeanGen.Kraken.WordArithmetic
 import LeanGenX64.Preservation.Produce
 
+/-! The word computed by each x86-64 binary operation before and after narrowing. -/
 
 set_option autoImplicit false
-namespace LeanGen.X64
-namespace Preservation
+namespace LeanGen.X64.Preservation
 
-open Cde (Region Ty Dim)
-open CdeTop.Operations (Derives)
-open X64Cde (kernelOperations operand expressionAction statementAction resultAction)
-
-variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {w : Words}
-    {σ : Region} {t : Ty} {d : MachineData}
-
-def divU (x y : BitVec 64) := if y == 0 then 0 else x / y
-def divS (x y : BitVec 64) := if y == 0 then 0 else x.sdiv y
+export LeanGen.Native (divU divS)
 
 def binary (n : Nat) (op : Build.Binary) (x y : BitVec 64) : BitVec 64 :=
   match op with
@@ -35,5 +28,4 @@ def binResult (ty : NativeType) (op : Build.Binary) (x y : UInt64) : UInt64 :=
   let n := ty.bytes*8
   .ofBitVec (narrow n (binary n op x.toBitVec y.toBitVec))
 
-end Preservation
-end LeanGen.X64
+end LeanGen.X64.Preservation

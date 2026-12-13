@@ -1,4 +1,6 @@
+import LeanGen.Kraken.Packed
 import LeanGenX64.Preservation.Stack
+
 set_option autoImplicit false
 namespace LeanGen.X64.Preservation
 open Kraken (WellFormedLayout)
@@ -6,18 +8,11 @@ open Kraken (WellFormedLayout)
 def narrow (n : Nat) (x : BitVec 64) := (x.setWidth n).setWidth 64
 def extend (n : Nat) (x : BitVec 64) := (x.setWidth n).signExtend 64
 
-abbrev WidthOK (b : Nat) := b = 1 ∨ b = 2 ∨ b = 4 ∨ b = 8
-
-theorem scalar_bytes (k : Cde.Scalar) : WidthOK (Native.NativeType.scalar k).bytes := by
-  cases k with
-  | int i => cases i <;> decide +revert
-  | _ => decide +revert
-
 theorem small_bytes {t : NativeType} (lt : t.bytes < 8) (pos : 0 < t.bytes*8) :
     t.bytes = 1 ∨ t.bytes = 2 ∨ t.bytes = 4 := by
-  cases t with
-  | scalar k => have := scalar_bytes k; unfold WidthOK at this; omega
-  | _ => simp [Native.NativeType.bytes] at *
+  have h := Native.native_width (ty := t) (by omega)
+  unfold Native.Width at h
+  omega
 
 variable {m : Image} {o : Origin} {s : BuildState} {r : Reg64s} {flags : StatusFlags}
     {f : Storage} {w : Words} {post : MachineState → Prop}

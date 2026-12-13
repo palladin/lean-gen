@@ -69,14 +69,6 @@ theorem word_set_self (r : Reg64s) (x : Word) :
     r.set64 x.reg (word r x).toBitVec = r := by
   cases x <;> rfl
 
-theorem write_read (r : Reg64s) (x : Word) (v : BitVec 64) :
-    word (r.set64 x.reg v) x = UInt64.ofBitVec v := by
-  cases x <;> rfl
-
-theorem write_twice (r : Reg64s) (x : Word) (v w : BitVec 64) :
-    (r.set64 x.reg v).set64 x.reg w = r.set64 x.reg w := by
-  cases x <;> rfl
-
 def Reaches (p : Program) [WellFormedLayout p] (f : Storage) (post : MachineState → Prop)
     (k : Nat) (r : Reg64s) (flags : StatusFlags) (w : Words) : Prop :=
   ∀ (z : RegZmms) m, f.holds w m →

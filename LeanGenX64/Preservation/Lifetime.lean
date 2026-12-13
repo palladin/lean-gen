@@ -24,18 +24,6 @@ def World.enter (g : World) (off n : Nat) : World :=
     mutableWord := fun i => g.mutableWord i ∨ (off ≤ i*8 ∧ i*8 < off+n)
     level := g.level+1}
 
-theorem suffix_depth (path : Cde.Suffix r σ) : depth r ≤ depth σ := by
-  induction path with
-  | here => exact Nat.le_refl _
-  | under _ ih => rw [depth]; omega
-
-theorem LocationPath.agree {a b : Nat → Nat} (p : LocationPath env σ t)
-    (same : ∀ i, i < depth σ → a i = b i) : p.address a = p.address b := by
-  induction p with
-  | here => rw [address,address,same _ (Nat.lt_succ_self _)]
-  | outer _ ih => exact ih fun i lt => same i (Nat.lt_succ_of_lt lt)
-  | first _ ih | rest _ ih | element _ _ ih => rw [address,address,ih same]
-
 theorem World.earlier (lt : n < g.level) (off len : Nat) : (g.enter off len).slots n = g.slots n :=
   ite_eq_right (Nat.ne_of_lt lt)
 
@@ -109,7 +97,7 @@ theorem highWater_enter (lev : depth σ ≤ g.level) :
 
 theorem Active.enter (h : Active env g w σ st) (lev : depth σ ≤ g.level) :
     Active env (g.enter off n) w σ st := by
-  induction σ using depth.induct with
+  induction σ using Native.depth.induct with
   | case1 => trivial
   | case2 t r ih =>
     rw [depth] at lev
@@ -121,7 +109,7 @@ theorem Active.enter (h : Active env g w σ st) (lev : depth σ ≤ g.level) :
 
 theorem Active.leave (h : Active env (g.enter off n) w σ st)
     (lev : depth σ ≤ g.level) (space : highWater env g σ ≤ 2^64 + off) (limit : off+n ≤ 32768) : Active env g w σ st := by
-  induction σ using depth.induct with
+  induction σ using Native.depth.induct with
   | case1 => trivial
   | case2 t r ih =>
     rw [depth] at lev

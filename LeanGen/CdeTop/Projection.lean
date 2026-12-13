@@ -7,6 +7,21 @@ set_option autoImplicit false
 
 namespace LeanGen.CdeTop.Link
 
+/-- Validation depends only on the recorded definitions. The source and native
+symbols can carry different values for those definitions. -/
+theorem contains_eq {S T : List Param → Cde.Scalar → Type} {scope : List Prototype}
+    (source : Symbols (Symbol S) scope) (native : Symbols (Symbol T) scope)
+    (same : ∀ {p} (i : Declared scope p), (source i).definition = (native i).definition) :
+    contains (Symbols.entries scope source) = contains (Symbols.entries scope native) := by
+  funext key
+  induction scope with
+  | nil => simp [Symbols.entries,contains_empty]
+  | cons p tail ih =>
+    have prior := ih (fun {_} i => source (.there i)) (fun {_} i => native (.there i))
+      (fun i => same (.there i))
+    simpa only [contains,Symbols.entries,Array.any_push,same (.here (p := p))] using
+      congrArg (· || (p.name == key.name && (native .here).definition == key)) prior
+
 private def Projects {α : Type} (a : Recorded α) (b : α) : Prop := ∀ s, a.lower s = b
 private def projections (C : Cde) (vars : Variables C) : Cde.Relation (backend C vars) C where
   exp _ _ := Projects

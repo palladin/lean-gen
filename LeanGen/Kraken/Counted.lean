@@ -22,9 +22,6 @@ theorem x10 (r : Reg64s) (a b : UInt64) :
 theorem x9sp (r : Reg64s) (a b : UInt64) :
     (scratch r a b).getRegOrSp64 RegOrSp.X9.base = a.toBitVec := rfl
 
-theorem getSp (r : Reg64s) (a b : UInt64) :
-    (scratch r a b).getRegOrSp64 RegOrSp.SP.base = r.SP.toBitVec := rfl
-
 theorem set9 (r : Reg64s) (a b : UInt64) (v : BitVec 64) :
     (scratch r a b).setRegOrZr .X9 v = scratch r (.ofBitVec v) b := rfl
 
@@ -33,9 +30,6 @@ theorem set10 (r : Reg64s) (a b : UInt64) (v : BitVec 64) :
 
 theorem set9sp (r : Reg64s) (a b : UInt64) (v : BitVec 64) :
     (scratch r a b).setRegOrSp .X9 v = scratch r (.ofBitVec v) b := rfl
-
-theorem set10sp (r : Reg64s) (a b : UInt64) (v : BitVec 64) :
-    (scratch r a b).setRegOrSp .X10 v = scratch r a (.ofBitVec v) := rfl
 
 end scratch
 

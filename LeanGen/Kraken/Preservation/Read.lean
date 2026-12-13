@@ -88,8 +88,8 @@ theorem Expression.load {path : Cde.Suffix r σ}
   rw [eq]
   constructor
   intro m z out w2 l h scope run pl data pre
-  have res := (p.resident pre.2.2.2.2).1
-  rw [p.physical pre.2.2.2.2] at ptr
+  have res := (LocationPath.resident p pre.2.2.2.2).1
+  rw [LocationPath.physical p pre.2.2.2.2] at ptr
   exact (res.read scope (ptr.keep l h)).run (.refl _) (.refl _ _) scope run pl data pre
 
 

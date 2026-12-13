@@ -2,12 +2,29 @@ import LeanGenTests.Fixtures.MixedScalars.Kernel
 import LeanGenTests.Fixtures.MixedScalars.Spec
 import LeanGen.Semantics
 
+/-!
+# Mixed scalar types
+
+`Spec.sumLevels` pairs signed 16-bit samples with Float32 gains using `zipWith`.
+`Kernel.sumLevels` loops to the smaller array length. Each iteration converts
+the sample to Float32, multiplies by its gain, converts the result to UInt8,
+and adds that byte to a UInt64 accumulator.
+
+Conversion to UInt8 truncates toward zero and clamps to the byte range.
+NaN maps to zero. Both backends pass raw bits to Lean's numeric helpers.
+The native tests in LeanGenTests/Scalars.lean exercise that calling convention,
+including unequal lengths, infinities and NaN.
+-/
+
 set_option autoImplicit false
 
 namespace LeanGenTests.Fixtures.MixedScalars
 open LeanGen
 
 open Semantics (backend)
+
+-- The first three pairs yield 0, 3 and 255. The fourth sample has no gain.
+#guard Spec.sumLevels [-10, 7, 300, 11] [1.0, 0.5, 1.0] == 258
 
 theorem sumLevels_correct (samples : List Int16) (gains : List Float32) :
     Semantics.execute (Kernel.sumLevels backend (Semantics.array (t := .i16) samples.toArray)

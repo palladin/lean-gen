@@ -52,11 +52,6 @@ theorem Registers.emit {d : Step} (proof : ExecutesStep d r r') :
   rw [pos_push] at next
   exact proof hd fun flags => next flags z data hm
 
-theorem bytes_le (ty : NativeType) : ty.bytes ≤ 8 := by
-  cases ty with
-  | scalar k => have := scalar_bytes k; unfold WidthOK at this; omega
-  | _ => decide +revert
-
 theorem Registers.width (x : Word) (b : Nat) (sgn : Bool) (bound : b ≤ 8) :
     Registers (Build.extend x b sgn) r
       (r.set64 x.reg ((if sgn then extend else narrow) (b*8) (word r x).toBitVec)) := by
@@ -90,8 +85,8 @@ theorem Registers.prepare (r : Reg64s) (ty : NativeType) (sgn : Bool) :
               r12 := .ofBitVec (prepared ty sgn r.r12.toBitVec)} := by
   cases sgn
   · exact Registers.pure
-  · exact Registers.bind (Registers.width (r := r) .lhs ty.bytes true (bytes_le ty))
-      (Registers.width .rhs ty.bytes true (bytes_le ty)) (Forward.extend ..)
+  · exact Registers.bind (Registers.width (r := r) .lhs ty.bytes true ty.bytes_le_word)
+      (Registers.width .rhs ty.bytes true ty.bytes_le_word) (Forward.extend ..)
 
 theorem get64_low (r : Reg64s) (x : Reg64) : r.get (.low x .W64) = r.get64 x := by
   simp [Reg64s.get,Reg.base,Reg.offset,BitVec.take,BitVec.drop,BitVec.extractLsb',Width.bits]

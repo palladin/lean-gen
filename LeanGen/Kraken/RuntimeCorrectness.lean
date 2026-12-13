@@ -13,16 +13,9 @@ namespace LeanGen.Runtime
 different bit patterns representing the same floating-point NaN. -/
 def decode (k : Cde.Scalar) (w : UInt64) := k.ofBits w.toNat
 
-private theorem round_trip (k : Cde.Scalar) (x : k.denote) :
+theorem decode_toBits (k : Cde.Scalar) (x : k.denote) :
     decode k (k.toBits x).toUInt64 = x := by
-  have bound : k.toBits x < UInt64.size := by
-    refine Nat.lt_of_lt_of_le (k.toBits_lt x) ?_
-    cases k with
-    | int i => cases i <;> decide
-    | f32 | f64 => decide
-  unfold decode
-  rw [show (k.toBits x).toUInt64.toNat = k.toBits x from UInt64.toNat_ofNat_of_lt' bound,
-    Cde.Scalar.ofBits_toBits]
+  rw [decode, k.toBits_toUInt64, Cde.Scalar.ofBits_toBits]
 
 theorem raw_cast (a b : Cde.Scalar) (x : UInt64) :
     cast (scalarTag a).toUInt64 (scalarTag b).toUInt64 x =
@@ -33,7 +26,7 @@ theorem raw_cast (a b : Cde.Scalar) (x : UInt64) :
 theorem cast_correct (a b : Cde.Scalar) (x : UInt64) :
     decode b (cast (scalarTag a).toUInt64 (scalarTag b).toUInt64 x) =
       a.convert b (decode a x) := by
-  rw [raw_cast, round_trip]
+  rw [raw_cast, decode_toBits]
 
 def FloatOp.matches (op : FloatOp) (k : Cde.Scalar) (x y out : UInt64) : Prop :=
   let a := decode k x
@@ -53,10 +46,10 @@ def FloatOp.matches (op : FloatOp) (k : Cde.Scalar) (x y out : UInt64) : Prop :=
     | .int _ => False
 
 private theorem decoded32 (x : Float32) : decode .f32 x.toBits.toUInt64 = x := by
-  simpa [Cde.Scalar.toBits] using round_trip .f32 x
+  simpa [Cde.Scalar.toBits] using decode_toBits .f32 x
 
 private theorem decoded64 (x : Float) : decode .f64 x.toBits = x := by
-  simpa [Cde.Scalar.toBits] using round_trip .f64 x
+  simpa [Cde.Scalar.toBits] using decode_toBits .f64 x
 
 theorem f32_correct (op : FloatOp) (x y : UInt64) :
     op.matches .f32 x y (f32 op.tag.toUInt64 x y) := by

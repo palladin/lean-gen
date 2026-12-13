@@ -114,21 +114,6 @@ def bothInBounds {σ : Cde.Region} (C : Cde) (n m : Cde.Dim) (i j : C.Local σ .
 def advance {σ : Cde.Region} (C : Cde) (bound : Cde.Dim) (i : C.Local σ .index) : C.Stm σ .unit :=
   cde { i := C.indexNext i (C.dim bound) }
 
-/-- Bind two independent array indices, starting at zero. -/
-def withIndices {σ : Cde.Region} {t : Cde.Ty} (C : Cde) [Cde.Live σ t]
-    (body : C.Local (.local .index (.local .index σ)) .index → C.Local (.local .index (.local .index σ)) .index → C.Stm (.local .index (.local .index σ)) t) :
-    C.Stm σ t :=
-  haveI : Cde.Live (.local .index σ) t := Cde.Live.weaken
-  cde {
-    let mut i : .index := 0
-    let mut j : .index := 0
-    body i j
-  }
-
-/-- Use a previously allocated local inside a pair of index bindings. -/
-abbrev underIndices {σ : Cde.Region} {t : Cde.Ty} (C : Cde) (x : C.Local σ t) : C.Local (.local .index (.local .index σ)) t :=
-  C.weakenLocal (C.weakenLocal x)
-
 /-- A rejected word advances only its own cursor. A matching pair advances both. -/
 def filterLoop {σ : Cde.Region} (C : Cde) {n m}
     (xs : C.Exp σ (.array n .i32)) (ys : C.Exp σ (.array m .i32))

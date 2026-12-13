@@ -15,13 +15,13 @@ Differential tests compare the native result with the specification on generated
 
 ![Three Lean proofs connect the sum-of-squares specification, the Lean evaluator, the generated Kraken program and the optimized AArch64 implementation. Native tests compare the optimized result with the specification.](docs/lean-gen-overview.png)
 
-[How to read the sum-of-squares diagram](docs/examples/sum-of-squares.md#reading-the-diagram)
+[How to read the sum-of-squares diagram](LeanGenTests/Fixtures/SumOfSquares/Walkthrough.lean)
 
 ## Examples
 
 | Collection | Where to start |
 | --- | --- |
-| [Strymonas benchmarks](LeanGen/Examples/Strymonas/Benchmarks) | [11 microbenchmarks](docs/examples/strymonas.md) with signed 32-bit terms and 64-bit accumulators. |
+| [Strymonas benchmarks](LeanGen/Examples/Strymonas/Benchmarks) | [11 microbenchmarks](LeanGenTests/Strymonas.lean) with signed 32-bit terms and 64-bit accumulators. |
 | [Run-length encoding](LeanGen/Examples/Strymonas/RunLengthEncoding) | Encode and decode Boolean runs or count consecutive equal values. |
 | [Mandelbrot set](LeanGen/Examples/Mandelbrot) | [Spec](LeanGen/Examples/Mandelbrot/Spec.lean) · [Cde kernels](LeanGen/Examples/Mandelbrot/Kernel.lean) · [Theorems](LeanGen/Examples/Mandelbrot/Correctness.lean) · Run `lake exe mandelbrot` with `ffplay` installed. |
 | [Software-defined radio](LeanGen/Examples/SDR) | [AM radio](LeanGen/Examples/SDR/AmRadio), [sliding windows](LeanGen/Examples/SDR/SlidingWindow), [StreamIt FM](LeanGen/Examples/SDR/StreamItFm) and [GNU Radio FM](LeanGen/Examples/SDR/GnuRadioFm). |

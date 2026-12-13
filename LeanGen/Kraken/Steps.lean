@@ -10,66 +10,6 @@ namespace LeanGen.AArch64
 open Kraken (WellFormedLayout)
 open Std.ExtHashMap
 
-/-- The first 8192 logical words are reserved for the stack (at most
-4096 slots and a saved register pair). Higher indices describe the
-caller-owned bytes, independent of their actual machine address. -/
-abbrev bufferStart : Nat := 65536
-
-def Words.bytes (w : Words) (off n : Nat) : List UInt8 :=
-  List.ofFn fun i : Fin n =>
-    ((w ((off+i.val)/8)).toBytes)[(off+i.val)%8]'(by rw [UInt64.toBytes_length]; omega)
-
-structure Borrow where
-  ptr : UInt64
-  size : Nat
-  fits : size ≤ 2^64
-
-def Borrow.empty : Borrow := ⟨0, 0, Nat.zero_le _⟩
-
-def Borrow.part (b : Borrow) (w : Words) :=
-  Eq ((Words.bytes w bufferStart b.size).At b.ptr.toBitVec)
-
-def Borrow.attach (b : Borrow) (w : Words) (rest : DataMem → Prop) : DataMem → Prop :=
-  if b.size = 0 then rest else b.part w ⋆ rest
-
-theorem Borrow.separate (b : Borrow) (w : Words) (rest : DataMem → Prop) :
-    b.attach w rest = b.part w ⋆ rest := by
-  unfold attach
-  split
-  · rename_i h
-    rw [part, h]
-    have emptyPart : Eq ((Words.bytes w bufferStart 0).At b.ptr.toBitVec) = (emp : DataMem → Prop) := by
-      funext m
-      exact propext eq_comm
-    rw [emptyPart, emp_sep]
-  · rfl
-
-theorem Borrow.kept (b : Borrow) {w v : Words} (h : ∀ i, 8192 ≤ i → v i = w i) :
-    b.part v = b.part w := by
-  unfold part Words.bytes
-  congr 3
-  funext i
-  simp only [h _ (by unfold bufferStart; omega : 8192 ≤ (bufferStart + i.val) / 8)]
-
-structure Frame where
-  start : BitVec 64
-  count : Nat
-  caller : DataMem → Prop
-  borrow : Borrow
-  bounded : count ≤ 8192
-
-def Frame.holds (f : Frame) (w : Words) (m : DataMem) :=
-  m =⋆ cells f.start w f.count ⋆ f.borrow.attach w f.caller
-
-theorem Frame.write {f : Frame} {w : Words} {m : DataMem} {i : Nat} (hi : i < f.count)
-    (h : f.holds w m) (x : UInt64) :
-    f.holds (w.set i x) (Mem.storeInt m (wordAddr f.start i) 8 x.toBitVec.toInt) := by
-  have preserve := f.borrow.kept (w := w) (v := w.set i x)
-    (fun j hj => ite_eq_right (by have := f.bounded; omega))
-  unfold holds
-  rw [Borrow.separate, preserve, ← Borrow.separate]
-  exact (cells_load_store hi h).2 x
-
 /-- All byte memories satisfying this stack view must reach the postcondition. -/
 def Reaches (p : Program) [WellFormedLayout p] (f : Frame) (post : MachineState → Prop)
     (k : Nat) (r : Reg64s) (flags : StatusFlags) (w : Words) : Prop :=
@@ -289,23 +229,6 @@ theorem mul32
     show r.getRegOrZr .WZR = 0#32 from rfl, BitVec.add_zero, MachineData.setRegOrZr]
   exact h m hm
 
-/-- Truncate a result computed in a 64-bit register to 32 bits. -/
-theorem narrow32
-    (hd : p[k]? = some (instr (.UBFM .X9 .X9 0 31)))
-    (h : Reaches p f post (k+1)
-      (r.setRegOrZr .X9 r.X9.toUInt32.toUInt64.toBitVec) flags w) :
-    Reaches p f post k r flags w := by
-  intro m hm
-  apply step_at hd
-  have mask : evalUBFM (r.getRegOrZr .X9) 0 31 = r.X9.toUInt32.toUInt64.toBitVec := by
-    rw [regZr]
-    change (((r.X9.toBitVec >>> 0).take 32).zeroExtend 64) = _
-    rw [BitVec.ushiftRight_zero]
-    rfl
-  simp only [instr, Directive.interp, Instr.interp, Kraken.Effects.All, Operation.interp,
-    MachineData.setRegOrZr, mask]
-  exact h m hm
-
 theorem load32 (v : UInt32)
     (hd : p[k]? = some (.instr ⟨.W32, .LDR .W9 (.addr (mem .X10))⟩))
     (hv : ∀ m, f.holds w m →
@@ -374,7 +297,7 @@ theorem str (d : RegOrZr .W64) (a : RegOrSp .W64) (off i : Nat)
   have hp := cells_load_store hi hm
   simp only [eval_mem, addr, regZr, MachineData.store, Kraken.Effects.All_require_write_access,
     show (RegWidth.W64 : MemWidth).bytes = 8 from rfl, hp.1, Kraken.Effects.All]
-  exact h _ (Frame.write hi hm _)
+  exact h _ (Storage.write hi hm _)
 
 /-- The prologue's pre-indexed store saves FP and LR in two adjacent slots. -/
 theorem push (i : Nat)
@@ -404,7 +327,7 @@ theorem push (i : Nat)
   have sp : r.setRegOrSp .SP (wordAddr f.start i) = {r with SP := r.SP - 16} := by
     rw [← addr]; rfl
   rw [sp]
-  exact h _ (Frame.write hi (Frame.write (Nat.lt_of_succ_lt hi) hm _) _)
+  exact h _ (Storage.write hi (Storage.write (Nat.lt_of_succ_lt hi) hm _) _)
 
 theorem pop (i : Nat)
     (hd : p[k]? = some (instr (.LDP .X29 .X30 ⟨.SP, .imm ⟨16, some .Post⟩⟩)))

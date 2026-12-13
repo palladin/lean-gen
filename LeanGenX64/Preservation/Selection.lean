@@ -45,10 +45,10 @@ theorem Registers.addImmediate (ty : NativeType) (sub : Bool) (n : Nat) (r : Reg
       apply immediate_step sub false n r placed
       simpa [narrow] using cont
     exact Registers.bind (Registers.emit h)
-      (Registers.width .lhs ty.bytes false (bytes_le ty)) (Forward.extend ..) run placed next
+      (Registers.width .lhs ty.bytes false ty.bytes_le_word) (Forward.extend ..) run placed next
   · rw [ite_eq_right small] at run
     have width : ty.bytes = 4 ∨ ty.bytes = 8 := by
-      have := bytes_le ty
+      have := ty.bytes_le_word
       by_cases lt : ty.bytes < 8
       · have := small_bytes lt (by omega); omega
       · omega

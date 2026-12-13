@@ -188,7 +188,7 @@ theorem int_equal (k : Cde.IntType) : Comparison k .EQ (Semantics.scalarNum (.in
   rw [Bool.eq_iff_iff, decide_eq_true_eq, ← UInt64.toBitVec_inj, int_iff.mp hx, int_iff.mp hy]
   have equal : (Semantics.scalarNum (.int k)).equal x y = true ↔ x = y := by
     cases k <;> exact beq_iff_eq
-  have le : k.width ≤ 64 := (scalarWidth (.int k)).2
+  have le : k.width ≤ 64 := (Cde.Scalar.int k).width_bounds.2
   rw [equal, ← BitVec.toNat_inj, BitVec.toNat_setWidth, BitVec.toNat_setWidth,
     Nat.mod_eq_of_lt (BitVec.toNat_lt_twoPow_of_le le), Nat.mod_eq_of_lt (BitVec.toNat_lt_twoPow_of_le le),
     BitVec.toNat_inj, Cde.IntType.toBitVec_inj]
@@ -205,8 +205,8 @@ theorem int_order (k : Cde.IntType) (flip : Bool) :
       Int8.lt_iff_toBitVec_slt, Int16.lt_iff_toBitVec_slt, Int32.lt_iff_toBitVec_slt,
       Int64.lt_iff_toBitVec_slt, BitVec.slt_iff_toInt_lt])
   intro env g x y a b hx hy
-  have pos : 0 < k.width := (scalarWidth (.int k)).1
-  have le : k.width ≤ 64 := (scalarWidth (.int k)).2
+  have pos : 0 < k.width := (Cde.Scalar.int k).width_bounds.1
+  have le : k.width ≤ 64 := (Cde.Scalar.int k).width_bounds.2
   have nat {x : k.denote} {a : UInt64} (h : Raw env g (.scalar (.int k)) x a) :
       a.toNat = (k.toBitVec x).toNat := by
     change a.toBitVec.toNat = _

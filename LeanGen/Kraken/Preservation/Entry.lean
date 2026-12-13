@@ -1,3 +1,4 @@
+import LeanGen.Kraken.Arguments
 import LeanGen.Kraken.Correctness
 
 /-! Procedure entry for arbitrary signatures. Each binder fixes the actual
@@ -37,19 +38,7 @@ def empty (env : Cde.Dim.Env) : Relation env where
   proc _ _ _ _ := False
   symbol _ _ _ _ := False
 
-/-- Scalar values consume one argument word, buffers consume two. -/
-inductive Actual where
-  | scalar (k : Cde.Scalar) (x : k.denote)
-  | array (k : Cde.Scalar) (xs : Array k.denote)
-
-def actuals : (ps : List Param) → ProcArgs ps → List Actual
-  | [], _ => []
-  | .base k :: ps, xs =>
-    let pair := ProcArgs.uncons (.base k) ps xs
-    .scalar k pair.1 :: actuals ps pair.2
-  | .array k :: ps, xs =>
-    let pair := ProcArgs.uncons (.array k) ps xs
-    .array k pair.1 :: actuals ps pair.2
+export LeanGen.Native (Actual actuals dimensions)
 
 /-- A trace of the real spills. Array dimensions count only array arguments. -/
 inductive Formals (env : Cde.Dim.Env) :
@@ -111,20 +100,6 @@ structure Entry (env : Cde.Dim.Env) (r : Cde.Scalar) (R : Relation env)
     Formals env R s args S t ∧ Derives S (.stm .empty (.scalar r)) a b ∧
     value = Semantics.executeWith env a ∧ (resultAction b).run t = .ok (ret, final)
 
-private theorem keep_size {i n : Nat} (ps : List Param) (xs : ProcArgs ps)
-    (initial : Array Nat) (h : initial[i]? = some n) :
-    (ProcArgs.sizes ps xs initial)[i]? = some n := by
-  induction ps generalizing initial with
-  | nil => exact h
-  | cons p ps ih =>
-    rw [ProcArgs.sizes, ProcArgs.foldl_cons]
-    apply ih
-    cases p with
-    | base => exact h
-    | array =>
-      obtain ⟨hi, rfl⟩ := Array.getElem?_eq_some_iff.mp h
-      exact Array.getElem?_push_lt hi
-
 private theorem specialize {env : Cde.Dim.Env} {r : Cde.Scalar}
     (ps : List Param) (xs : ProcArgs ps) (initial : Array Nat) {s : BuildState}
     (dims : s.dimensions.size = initial.size)
@@ -161,7 +136,7 @@ private theorem specialize {env : Cde.Dim.Env} {r : Cde.Scalar}
         have lenEq : arr.size = env v.dimensions.size := by
           rw [sizes, eq, dims]
           change arr.size = (ProcArgs.sizes ps pair.2 (initial.push arr.size))[initial.size]?.getD 0
-          rw [keep_size ps pair.2 (initial.push arr.size) (Array.getElem?_push_size ..)]
+          rw [Native.sizes_preserved ps pair.2 (initial.push arr.size) (Array.getElem?_push_size ..)]
           rfl
         let w := {v with dimensions := v.dimensions.push len}
         have hw : w.dimensions.size = v.dimensions.size + 1 := by simp [w]
@@ -172,9 +147,6 @@ private theorem specialize {env : Cde.Dim.Env} {r : Cde.Scalar}
         obtain ⟨S, t, a, b, steps, rel, src, code⟩ := tail.opened
         rw [← eq, Semantics.kernel_argArray (length := lenEq), ← hw]
         exact ⟨S, t, a, b, .array lenEq spill spill' steps, rel, src, code⟩
-
-abbrev dimensions (ps : List Param) (xs : ProcArgs ps) : Cde.Dim.Env :=
-  fun i => (ProcArgs.sizes ps xs)[i]?.getD 0
 
 /-- Instantiating every argument of a procedure produces a related body
 whose input layout and dimension slots agree with the source call. -/

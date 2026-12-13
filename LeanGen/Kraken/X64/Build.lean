@@ -46,6 +46,10 @@ def Module.check (fs : Module) : Except String Unit := fs.checkWithImports #[]
 def Module.verify {α : Type} (project : α → Module) (x : α) : Except String α :=
   (project x).check.map fun _ => x
 
+theorem Module.verify_ok {α : Type} {project : α → Module} {x y : α} :
+    Module.verify project x = .ok y ↔ x = y ∧ (project y).check = .ok () :=
+  Native.verify_result (check := fun x => (project x).check)
+
 def argument (i : Nat) : Except String Word := do
   let some r := (#[.arg0, .arg1, .arg2, .arg3, .arg4, .arg5, .arg6, .arg7] : Array Word)[i]?
     | throw "x86-64 kernels support up to eight argument words"

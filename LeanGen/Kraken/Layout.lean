@@ -1,4 +1,5 @@
 import LeanGen.Kraken.Arm
+import LeanGen.Kraken.Native
 
 /-! AArch64 code occupies four bytes per instruction. Check the actual
 directives, including the entry points added by the bounded runner,
@@ -19,20 +20,7 @@ def runtimeStubs : Program :=
     ["lean_gen_cast", "lean_gen_f32", "lean_gen_f64"].flatMap
       (fun name => [.label name, boundaryWord])
 
-/-- Recover both the original output and its successful validation. -/
-theorem verify_result {α : Type} {check : α → Except String Unit} {x y : α} :
-    ((check x).map fun _ => x) = .ok y ↔ x = y ∧ check y = .ok () := by
-  constructor
-  · intro eq
-    cases h : check x with
-    | ok u =>
-      rw [h] at eq
-      obtain rfl := Except.ok.inj eq
-      exact ⟨rfl, h⟩
-    | error msg => rw [h] at eq; contradiction
-  · rintro ⟨rfl, valid⟩
-    rw [valid]
-    rfl
+export LeanGen.Native (verify_result)
 
 namespace CodeLayout
 

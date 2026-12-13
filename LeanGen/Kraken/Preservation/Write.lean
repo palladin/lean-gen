@@ -44,12 +44,12 @@ theorem State.mutated {d' : MachineData} {newState : σ.denoteIn env}
 
 theorem LocationPath.write [Cde.ByValue t] (loc : LocationPath env σ t)
     (state : State g R s σ st w d)
-    (ptr : Holds g.c w p (g.c.address (loc.offset g)))
+    (ptr : Holds g.c w p (g.c.address (loc.offset g.slots)))
     (src : Holds g.c w i raw) (val : Raw env g t x raw)
     (run : (Build.store (nativeType t) p i).run u = .ok ((),z)) (pl : Placed g z) :
     Eventually g.image.step (At g.image g.origin z (Invariant g R s.dimensions σ (loc.location.set x st)))
       (g.image.atPC (pos g.origin u) d) := by
-  have res := (loc.resident state.2.2.2.2).1
+  have res := (LocationPath.resident loc state.2.2.2.2).1
   obtain ⟨eq, ty⟩ := byValue_layout (t := t) (env := env)
   have align := res.aligned
   have fits := res.fits
@@ -57,10 +57,10 @@ theorem LocationPath.write [Cde.ByValue t] (loc : LocationPath env σ t)
   rw [eq] at fits
   rw [ty] at align width
   have pos := width.pos
-  have owned : g.mutableWord (loc.offset g/8) := res.owned 0 (eq.symm ▸ pos)
+  have owned : g.mutableWord (loc.offset g.slots / 8) := res.owned 0 (eq.symm ▸ pos)
   refine eventually_weaken _ _ _ _ ?_ (write_range ptr src width align fits run pl state.1 state.2.1)
   rintro q ⟨pc,inside,store⟩
-  refine ⟨pc, (state.mutated ?_ inside store (loc.replace state.2.2.2.2 ?_ ?_)).invariant⟩
+  refine ⟨pc, (state.mutated ?_ inside store (LocationPath.replace loc state.2.2.2.2 ?_ ?_)).invariant⟩
   · intro j h
     exact patch_same (by intro eq; subst j; contradiction)
   · exact stored_value.mpr ⟨_,val,patch_here _ _ (width.fit align)⟩
@@ -93,12 +93,12 @@ theorem Statement.store [Cde.ByValue t] {path : Cde.Suffix r σ}
   apply At.cases hit
   rintro data ⟨w1,state,_,early,_,bits,read,rep⟩
   obtain ⟨dest,eq,rfl⟩ := rep.raw.lvalue path
-  rw [dest.physical state.2.2.2.2] at read
+  rw [LocationPath.physical dest state.2.2.2.2] at read
   refine (value.run (ctx.advance e) comp pl (Nat.le_of_eq lev) st w1 data (state.change e.dims)).bind ?_
   intro val r hr
   apply At.cases hr
   rintro data' ⟨w2,valid,keep,_,_,raw,src,h⟩
-  refine eventually_weaken _ _ _ _ ?_ (dest.write (valid.change e.dims.symm)
+  refine eventually_weaken _ _ _ _ ?_ (LocationPath.write dest (valid.change e.dims.symm)
     (read.kept early keep) src h.raw run placed)
   rintro q ⟨pc,inv⟩
   rw [← eq] at inv

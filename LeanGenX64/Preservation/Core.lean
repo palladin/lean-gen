@@ -132,7 +132,7 @@ theorem produces_wideBin {env : Cde.Dim.Env} {R : Relation env} {g : World} {s :
   rw [code]
   intro st u m o f ws post flags run p next
   exact Registers.bind (Registers.prepare {r with rax := x,r12 := y} ty signed)
-    (Registers.bind (Registers.emit core) (Registers.width .lhs ty.bytes false (bytes_le ty))
+    (Registers.bind (Registers.emit core) (Registers.width .lhs ty.bytes false ty.bytes_le_word)
       (Forward.extend ..)) ((Forward.emit _).bind fun _ => Forward.extend ..) run p next
 
 end LeanGen.X64.Preservation

@@ -124,7 +124,7 @@ theorem Prepared.start {f : Semantics.Function ps r}
   refine ⟨_,label,run xs d x y ra (padding _ d y (g.saved w')) ?_ call⟩
   unfold padding
   split
-  · exact Conforms.frame inputs
+  · exact Native.Conforms.frame inputs
   · exact inputs
 
 theorem Prepared.scalar {f : Semantics.Proc r (.base k :: ps)} {x : k.denote}

@@ -1,3 +1,4 @@
+import LeanGen.Kraken.Labels
 import LeanGenX64.Link
 import LeanGenX64.SysV
 import LeanGen.Kraken.LeafSource
@@ -158,37 +159,6 @@ def Agrees (p : Program) (name : String) (source : UInt64 → Except Semantics.F
       (fun t => SysV.Call 0 R ra t ∧ SysV.ArgU64 t x.toBitVec)
       (fun t s => SysV.Ret 0 R ra t s ∧ source x = .ok s.regs.rax) h
 
-private theorem find_label {p : Program} {j : Nat} {name : String} (hd : p[j]? = some (.label name))
-    (unique : (Kraken.Program.labels p).Nodup) :
-    p.findIdx? (·.isLabel name) = some j := by
-  induction p generalizing j with
-  | nil => simp at hd
-  | cons a p ih =>
-    cases j with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at hd
-      subst a
-      simp [List.findIdx?_cons, Kraken.Directive.isLabel]
-    | succ j =>
-      simp only [List.getElem?_cons_succ] at hd
-      have inside : name ∈ Kraken.Program.labels p := by
-        apply List.mem_filterMap.mpr
-        exact ⟨_, List.mem_of_getElem? hd, rfl⟩
-      have previous : (Kraken.Program.labels p).Nodup := by
-        cases a with
-        | label l => exact (List.nodup_cons.mp (show (l :: Kraken.Program.labels p).Nodup from unique)).2
-        | _ => exact unique
-      rw [List.findIdx?_cons, ih hd previous]
-      have miss : a.isLabel name = false := by
-        cases a with
-        | label l =>
-          change (l :: Kraken.Program.labels p).Nodup at unique
-          have ne : l ≠ name := fun eq => (List.nodup_cons.mp unique).1 (eq.symm ▸ inside)
-          simp [Kraken.Directive.isLabel, ne]
-        | _ => rfl
-      rw [miss]
-      rfl
-
 private theorem correct_at {p : Program} {name : String} {e : Term} {code : List Step}
     (fn : UInt64 → Except Semantics.Fault UInt64)
     (source : ∀ {x v}, Evaluates e x v → fn x = .ok v)
@@ -199,7 +169,7 @@ private theorem correct_at {p : Program} {name : String} {e : Term} {code : List
   have member : name ∈ Kraken.Program.labels p := List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? hd, rfl⟩
   refine ⟨member, ?_⟩
   intro layout x R ra
-  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? (find_label hd layout.unique_labels)]
+  rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? (Native.find_label hd layout.unique_labels)]
   rintro t ⟨entry,arg⟩
   obtain rfl := UInt64.eq_of_toBitVec_eq arg
   obtain ⟨v,hv,run⟩ := unary_correct compiled t.regs.rdi
@@ -285,10 +255,11 @@ theorem inline_correct {name : String} {term : Term} {f : Function} {fs : Module
 private theorem accepted {d : Definition} {f : Function} (h : leaf? d = some f) :
     Module.verify id #[f] = .ok #[f] := by
   have checked := (Option.filter_eq_some_iff.mp h).2
-  unfold Module.verify
+  apply Module.verify_ok.mpr
+  refine ⟨rfl, ?_⟩
   cases h : Module.check #[f] with
   | error msg => rw [h] at checked; contradiction
-  | ok u => rw [id_eq, h]; rfl
+  | ok u => exact h
 
 /-- A successful compilation selecting the unary path has the same behavior
 as the source evaluator. No per-kernel execution proof is needed. -/

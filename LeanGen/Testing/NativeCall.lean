@@ -32,15 +32,13 @@ private def encodeArray {α : Type} (format : α → String) (xs : Array α) : S
   let values := xs |>.toList |>.map (fun x => " " ++ format x) |> String.join
   s!" {xs.size}{values}"
 
-/-- Each scalar travels as its unsigned bit pattern, independent of signedness and precision. -/
-private def encodeTyped (k : Cde.Scalar) (args : Array (ArrayArgs k.denote)) : String :=
-  args |>.toList |>.map (fun a => s!"{a.kernel}{encodeArray (toString ∘ k.toBits) a.values}\n")
-    |> String.join
+/-- Each line selects one kernel and supplies its arguments in parameter order.
+Scalar fields carry their unsigned bit patterns. -/
+private def encodeBatch {α : Type} (row : α → String) (cases : Array α) : String :=
+  cases |>.toList |>.map (fun x => row x ++ "\n") |> String.join
 
-private def encodeArrays (l r : Cde.Scalar) (args : Array (PairArgs l.denote r.denote)) : String :=
-  args |>.toList |>.map (fun a =>
-    s!"{a.kernel}{encodeArray (toString ∘ l.toBits) a.left}{encodeArray (toString ∘ r.toBits) a.right}\n")
-    |> String.join
+private def encodeSingle (k : Cde.Scalar) (a : ArrayArgs k.denote) : String :=
+  s!"{a.kernel}{encodeArray (toString ∘ k.toBits) a.values}"
 
 /-- Array data and the target-width indices of the kernel. -/
 structure Indexed (Args : Type) (count : Nat) where
@@ -52,14 +50,9 @@ abbrev IndexedArgs (α : Type) := Indexed (ArrayArgs α)
 abbrev IndexedPairArgs (α β : Type) := Indexed (PairArgs α β)
 
 private def encodeWithIndices {Args : Type} {count : Nat} (buffers : Args → String)
-    (args : Array (Indexed Args count)) : String :=
-  args |>.toList |>.map (fun a =>
-    let fields := a.indices.toList |>.map (fun i => " " ++ toString i.toNat) |> String.join
-    buffers a.buffers ++ fields ++ "\n") |> String.join
-
-private def encodeIndexed (k : Cde.Scalar) {count : Nat} (args : Array (IndexedArgs k.denote count)) :
-    String :=
-  encodeWithIndices (fun a => s!"{a.kernel}{encodeArray (toString ∘ k.toBits) a.values}") args
+    (a : Indexed Args count) : String :=
+  let fields := a.indices.toList |>.map (fun i => " " ++ toString i.toNat) |> String.join
+  buffers a.buffers ++ fields
 
 /-- Array elements supported by the test runner. Indices use Lean's native `USize`. -/
 inductive InputElement where
@@ -85,10 +78,8 @@ private def InputElement.encode (e : InputElement) : e.native → String :=
   | .scalar k | .pointer k => toString ∘ k.toBits
   | .index => toString ∘ USize.toNat
 
-private def encodeIndexedPairs (l r : InputElement) {count : Nat}
-    (args : Array (IndexedPairArgs l.native r.native count)) : String :=
-  encodeWithIndices (fun a =>
-    s!"{a.kernel}{encodeArray l.encode a.left}{encodeArray r.encode a.right}") args
+private def encodePair (l r : InputElement) (a : PairArgs l.native r.native) : String :=
+  s!"{a.kernel}{encodeArray l.encode a.left}{encodeArray r.encode a.right}"
 
 private def decodeScalar (k : Cde.Scalar) (field : String) : IO k.denote := do
   let some bits := field.toNat? | throw (IO.userError s!"Invalid scalar bits from kernel: {field}")
@@ -350,7 +341,7 @@ def compileArrayModule (directory : System.FilePath) (runner : Runner)
     (input result : Cde.Scalar) (entries : Native.Module runner.compiler.D) :
     IO (Compiled (ArrayArgs input.denote) result.denote) :=
   compileProgram result directory runner entries (entries.map (·.name))
-    (bufferArguments [.scalar input] 0) (encodeTyped input) (decodeScalar result)
+    (bufferArguments [.scalar input] 0) (encodeBatch (encodeSingle input)) (decodeScalar result)
 
 /-- Compile kernels sharing an array input type and a scalar result type. -/
 def compileArray (directory : System.FilePath) (runner : Runner)
@@ -369,7 +360,7 @@ def compileIndexedArray (directory : System.FilePath) (runner : Runner)
     IO (Compiled (IndexedArgs input.denote count) result.denote) := do
   let definitions := kernels |>.map fun (name, body) => runner.compiler.compileIndexedArray input result name body
   compileFunctions result directory runner definitions (bufferArguments [.scalar input] count)
-    (encodeIndexed input)
+    (encodeBatch (encodeWithIndices (encodeSingle input)))
 
 /-- Compile a shaped matrix kernel behind its checked flat-buffer entry point. -/
 def compileMatrix (directory : System.FilePath) (runner : Runner)
@@ -378,7 +369,7 @@ def compileMatrix (directory : System.FilePath) (runner : Runner)
     IO (Compiled (IndexedArgs element.denote shape.indexCount) result.denote) := do
   let definitions := kernels.map fun (name, body) => runner.compiler.compileMatrix element result shape name body
   compileFunctions result directory runner definitions (bufferArguments [.scalar element] shape.indexCount)
-    (encodeIndexed element)
+    (encodeBatch (encodeWithIndices (encodeSingle element)))
 
 /-- Compile kernels with two independently typed array parameters. -/
 def compileArrays (directory : System.FilePath) (runner : Runner)
@@ -388,7 +379,7 @@ def compileArrays (directory : System.FilePath) (runner : Runner)
     IO (Compiled (PairArgs l.denote r.denote) result.denote) :=
   let definitions := kernels |>.map fun (name, body) => runner.compiler.compileArrays l r result name body
   compileFunctions result directory runner definitions (bufferArguments [.scalar l, .scalar r] 0)
-    (encodeArrays l r)
+    (encodeBatch (encodePair (.scalar l) (.scalar r)))
 
 /-- Invoke kernels with two flat buffers and target-width indices. Additional definitions
 provide callees in the same Kraken program. Only the listed kernels are dispatch entries. -/
@@ -396,7 +387,7 @@ def compileIndexedPairFunctions (directory : System.FilePath) (runner : Runner)
     (l r : InputElement) (result : Cde.Scalar) (count : Nat) (kernels : Array (Except String (Native.Function runner.compiler.D)))
     (dependencies : Native.Module runner.compiler.D := #[]) : IO (Compiled (IndexedPairArgs l.native r.native count) result.denote) :=
   compileFunctions result directory runner kernels (bufferArguments [l, r] count)
-    (encodeIndexedPairs l r) dependencies
+    (encodeBatch (encodeWithIndices (encodePair l r))) dependencies
 
 def compileIndexedArrays (directory : System.FilePath) (runner : Runner)
     (l r : InputElement) (result : Cde.Scalar) (count : Nat)
@@ -419,7 +410,7 @@ private def encodeFields : (ps : List CdeTop.Param) → ProcArgs ps → String
 
 /-- Encode each call in parameter order, using the declared width of every scalar. -/
 private def encodeProc (ps : List CdeTop.Param) (cases : Array (ProcArgs ps)) : String :=
-  cases |>.toList |>.map (fun xs => "0" ++ encodeFields ps xs ++ "\n") |> String.join
+  encodeBatch (fun xs => "0" ++ encodeFields ps xs) cases
 
 private def procArguments (ps : List CdeTop.Param) : List Argument :=
   ps.map fun p => match p with

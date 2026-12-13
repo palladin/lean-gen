@@ -16,22 +16,6 @@ variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {
 variable {ty : NativeType} {p i : Slot} {raw addr : UInt64} {off : Nat}
     {st : σ.denoteIn env} {w' : Words}
 
-theorem leaf_width (base : Cde.IsBase t) : Width (leafType t).bytes := by
-  induction base with
-  | scalar k => exact native_width (ty := .scalar k) (by
-      cases k with
-      | int i => cases i <;> decide
-      | _ => decide)
-  | array _ ih => exact ih
-  | _ => unfold Width; exact of_decide_eq_true rfl
-
-theorem scalar_word {k : Cde.Scalar} (x : k.denote) :
-    Raw env g (.scalar k) x (k.toBits x).toUInt64 := by
-  have fit : k.toBits x < UInt64.size :=
-    Nat.lt_of_lt_of_le (k.toBits_lt x) (Nat.pow_le_pow_right (by decide) (scalarWidth k).2)
-  exact ⟨scalar_fits x, by rw [Runtime.decode, Nat.toUInt64,
-    UInt64.toNat_ofNat_of_lt' fit, Cde.Scalar.ofBits_toBits]⟩
-
 theorem Raw.admissible {x : t.denoteIn env} (rep : Raw env g t x raw) :
     Admissible (nativeType t) raw := by
   cases t with

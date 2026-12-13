@@ -15,19 +15,6 @@ variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {
 
 variable {w' w'' : Words} {v : Slot} {raw : UInt64} {st : σ.denoteIn env}
 
-theorem extent_array (env : Dim.Env) (n : Dim) (t : Ty) :
-    extent env (.array n t) = n.eval env * extent env t := by
-  simp only [extent, cellCount, leafType, Nat.mul_assoc]
-
-theorem inline_extent (env : Dim.Env) (h : Cde.FieldType t) :
-    extent env t ≤ t.recordWords * 8 := by
-  rw [extent, inline_count env h]
-  exact Nat.mul_le_mul_left _ (Native.NativeType.bytes_le_word _)
-
-theorem extent_member (env : Dim.Env) (name : String) (t u : Ty) :
-    extent env (.member name t u) = t.recordWords * 8 + u.recordWords * 8 :=
-  Nat.add_mul ..
-
 theorem Stored.stable {x : t.denoteIn env} {off : Nat}
     (val : Stored env g w t x off) (base : Cde.IsBase t)
     (keep : ∀ i, i < extent env t → w' ((off+i)/8) = w ((off+i)/8)) :
@@ -82,7 +69,7 @@ theorem Holds.kept (h : Holds g.c w v raw) (early : Earlier s v) (keep : Kept s 
 
 theorem Active.kept (h : Active env g w σ st) (ctx : Scope g R s) (keep : Kept s w w') :
     Active env g w' σ st := by
-  induction σ using depth.induct with
+  induction σ using Native.depth.induct with
   | case1 => trivial
   | case2 cell parent ih =>
     obtain ⟨prior, val, order, align, fits, owned, live, base⟩ := h

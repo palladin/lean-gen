@@ -1,5 +1,5 @@
 import LeanGen.Kraken.Preservation.Order
-import LeanGen.Kraken.Remainder
+import LeanGen.Kraken.WordArithmetic
 
 /-! Negation, bitwise operations, integer remainder, and floating-point math. -/
 
@@ -17,7 +17,7 @@ variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {
 theorem binResult_nat (k : Cde.Scalar) (op : Build.Binary) (x y : UInt64) :
     (binResult (.scalar k) op x y).toNat =
       (binary k.width op x.toBitVec y.toBitVec).toNat % 2 ^ k.width := by
-  obtain ⟨pos, le⟩ := scalarWidth k
+  obtain ⟨pos, le⟩ := k.width_bounds
   change (binResult (.scalar k) op x y).toBitVec.toNat = _
   simp only [binResult, nativeWidth, narrow_eq pos le, BitVec.toNat_setWidth]
   exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.pow_pos (by decide)))
@@ -75,7 +75,7 @@ theorem Expression.neg {k : Cde.Scalar}
 private theorem int_bitwise {k : Cde.IntType} (op : Cde.BitOp k) :
     Arithmetic k (.ofBitOp op) (Semantics.bitwise op) := by
   intro env g x y a b hx hy
-  have le : k.width ≤ 64 := (scalarWidth (.int k)).2
+  have le : k.width ≤ 64 := (Cde.Scalar.int k).width_bounds.2
   rw [result_iff, int_iff.mp hx, int_iff.mp hy]
   cases op with
   | and | or | xor =>
@@ -108,8 +108,8 @@ private theorem srem_eq (x y : BitVec 64) : x - divS x y * y = x.srem y := by
 private theorem int_mod (k : Cde.IntType) :
     Arithmetic k (if k.isSigned then .srem else .urem) (Semantics.intMod k) := by
   intro env g x y a b hx hy
-  have pos : 0 < k.width := (scalarWidth (.int k)).1
-  have le : k.width ≤ 64 := (scalarWidth (.int k)).2
+  have pos : 0 < k.width := (Cde.Scalar.int k).width_bounds.1
+  have le : k.width ≤ 64 := (Cde.Scalar.int k).width_bounds.2
   rw [result_iff, int_iff.mp hx, int_iff.mp hy]
   split
   · rw [binary, srem_eq, extend_eq pos le, extend_eq pos le,

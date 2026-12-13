@@ -15,13 +15,7 @@ variable {env : Dim.Env} {R S : Relation env} {g : World} {s u z : BuildState} {
 
 theorem literal_ok {ty : NativeType} {n : Nat} {v : Slot}
     (built : (Build.literal ty n).run s = .ok (v, u)) : v = .literal n ∧ u = s ∧ n < 2 ^ 64 := by
-  have bound : ty.bytes * 8 ≤ 64 := by
-    cases ty with
-    | scalar k =>
-      cases k with
-      | int i => cases i <;> decide
-      | _ => decide
-    | _ => decide
+  have bound : ty.bytes * 8 ≤ 64 := Nat.mul_le_mul_right 8 ty.bytes_le_word
   unfold Build.literal at built
   split at built
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj built)
@@ -44,9 +38,7 @@ theorem Expression.lit {k : Cde.Scalar} (x : k.denote) :
   obtain ⟨rfl, rfl, fit⟩ := literal_ok (ty := .scalar k) (n := k.toBits x) built
   apply Observes.pure
   apply At.intro
-  refine pre.operand trivial trivial (.lit fit) ?_
-  exact ⟨scalar_fits x, by rw [Runtime.decode, Nat.toUInt64,
-    UInt64.toNat_ofNat_of_lt' fit, Cde.Scalar.ofBits_toBits]⟩
+  exact pre.operand trivial trivial (.lit fit) (Native.scalar_word x)
 
 theorem dimension_ok {st : σ.denoteIn env} {v : Slot} {n : Dim}
     (ctx : Scope g R s) (h : State g R s σ st w d)

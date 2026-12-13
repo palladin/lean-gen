@@ -63,20 +63,13 @@ theorem emitted {action : Build Slot}
     obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj done)
     exact ⟨a,t,final,act,last,shape⟩
 
-private theorem checked {a b : Function} (h : Module.verify (fun fn => #[fn]) a = .ok b) :
-    a = b := by
-  unfold Module.verify at h
-  cases eq : Module.check #[a] with
-  | error msg => simp [eq] at h; contradiction
-  | ok u => simp only [eq] at h; exact Except.ok.inj h
-
 theorem extract (ok : compile name = .ok f) : Emitted (reference generator) name f := by
   unfold compile X64Cde.compileProc Native.Generator.compileProc at ok
   obtain ⟨_, _, emit⟩ := CdeTop.exists_of_bind_eq_ok ok
   obtain ⟨fn, built, out⟩ := CdeTop.exists_of_bind_eq_ok emit
   rw [project] at built
   change Module.verify (fun a => #[a]) fn = .ok f at out
-  obtain rfl := checked out
+  obtain ⟨rfl, _⟩ := Module.verify_ok.mp out
   apply emitted built
   exact enter_body (Kernel.frame kernelOperations) name
 

@@ -121,7 +121,7 @@ private theorem execute_at {fn : UInt64 → Except Semantics.Fault UInt64} {e : 
   let post := fun s : MachineState => s.pc = ra ∧ fn t.regs.X0 = .ok s.data.regs.X0 ∧
     s.data = { t with regs := { t.regs with X0 := s.data.regs.X0 } }
   suffices Reaches image f post idx t.regs t.status (fun _ => 0) from
-    this t.dmem (by simp [Frame.holds, f, Borrow.attach, Borrow.empty, cells, Std.ExtHashMap.emp_sep])
+    this t.dmem (by simp [Storage.holds, f, Borrow.attach, Borrow.empty, cells, Std.ExtHashMap.emp_sep])
   refine Reaches.label (name := name) (atHead linked) ?_
   refine run (tail := instr (.RET .X30) :: tail) t.regs ?_ ?_
   · rw [← List.drop_drop,linked]
@@ -130,7 +130,7 @@ private theorem execute_at {fn : UInt64 → Except Semantics.Fault UInt64} {e : 
   · rw [← List.drop_drop, ← List.drop_drop,linked]
     simp [packaged, List.append_assoc]
   intro m hm
-  have he : t.dmem = m := by simpa [Frame.holds, f, Borrow.attach, Borrow.empty, cells, Std.ExtHashMap.emp_sep] using hm
+  have he : t.dmem = m := by simpa [Storage.holds, f, Borrow.attach, Borrow.empty, cells, Std.ExtHashMap.emp_sep] using hm
   subst m
   exact ⟨rfl, recorded hv, rfl⟩
 

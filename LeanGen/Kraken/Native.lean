@@ -25,6 +25,21 @@ end LeanGen.Cde
 
 namespace LeanGen.Native
 
+/-- Recover both the original output and its successful validation. -/
+theorem verify_result {α : Type} {check : α → Except String Unit} {x y : α} :
+    ((check x).map fun _ => x) = .ok y ↔ x = y ∧ check y = .ok () := by
+  constructor
+  · intro eq
+    cases h : check x with
+    | ok u =>
+      rw [h] at eq
+      obtain rfl := Except.ok.inj eq
+      exact ⟨rfl, h⟩
+    | error msg => rw [h] at eq; contradiction
+  · rintro ⟨rfl, valid⟩
+    rw [valid]
+    rfl
+
 inductive NativeType where
   | scalar (kind : Cde.Scalar)
   | size | flag | ptr | unit

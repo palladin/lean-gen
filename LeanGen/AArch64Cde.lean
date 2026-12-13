@@ -114,17 +114,8 @@ private theorem symbol_of_compileModule_define {ps : List CdeTop.Param} {r : Cde
     {name : String} {proc : Proc ps r} {program : AArch64.Module}
     (compiled : compileModule (top.define name proc) = .ok program) :
     ∃ sym, top.bindProc #[] name proc = .ok sym ∧ program = #[sym.value.function] := by
-  unfold compileModule Native.Generator.compileModule at compiled
-  obtain ⟨⟨ref, entries⟩, linked, result⟩ := CdeTop.exists_of_bind_eq_ok compiled
-  unfold CdeTop.Module.link at linked
-  obtain ⟨⟨_, _⟩, built, checked⟩ := CdeTop.exists_of_bind_eq_ok linked
-  rw [CdeTop.linkWith_define] at built
-  obtain ⟨sym, bound, exports⟩ := CdeTop.exists_of_bind_eq_ok built
-  cases exports
-  obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok checked
-  cases out
-  have eq := (AArch64.Module.verify_ok.mp result).1
-  exact ⟨sym, bound, by rw [← eq]; simp⟩
+  exact generator.symbol_of_compileModule_define
+    (fun h => (AArch64.Module.verify_ok.mp h).1) compiled
 
 /-- Successful code generation checks the standalone name and lexical body. -/
 theorem validate_of_compileKernel {ps : List CdeTop.Param} {r : Cde.Scalar} {name : String}
@@ -169,12 +160,7 @@ theorem entries_of_compileModule {α : Type} (m : top.Module α) [CdeTop.CheckEx
     {fs : AArch64.Module} (compiled : compileModule m = .ok fs) :
     ∃ value entries, m.linkWith @top.bindProc = .ok (value,entries) ∧
       fs = entries.map (fun e => callee e.symbol.value) := by
-  obtain ⟨⟨value,entries⟩,linked,out⟩ := CdeTop.exists_of_bind_eq_ok compiled
-  unfold CdeTop.Module.link at linked
-  obtain ⟨⟨v,all⟩,built,result⟩ := CdeTop.exists_of_bind_eq_ok linked
-  obtain ⟨_,_,eq⟩ := CdeTop.exists_of_bind_eq_ok result
-  cases eq
-  exact ⟨_, _, built, (AArch64.Module.verify_ok.mp out).1.symm⟩
+  exact generator.entries_of_compileModule (fun h => (AArch64.Module.verify_ok.mp h).1) m compiled
 
 /-- The selected function comes from the same validated open body, either
 by the unary selector or by running the general instruction builder. -/

@@ -203,6 +203,18 @@ theorem Scalar.toBits_lt (k : Scalar) (x : k.denote) : k.toBits x < 2 ^ k.width 
   | f32 => exact x.toBits.toNat_lt_size
   | f64 => exact x.toBits.toNat_lt_size
 
+theorem Scalar.width_bounds (k : Scalar) : 0 < k.width ∧ k.width ≤ 64 := by
+  cases k with
+  | int i => cases i <;> decide
+  | _ => decide
+
+/-- All scalar encodings fit in one ABI word, including negative integer bit patterns. -/
+theorem Scalar.toBits_toUInt64 (k : Scalar) (x : k.denote) :
+    (k.toBits x).toUInt64.toNat = k.toBits x := by
+  have bound : k.toBits x < UInt64.size :=
+    Nat.lt_of_lt_of_le (k.toBits_lt x) (Nat.pow_le_pow_right (by decide) k.width_bounds.2)
+  exact UInt64.toNat_ofNat_of_lt' bound
+
 /-- Decoding the ABI encoding recovers the original Lean scalar. -/
 theorem Scalar.ofBits_toBits (k : Scalar) (x : k.denote) : k.ofBits (k.toBits x) = x := by
   cases k with

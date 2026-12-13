@@ -26,18 +26,6 @@ private abbrev ScopeAgreement (fs : Module) (need : Nat) {scope : List Prototype
     (source : Symbols Semantics.Linked scope) (native : Symbols AArch64Cde.top.Symbol scope) :=
   ∀ {p : Prototype} (i : Declared scope p), BindingAgreement fs need p (source i) (native i)
 
-private theorem contains_eq {scope : List Prototype} (source : Symbols Semantics.Linked scope)
-    (native : Symbols AArch64Cde.top.Symbol scope)
-    (same : ∀ {p} (i : Declared scope p), (source i).definition = (native i).definition) :
-    CdeTop.Link.contains (Symbols.entries scope source) = CdeTop.Link.contains (Symbols.entries scope native) := by
-  funext key
-  induction scope with
-  | nil => simp [Symbols.entries,CdeTop.Link.contains_empty]
-  | cons p tail ih =>
-    have prior := ih (fun {_} i => source (.there i)) (fun {_} i => native (.there i)) (fun i => same (.there i))
-    simpa only [CdeTop.Link.contains,Symbols.entries,Array.any_push,same (.here (p := p))] using
-      congrArg (· || (p.name == key.name && (native .here).definition == key)) prior
-
 private theorem located_of_mem {fs : Module} {f : Function} (h : f ∈ fs) : Located fs f := by
   obtain ⟨l,r,eq⟩ := List.append_of_mem (show f ∈ fs.toList by simpa)
   exact ⟨l.flatMap (·.code),r.flatMap (·.code),by simp [Module.program,eq,List.append_assoc]⟩
@@ -110,7 +98,7 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
       funext (Semantics.describeOpen_eq body @source @native (fun i => (prior i).definition))
     have checkedSource : CdeTop.Link.validate (CdeTop.Link.contains (Symbols.entries _ source)) q.name q.params q.result
         (body.build (Semantics.moduleFrame (fun _ => 0)) source).describe = .ok () := by
-      rw [same, contains_eq source native (fun i => (prior i).definition)]
+      rw [same, CdeTop.Link.contains_eq source native (fun i => (prior i).definition)]
       exact checked
     obtain ⟨sf,linked,value,srcKey⟩ := Semantics.bindDefinition_open program body @source q.name _ cur.here checkedSource
     have srcFresh := (Symbols.any_name_eq source native _).trans fresh

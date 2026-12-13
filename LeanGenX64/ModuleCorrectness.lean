@@ -23,35 +23,6 @@ private abbrev Scope (fs : Module) {scope : List Prototype}
     (source : Symbols Semantics.Linked scope) (native : Symbols top.Symbol scope) :=
   ∀ {p : Prototype} (i : Declared scope p), Binding fs p (source i) (native i)
 
-private theorem contains_eq {scope : List Prototype} (source : Symbols Semantics.Linked scope)
-    (native : Symbols top.Symbol scope)
-    (same : ∀ {p} (i : Declared scope p), (source i).definition = (native i).definition) :
-    CdeTop.Link.contains (Symbols.entries scope source) = CdeTop.Link.contains (Symbols.entries scope native) := by
-  funext key
-  induction scope with
-  | nil => simp [Symbols.entries,CdeTop.Link.contains_empty]
-  | cons p tail ih =>
-    have prior := ih (fun {_} i => source (.there i)) (fun {_} i => native (.there i)) (fun i => same (.there i))
-    simpa only [CdeTop.Link.contains,Symbols.entries,Array.any_push,same (.here (p := p))] using
-      congrArg (· || (p.name == key.name && (native .here).definition == key)) prior
-
-private theorem entries_of_compile {α : Type} (m : top.Module α) [CdeTop.CheckExport top α]
-    {fs : Module} (compiled : X64Cde.compileModule m = .ok fs) :
-    ∃ value entries, m.linkWith @top.bindProc = .ok (value,entries) ∧
-      fs = entries.map (fun e => e.symbol.value.function) := by
-  obtain ⟨⟨value,entries⟩,linked,out⟩ := CdeTop.exists_of_bind_eq_ok compiled
-  unfold CdeTop.Module.link at linked
-  obtain ⟨⟨v,all⟩,built,result⟩ := CdeTop.exists_of_bind_eq_ok linked
-  obtain ⟨_,_,eq⟩ := CdeTop.exists_of_bind_eq_ok result
-  cases eq
-  refine ⟨_, _, built, ?_⟩
-  let code := entries.map (fun e => e.symbol.value.function)
-  change Module.verify id code = .ok fs at out
-  unfold Module.verify at out
-  cases h : Module.check (id code) with
-  | error msg => rw [h] at out; contradiction
-  | ok u => rw [h] at out; exact (Except.ok.inj out).symm
-
 /-- Selection can be checked on the source definitions before native execution. -/
 def SelectedExport {p : Prototype} (program : Semantics.ExportBuilder p) : Prop :=
   let defs := Semantics.linkDefinitions (Exports := fun C => CdeTop.Ref C p.params p.result) program
@@ -123,7 +94,7 @@ private theorem linked_export {scope exports : List Prototype} {p : Prototype} {
       funext (Semantics.describeOpen_eq body @source @native (fun i => (prior i).definition))
     have checkedSource : CdeTop.Link.validate (CdeTop.Link.contains (Symbols.entries _ source)) q.name q.params q.result
         (body.build (Semantics.moduleFrame (fun _ => 0)) source).describe = .ok () := by
-      rw [same, contains_eq source native (fun i => (prior i).definition)]
+      rw [same, CdeTop.Link.contains_eq source native (fun i => (prior i).definition)]
       exact checked
     obtain ⟨sf,linked,value,srcKey⟩ := Semantics.bindDefinition_open program body @source q.name _ cur.here checkedSource
     have srcFresh := (Symbols.any_name_eq source native _).trans fresh
@@ -169,7 +140,7 @@ theorem compileModule_correct {exports : List Prototype} (m : KernelModule expor
       (m.exportProcedure entry)).map (fun ref => (ref.name, ref.symbol.value))) = .ok (name,fn) ∧
       Agrees p name fn := by
   obtain ⟨fs, ok, interp⟩ := CdeTop.exists_of_bind_eq_ok compiled
-  obtain ⟨_,_,run,layout⟩ := entries_of_compile _ ok
+  obtain ⟨_,_,run,layout⟩ := X64Cde.entries_of_compileModule _ ok
   obtain ⟨fn,source,term,valid,obtainFn⟩ := linked_export m entry select (m.exportProcedure entry)
     (Symbols.empty _) (Symbols.empty _) (Semantics.LinkCursor.start m entry)
     (fun i => nomatch i) (fun i => nomatch i) run layout

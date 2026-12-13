@@ -9,26 +9,18 @@ namespace LeanGen.X64Cde
 open X64 (generator)
 open CdeTop (Kernel Param)
 
+theorem entries_of_compileModule {α : Type} (m : top.Module α) [CdeTop.CheckExport top α]
+    {fs : X64.Module} (compiled : X64Cde.compileModule m = .ok fs) :
+    ∃ value entries, m.linkWith @top.bindProc = .ok (value,entries) ∧
+      fs = entries.map (fun e => e.symbol.value.function) := by
+  exact generator.entries_of_compileModule (fun h => (X64.Module.verify_ok.mp h).1) m compiled
+
 private theorem standalone {ps : List Param} {r : Cde.Scalar} {name : String}
     {p : Kernel ps r} {program : X64.Module}
     (compiled : compileKernel name p = .ok program) :
     ∃ sym, top.bindProc #[] name (p top) = .ok sym ∧ program = #[sym.value.function] := by
-  unfold compileKernel Native.Generator.compileKernel Native.Generator.compileModule at compiled
-  obtain ⟨⟨ref, entries⟩, linked, result⟩ := CdeTop.exists_of_bind_eq_ok compiled
-  unfold CdeTop.Module.link Kernel.define at linked
-  obtain ⟨⟨_, _⟩, built, checked⟩ := CdeTop.exists_of_bind_eq_ok linked
-  rw [CdeTop.linkWith_define] at built
-  obtain ⟨sym, bound, exports⟩ := CdeTop.exists_of_bind_eq_ok built
-  cases exports
-  obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok checked
-  cases out
-  refine ⟨sym, bound, ?_⟩
-  simp only [Native.Generator.compileEntries, Array.map_singleton] at result
-  change X64.Module.verify id #[sym.value.function] = .ok program at result
-  unfold X64.Module.verify at result
-  cases h : X64.Module.check (id #[sym.value.function]) with
-  | error msg => rw [h] at result; contradiction
-  | ok u => rw [h] at result; exact (Except.ok.inj result).symm
+  exact generator.symbol_of_compileModule_define
+    (fun h => (X64.Module.verify_ok.mp h).1) compiled
 
 /-- All signatures take the same source validation path. This includes kernels
 that use stack slots, mutable locals, control flow and numeric helpers. -/

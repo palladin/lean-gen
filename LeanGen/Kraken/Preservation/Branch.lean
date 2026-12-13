@@ -1,3 +1,4 @@
+import LeanGen.Kraken.Labels
 import LeanGen.Kraken.Preservation.Flow
 
 /-! Control transfers in the linked image. Branch targets follow from the
@@ -11,36 +12,8 @@ variable {m : Image} {k j : Nat} {name : String} {P : MachineState → Prop}
     {d : MachineData}
 
 theorem Image.find_label (hd : m.program[j]? = some (.label name)) :
-    m.program.findIdx? (·.isLabel name) = some j := by
-  have unique := m.layout.unique_labels
-  generalize m.program = p at hd unique ⊢
-  induction p generalizing j with
-  | nil => simp at hd
-  | cons a p ih =>
-    cases j with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at hd
-      subst a
-      simp [List.findIdx?_cons, Kraken.Directive.isLabel]
-    | succ j =>
-      simp only [List.getElem?_cons_succ] at hd
-      have inside : name ∈ Kraken.Program.labels p := by
-        apply List.mem_filterMap.mpr
-        exact ⟨_, List.mem_of_getElem? hd, rfl⟩
-      have previous : (Kraken.Program.labels p).Nodup := by
-        cases a with
-        | label l => exact (List.nodup_cons.mp (show (l :: Kraken.Program.labels p).Nodup from unique)).2
-        | _ => exact unique
-      rw [List.findIdx?_cons, ih hd previous]
-      have miss : a.isLabel name = false := by
-        cases a with
-        | label l =>
-          change (l :: Kraken.Program.labels p).Nodup at unique
-          have ne : l ≠ name := fun eq => (List.nodup_cons.mp unique).1 (eq.symm ▸ inside)
-          simp [Kraken.Directive.isLabel, ne]
-        | _ => rfl
-      rw [miss]
-      rfl
+    m.program.findIdx? (·.isLabel name) = some j :=
+  Native.find_label hd m.layout.unique_labels
 
 theorem Image.resolve (hd : m.program[j]? = some (.label name)) :
     m.program.toExecutable.labels.label? name = some (m.pc j) :=

@@ -28,7 +28,7 @@ theorem truncate_sign {a b : Nat} (le : b ≤ a) (x : BitVec a) :
 theorem conversion_self (k : Cde.Scalar) (x : k.denote) : k.convert k x = x := by
   cases k with
   | int i =>
-    have le : i.width ≤ 64 := (scalarWidth (.int i)).2
+    have le : i.width ≤ 64 := (Cde.Scalar.int i).width_bounds.2
     apply Cde.IntType.toBitVec_inj.mp
     rw [int_conversion]
     split
@@ -47,8 +47,8 @@ theorem int_cast {k l : Cde.IntType} {x : k.denote} {v : UInt64}
     (h : Raw env g (.scalar (.int k)) x v) :
     Raw env g (.scalar (.int l)) ((Cde.Scalar.int k).convert (.int l) x)
       (.ofBitVec (castWord k l v.toBitVec)) := by
-  obtain ⟨pk, lk⟩ : 0 < k.width ∧ k.width ≤ 64 := scalarWidth (.int k)
-  obtain ⟨pl, ll⟩ : 0 < l.width ∧ l.width ≤ 64 := scalarWidth (.int l)
+  obtain ⟨pk, lk⟩ : 0 < k.width ∧ k.width ≤ 64 := (Cde.Scalar.int k).width_bounds
+  obtain ⟨pl, ll⟩ : 0 < l.width ∧ l.width ≤ 64 := (Cde.Scalar.int l).width_bounds
   rw [int_iff, int_conversion]
   change castWord k l v.toBitVec = _
   rw [castWord, narrow_eq pl ll, extend_eq pk lk, int_iff.mp h,

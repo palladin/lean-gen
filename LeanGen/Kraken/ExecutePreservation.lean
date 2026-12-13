@@ -29,35 +29,22 @@ theorem Ready.enter (h : Ready bytes P data) (ra : Int64) :
     Call bytes P ra (Runner.enter data ra) :=
   ⟨h.1, Int64.toBitVec_toUInt64 ra, h.2⟩
 
+/-- Setting the link register leaves every argument word unchanged. -/
+private theorem enter_args (data : MachineData) (ra : Int64) :
+    arg (enter data ra).regs = arg data.regs :=
+  funext (link_register data.regs ra.toUInt64)
+
 private theorem pass_args (ra : Int64) (args : List Actual) (i : Nat)
     (h : Passed data.regs i args) : Passed (enter data ra).regs i args := by
-  induction args generalizing i with
-  | nil => trivial
-  | cons a args ih =>
-    cases a <;> simp only [Passed, enter, link_register] at h ⊢
-    · exact ⟨h.1, ih _ h.2⟩
-    · exact ⟨h.1, h.2.1, h.2.2.1, ih _ h.2.2.2⟩
-
-private theorem unchanged (ra : Int64) (rest : DataMem) (args : List Actual) (i : Nat) :
-    caller (enter data ra).regs rest i args = caller data.regs rest i args := by
-  induction args generalizing i with
-  | nil => rfl
-  | cons a args ih =>
-    cases a <;> simp only [caller, ih]
-    simp only [enter, link_register]
+  rwa [Passed, enter_args]
 
 private theorem no_extra (ra : Int64) (rest : DataMem) (args : List Actual) :
     Preservation.outside (enter data ra) bytes 0 rest args = caller data.regs rest 0 args := by
-  simp only [Preservation.outside, Reserve, Owned.zero, emp_sep, unchanged]
+  simp only [Preservation.outside, Reserve, Owned.zero, emp_sep, caller, enter_args]
 
 private theorem conforms (ra : Int64) (args : List Actual) (i : Nat)
     (h : Conforms data.regs P i args) : Conforms (enter data ra).regs P i args := by
-  induction args generalizing i with
-  | nil => trivial
-  | cons a args ih =>
-    cases a <;> simp only [Conforms, enter, link_register] at h ⊢
-    · exact ⟨h.1, ih _ h.2⟩
-    · exact ⟨h.1, h.2.1, ih _ h.2.2⟩
+  rwa [Conforms, enter_args]
 
 end Runner
 

@@ -76,18 +76,11 @@ theorem Invocation.conforms {v : Invocation} {P : DataMem → Prop} {as : List A
   have eq : arg v.initial.regs = arg (given v.n v.t v.x v.y) := by
     funext j
     exact arg_sp _ _ j
-  have replace {j : Nat} {xs : List Actual} (h : Conforms (given v.n v.t v.x v.y) P j xs) :
-      Conforms v.initial.regs P j xs := by
-    induction xs generalizing j with
-    | nil => trivial
-    | cons a xs ih =>
-      cases a <;> simp only [Conforms,eq] at h ⊢
-      · exact ⟨h.1,ih h.2⟩
-      · exact ⟨h.1,h.2.1,ih h.2.2⟩
-  have h := replace inputs
+  have h : Conforms v.initial.regs P 0 as := by
+    rwa [Conforms, eq]
   unfold saved Frame.Saved Frame.Arguments
   dsimp only
-  repeat' apply Conforms.frame
+  repeat' apply Native.Conforms.frame
   split
   · exact h.frame.frame
   · split

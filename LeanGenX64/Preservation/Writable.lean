@@ -53,25 +53,20 @@ theorem extract (ok : X64Cde.mutArrayProgram name p = .ok program) :
   obtain ⟨fn, built, result⟩ := CdeTop.exists_of_bind_eq_ok emit
   rw [Native.Generator.lower_mutArray] at built
   change Module.verify (fun a => #[a]) fn = .ok f at result
-  unfold Module.verify at result
-  cases h : Module.check #[fn] with
-  | error msg => simp [h] at result; contradiction
-  | ok u =>
-    simp only [h] at result
-    obtain rfl : fn = f := Except.ok.inj result
-    have layout := Frame.function_layout (name := name) (ty := .scalar r) (act := _) built
-    obtain ⟨final,run,shape⟩ := layout
-    change (do Build.load .arg0 (← resultAction (target p)) : Build Unit).run (beginBody name) = _ at run
-    obtain ⟨v,mid,run,last⟩ := Build.bind_ok (a := resultAction (target p)) (b := Build.load .arg0) run
-    unfold resultAction X64Cde.result Native.Generator.result at run
-    obtain ⟨val,t,act,done⟩ := Build.bind_ok run
-    cases val with
-    | none => contradiction
-    | some a =>
-      obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj done)
-      refine ⟨a,t,final,act,last,?_⟩
-      rw [eq]
-      simpa [lower,segment,Frame.standalone] using shape 0
+  obtain ⟨rfl, _⟩ := Module.verify_ok.mp result
+  have layout := Frame.function_layout (name := name) (ty := .scalar r) (act := _) built
+  obtain ⟨final,run,shape⟩ := layout
+  change (do Build.load .arg0 (← resultAction (target p)) : Build Unit).run (beginBody name) = _ at run
+  obtain ⟨v,mid,run,last⟩ := Build.bind_ok (a := resultAction (target p)) (b := Build.load .arg0) run
+  unfold resultAction X64Cde.result Native.Generator.result at run
+  obtain ⟨val,t,act,done⟩ := Build.bind_ok run
+  cases val with
+  | none => contradiction
+  | some a =>
+    obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj done)
+    refine ⟨a,t,final,act,last,?_⟩
+    rw [eq]
+    simpa [lower,segment,Frame.standalone] using shape 0
 
 theorem limits {v : Slot} {mid final : BuildState}
     (act : (statementAction (target p)).run (beginBody name) = .ok (some v,mid))

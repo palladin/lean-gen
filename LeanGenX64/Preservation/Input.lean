@@ -25,7 +25,7 @@ theorem fetch_cell {x : UInt64} {rest : DataMem → Prop}
   change m =⋆ cells g.c.frame.start w g.c.frame.count ⋆ g.c.borrow.attach w g.c.caller at hm
   rw [Borrow.separate, ← sep_assoc, g.outside, read, sep_comm_l (r := rest), sep_comm_l] at hm
   rw [storeValue_bytes]
-  exact Mem.loadInt_sep _ _ _ _ _ hm (Int.toBytes_length ..) (by have := (scalarWidth k).2; omega)
+  exact Mem.loadInt_sep _ _ _ _ _ hm (Int.toBytes_length ..) (by have := k.width_bounds.2; omega)
 
 end Preservation
 end LeanGen.X64

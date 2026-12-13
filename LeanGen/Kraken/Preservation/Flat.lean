@@ -67,23 +67,6 @@ theorem Flat.value [v : Cde.ByValue t] {i : Slot} {raw : UInt64}
     rw [stored_value]
     exact ⟨_,rep,by simpa only [Fin.val_zero,Nat.zero_mul,Nat.add_zero,(byValue_layout (t := t) (env := env)).2] using atCell⟩
 
-private theorem take_bytes {n m : Nat} (le : n ≤ m) (v : Int) :
-    (Int.toBytes m v).take n = Int.toBytes n v := by
-  induction n generalizing m v with
-  | zero => rfl
-  | succ n ih =>
-    cases m with
-    | zero => omega
-    | succ m => simp [Int.toBytes, ih (Nat.le_of_succ_le_succ le)]
-
-/-- A narrow field reads the low bytes of the word written by the initializer. -/
-theorem Encoded.narrow {v : UInt64} (h : Encoded w off 8 v) (le : n ≤ 8) :
-    Encoded w off n v := by
-  unfold Encoded localBytes at *
-  rw [storeValue_bytes] at h ⊢
-  have eq := congrArg (List.take n) h
-  simpa only [List.take_take, Nat.min_eq_left le, Nat.min_eq_right le, take_bytes le] using eq
-
 theorem Flat.inline (h : Flat env g s w t x vs) (a : Cde.FieldType t)
     (copied : ∀ i : Fin vs.size, ∃ raw, Holds g.c w vs[i] raw ∧
       Encoded w' (off + i.val * 8) 8 raw) : Stored env g w' t x off := by

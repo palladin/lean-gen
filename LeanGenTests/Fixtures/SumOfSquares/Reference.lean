@@ -94,7 +94,7 @@ private theorem read (c : Context) {w : Words} {i : Nat} {acc : UInt64}
     Mem.loadInt m (wordAddr (w 1).toBitVec (w 3).toNat + 0#64) 8 =
       some (Int.ofBytes c.xs[i].toBytes) := by
   rw [BitVec.add_zero, inv.ptr, inv.index, c.idx (Nat.le_of_lt hi)]
-  unfold Frame.holds at hm
+  unfold Storage.holds at hm
   change m =⋆ cells c.frame.start w 12 ⋆
     (cells c.ptr.toBitVec (fun j => c.xs[j]?.getD 0) c.xs.size ⋆ Eq c.rest) at hm
   rw [sep_comm_l] at hm
