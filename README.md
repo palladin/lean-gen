@@ -13,7 +13,7 @@ written as an ordinary Lean function. Two others compile the same kernel for
 AArch64 and x86-64 using [Kraken](https://github.com/AeneasVerif/kraken).
 Differential tests compare the native result with the specification on generated inputs.
 
-![Three Lean proofs connect the sum-of-squares specification, the Lean evaluator, the generated Kraken program and the optimized AArch64 implementation. Native tests compare the optimized result with the specification.](docs/lean-gen-overview.png)
+![Three Lean proofs connect the sum-of-squares specification, the Lean evaluator, the generated Kraken program and the optimized AArch64 implementation. Native tests compare the optimized result with the specification.](docs/lean-gen-overview-aarch64.png)
 
 [How to read the sum-of-squares diagram](LeanGenTests/Fixtures/SumOfSquares/Walkthrough.lean)
 
