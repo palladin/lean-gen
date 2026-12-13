@@ -59,4 +59,4 @@ of the shorter decoded input. The [reference cases](../../LeanGenTests/Strymonas
 also cover counting adjacent equal values.
 
 The radio and sliding-window examples have their own
-[SDR collection](../../README.md#software-defined-radio).
+[SDR collection](../../LeanGen/Examples/SDR.lean).

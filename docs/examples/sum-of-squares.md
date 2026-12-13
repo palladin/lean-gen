@@ -6,6 +6,23 @@ the test kernel `sumOfSquares` to `UInt64` for the input, product, and sum. A si
 `Int32` products and an `Int64` sum.
 [Upstream benchmark](https://github.com/strymonas/strymonas-ocaml/blob/69e20137a88d7bd44c6ca14158e057efcd9c20e1/benchmarks/benchmark_abstract.ml#L88-L92)
 
+## Reading the diagram
+
+Each **=** in the [diagram](../lean-gen-overview.png) represents a Lean proof.
+
+- **Left** — The [kernel’s Lean evaluation](../../LeanGenTests/Fixtures/SumOfSquares/Correctness.lean)
+  agrees with the [specification](../../LeanGenTests/Fixtures/SumOfSquares/Spec.lean).
+- **Middle** — [`compileKernel_correct`](../../LeanGen/Kraken/KernelPreservation.lean)
+  proves that the generated AArch64 program agrees with Lean evaluation on valid
+  calls. This proof covers every successfully compiled `CdeTop.Kernel`.
+- **Right** — The [optimization proof](../../LeanGenTests/Fixtures/SumOfSquares/Simulation.lean)
+  shows that the handwritten AArch64 loop returns the same result as the generated
+  program and preserves the caller’s memory.
+
+The dotted arrow shows [native differential testing](../../LeanGenTests/Differential.lean#L186-L208).
+The tests run both AArch64 implementations on the same inputs and compare each
+result directly with the Lean specification.
+
 ## The Lean specification
 
 The specification squares each list element and folds the results with addition.
@@ -124,7 +141,9 @@ interpreter gives a nonterminating loop the mathematical denotation
 
 The [procedure](../../LeanGenTests/Fixtures/SumOfSquares/Kernel.lean) binds one read-only
 array and passes it to `sumOfSquares`. The kernel initializes its own accumulator.
-[AArch64Cde](../../LeanGen/AArch64Cde.lean) builds a Kraken AArch64 program for that procedure.
+[`AArch64Cde.compileKernel`](../../LeanGen/AArch64Cde.lean) builds a module.
+In the diagram, `AArch64.Module.program` extracts the
+[reference Kraken program](../../LeanGenTests/Fixtures/SumOfSquares/Reference.lean) from it.
 The [model runner](../../LeanGen/Kraken/Execute.lean) steps those instructions with a
 bounded execution budget. For this example, `x0` holds the length and `x1` points
 to the first array element. The result comes back in `x0`.
