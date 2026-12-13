@@ -183,6 +183,30 @@ private def firstAvailable : PairExample .u32 .u32 where
     C.ret (C.cond (C.indexLt zero (C.dim n)) (C.getAtIndex xs zero)
       (C.cond (C.indexEq (C.dim m) zero) (C.u32 0) (C.getAtIndex ys zero)))
 
+/-- Give both AArch64 entries the same generated arrays and compare each
+result with the ordinary UInt64 specification. -/
+private def checkOptimization (directory : System.FilePath) (runner : NativeCall.Runner)
+    (config : Configuration) : IO Nat := do
+  match runner with
+  | ⟨.x86_64, _⟩ => return 0
+  | ⟨.aarch64, args⟩ =>
+    let arm : NativeCall.Runner := ⟨.aarch64, args⟩
+    let entries := Fixtures.SumOfSquares.KrakenProof.reference ++
+      #[Fixtures.SumOfSquares.Optimized.function]
+    let compiled ← NativeCall.compileArrayModule directory arm .u64 .u64 entries
+    let _ : Plausible.Arbitrary (List UInt64) := ⟨Plausible.Gen.listOf (scalarGen .u64)⟩
+    let _ : Plausible.Shrinkable UInt64 := shrinkScalar .u64
+    let mut count := 0
+    for (entry, i) in entries.zipIdx do
+      let test : Differential (List UInt64) UInt64 (ArrayArgs UInt64) UInt64 := {
+        spec := Fixtures.SumOfSquares.Spec.sumOfSquares
+        adapter := ⟨ArrayArgs.ofList i, .ok⟩
+        invokeMany := compiled.invokeMany }
+      let report ← test.run config #[[], [0], [1, 2, 3], [0xffffffffffffffff],
+        [0x100000000], [0xffffffff, 0xffffffff], List.range 129 |>.map Nat.toUInt64]
+      count := count + (← checkReport entry.name compiled arm config test report)
+    return count
+
 def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
   let directory : System.FilePath := (← IO.getEnv "LEAN_GEN_TEST_DIR").getD "build/differential"
   let runner ← NativeCall.runner
@@ -221,12 +245,13 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
     (wordPairInputs.map fun (xs, ys) => (xs.map Int32.toUInt32, ys.map Int32.toUInt32))
   let naturalChecked ← checkNaturalAdapter squares runner { config with seed := seed + 1 }
   let outputChecked ← Outputs.check directory runner config
+  let optimizedChecked ← checkOptimization directory runner config
   let scalarChecked ← checkScalars directory runner config
   let memoryChecked ← Memory.check directory runner config
   let proceduresChecked ← Procedures.check directory runner config
   IO.println (s!"{runner.name}: {count} unary + {words + unsigned} word-pair + {bytes} byte-pair + " ++
     s!"{Fixtures.nullaryLoops.size} nullary + {outputChecked} sequence + " ++
     s!"{naturalChecked} Nat adapter + {scalarChecked} typed scalar + {memoryChecked} memory + " ++
-    s!"{proceduresChecked} procedure checks passed (Kraken kernels vs Lean specs, Plausible seed {seed})")
+    s!"{optimizedChecked} reference and optimized + {proceduresChecked} procedure checks passed (Kraken kernels vs Lean specs, Plausible seed {seed})")
 
 end LeanGenTests

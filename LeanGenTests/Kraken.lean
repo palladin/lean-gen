@@ -182,6 +182,20 @@ private def sum (n : UInt64) (xs : List UInt64) : Except String UInt64 := do
 #guard (sum 3 [1, 2, 3]).toOption == some 14
 #guard sum 1 [] matches .error _
 
+-- Execute the actual handwritten AST on every host. The zero-length
+-- branch must return without touching memory, even with no stack supplied.
+private def fastSum (xs : List UInt64) (fuel : Nat) : Except String UInt64 := do
+  let memory := (xs.flatMap UInt64.toBytes).At (w := 64) 0x100
+  let start := machine { X0 := xs.length.toUInt64, X1 := 0x100 } memory 0
+  let fs : AArch64.Module := #[Fixtures.SumOfSquares.Optimized.function]
+  let s ← fs.execute "sum_squares_fast" start fuel
+  return s.regs.X0
+
+#guard (fastSum [] 4).toOption == some 0
+#guard fastSum [1, 2, 3] 15 matches .error "out of fuel"
+#guard (fastSum [1, 2, 3] 16).toOption == some 14
+#guard (fastSum [0xffffffffffffffff, 0x100000000] 12).toOption == some 1
+
 private def quotient (a b : UInt64) : Option UInt64 := do
   let C := AArch64Cde.top
   let proc := C.argBase (k := .i8) "a" fun x => C.argBase "b" fun y =>
@@ -418,7 +432,7 @@ def checkExecutable : IO Unit := do
   checkX64Model
   let fixtures ← IO.ofExcept (Fixtures.compileModule AArch64.generator)
   let examples ← IO.ofExcept (Examples.compileModule AArch64.generator)
-  let functions : AArch64.Module := fixtures ++ examples
+  let functions : AArch64.Module := fixtures ++ examples ++ #[Fixtures.SumOfSquares.Optimized.function]
   IO.ofExcept functions.check
   for f in functions do
     unless (← Kraken.AArch64.Parser.parse (Kraken.AArch64.print f.code)) == f.code do

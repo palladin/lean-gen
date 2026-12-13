@@ -155,9 +155,8 @@ add x29, sp, #0
 sub sp, sp, #80
 str x0, [sp]
 str x1, [sp, #8]
-add x10, sp, #16
 movz x9, #0, lsl #0
-str x9, [x10]
+str x9, [sp, #16]
 movz x9, #0, lsl #0
 str x9, [sp, #24]
 .L_sum_squares_u64_0:
@@ -172,8 +171,7 @@ str x9, [sp, #32]
 ldr x10, [sp, #32]
 ldr x9, [x10]
 str x9, [sp, #40]
-add x10, sp, #16
-ldr x9, [x10]
+ldr x9, [sp, #16]
 str x9, [sp, #48]
 ldr x9, [sp, #40]
 ldr x10, [sp, #40]
@@ -183,16 +181,14 @@ ldr x9, [sp, #48]
 ldr x10, [sp, #56]
 add x9, x9, x10
 str x9, [sp, #64]
-add x10, sp, #16
 ldr x9, [sp, #64]
-str x9, [x10]
+str x9, [sp, #16]
 ldr x9, [sp, #24]
 add x9, x9, #1
 str x9, [sp, #24]
 b .L_sum_squares_u64_0
 .L_sum_squares_u64_1:
-add x10, sp, #16
-ldr x9, [x10]
+ldr x9, [sp, #16]
 str x9, [sp, #72]
 ldr x0, [sp, #72]
 add sp, x29, #0
@@ -227,6 +223,56 @@ to `Spec.sumOfSquares`.
 The [model checks](../../LeanGenTests/Kraken.lean) also exercise concrete inputs.
 Assembly printing and native execution are tested separately.
 
+## Verifying a handwritten AArch64 implementation
+
+The [handwritten Kraken program](../../LeanGenTests/Fixtures/SumOfSquares/Optimized.lean)
+has a separate entry point. Its four-instruction loop loads one word, advances
+the pointer by eight bytes, accumulates the square and tests the remaining count.
+Kraken prints the following instructions.
+
+```asm
+_sum_squares_fast:
+movz x2, #0, lsl #0
+cbz x0, .L_fast_done
+.L_fast_loop:
+ldr x3, [x1], #8
+madd x2, x3, x3, x2
+subs x0, x0, #1
+b.ne .L_fast_loop
+.L_fast_done:
+orr x0, xzr, x2
+ret
+```
+
+The [simulation](../../LeanGenTests/Fixtures/SumOfSquares/Simulation.lean)
+pairs the two loops at the same element index. Here `[sp, #k]` denotes a
+word in the reference program’s stack frame. Each program can receive a
+different copy of the input.
+
+| Reference at the loop head | Handwritten program |
+| --- | --- |
+| Length minus index, `[sp] - [sp, #24]` | `x0` holds the remaining count |
+| Element at index `[sp, #24]` | `x1` points to that element when the index is in bounds |
+| Running sum, `[sp, #16]` | `x2` holds the same word |
+
+An empty array branches directly to the return path. On a nonempty array
+the two loads read the same value. The reference multiplies and adds
+separately, while `madd` updates `x2` in one instruction. Both computations
+wrap modulo `2^64`. At the exit, both procedures return the same word in
+`x0` and preserve the caller’s memory and callee-saved registers.
+
+```lean
+theorem sumOfSquares_optimization_correct :
+    ArrayRefinement KrakenProof.program Optimized.program 96 0
+```
+
+The [refinement relation](../../LeanGen/Kraken/Refinement.lean) compares
+two machine programs. The numbers 96 and 0 are their respective stack
+requirements in bytes. The [composition proof](../../LeanGenTests/Fixtures/SumOfSquares/Kraken.lean)
+uses the compiler theorem and `sumOfSquaresProc_correct` to transfer the
+specification to the optimized runner. The two runners can need different
+amounts of fuel.
+
 ## Testing the compiled kernel
 
 Plausible generates and shrinks lists of Lean inputs. The adapter converts each
@@ -250,7 +296,9 @@ def checkNative (dir : System.FilePath) : IO Bool := do
 #eval checkNative "build/example"  -- true
 ```
 
-The suite also exercises input and output adaptation with a `List Nat → Nat`
+On AArch64, the suite also assembles the reference and handwritten procedures
+together and runs both on the same boundary cases and Plausible inputs.
+A separate test exercises input and output adaptation with a `List Nat → Nat`
 spec. On an AArch64 or x86-64 host, run the following from the repository root. [Test suite](../../LeanGenTests/Differential.lean)
 
 ```sh

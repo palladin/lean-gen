@@ -13,7 +13,7 @@ written as an ordinary Lean function. Two others compile the same kernel for
 AArch64 and x86-64 using [Kraken](https://github.com/AeneasVerif/kraken).
 Differential tests compare the native result with the specification on generated inputs.
 
-![Sum of squares. The middle equals sign connects Lean evaluation and execution of the generated AArch64 instructions in Kraken.](docs/lean-gen-overview.png)
+![Sum of squares. The Lean specification agrees with the kernel’s Lean evaluation. The generated AArch64 program agrees with that evaluation, and the handwritten Kraken program agrees with the generated one.](docs/lean-gen-overview.png)
 
 ## From a kernel to machine instructions
 
@@ -25,10 +25,22 @@ and prints the resulting program for each target.
 
 ### Compiler correctness
 
-The middle **=** in the diagram stands for `compileKernel_correct`.
-For every successfully compiled `CdeTop.Kernel`, executing the generated
-instructions in Kraken agrees with evaluating the kernel in Lean. Each target
-has a proof against its own instruction semantics.
+The three **=** signs in the diagram represent separate proofs.
+
+- **Left** — The [algorithm proof](LeanGenTests/Fixtures/SumOfSquares/Correctness.lean)
+  relates the kernel’s Lean evaluation to the ordinary
+  [sum-of-squares specification](LeanGenTests/Fixtures/SumOfSquares/Spec.lean).
+- **Middle** — `compileKernel_correct` relates Lean evaluation to execution of the
+  generated Kraken program. Each backend has one proof covering all successfully
+  compiled `CdeTop.Kernel` programs.
+- **Right** — The [optimization proof](LeanGenTests/Fixtures/SumOfSquares/Simulation.lean)
+  relates a [handwritten AArch64 loop](LeanGenTests/Fixtures/SumOfSquares/Optimized.lean)
+  directly to the [generated reference](LeanGenTests/Fixtures/SumOfSquares/Reference.lean).
+
+The handwritten loop keeps the sum in `x2` and uses four instructions per element.
+The [composed theorem](LeanGenTests/Fixtures/SumOfSquares/Kraken.lean) transfers the
+Lean result to this implementation. The compiler continues to emit the reference
+program.
 
 | Theorem | Scope | AArch64 | System V x86-64 |
 | --- | --- | --- | --- |

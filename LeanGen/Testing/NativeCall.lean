@@ -344,15 +344,23 @@ private def compileFunctions {Args : Type} (result : Cde.Scalar) (directory : Sy
   compileProgram result directory runner (dependencies ++ entries) (entries.map (·.name))
     args encodeRequest (decodeScalar result)
 
+/-- Assemble a batch of already constructed Kraken functions. The same ABI
+check and array adapter apply to generated and handwritten entries. -/
+def compileArrayModule (directory : System.FilePath) (runner : Runner)
+    (input result : Cde.Scalar) (entries : Native.Module runner.compiler.D) :
+    IO (Compiled (ArrayArgs input.denote) result.denote) :=
+  compileProgram result directory runner entries (entries.map (·.name))
+    (bufferArguments [.scalar input] 0) (encodeTyped input) (decodeScalar result)
+
 /-- Compile kernels sharing an array input type and a scalar result type. -/
 def compileArray (directory : System.FilePath) (runner : Runner)
     (input result : Cde.Scalar)
     (kernels : Array (String × (runner.compiler.ArrayArg 0 (.scalar input) →
       runner.compiler.backend.Stm .empty (.scalar result)))) :
-    IO (Compiled (ArrayArgs input.denote) result.denote) :=
-  let definitions := kernels |>.map fun (name, body) => runner.compiler.compileArray input result name body
-  compileFunctions result directory runner definitions (bufferArguments [.scalar input] 0)
-    (encodeTyped input)
+    IO (Compiled (ArrayArgs input.denote) result.denote) := do
+  let entries ← IO.ofExcept <| kernels.mapM fun (name, body) =>
+    runner.compiler.compileArray input result name body
+  compileArrayModule directory runner input result entries
 
 def compileIndexedArray (directory : System.FilePath) (runner : Runner)
     (input result : Cde.Scalar) (count : Nat)

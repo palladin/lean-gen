@@ -11,4 +11,5 @@ import LeanGen.Kraken.ModulePreservation
 import LeanGen.Kraken.LayoutPreservation
 import LeanGen.Kraken.Execution
 import LeanGen.Kraken.ExecutePreservation
+import LeanGen.Kraken.RefinementExecution
 import LeanGen.Examples
