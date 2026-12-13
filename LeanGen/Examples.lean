@@ -1,8 +1,9 @@
 import LeanGen.Kraken.Target
 import LeanGen.Examples.Strymonas
 import LeanGen.Examples.SDR
+import LeanGen.Examples.Mandelbrot
 
-/-! Strymonas benchmarks, run-length encoding and finite software-defined radio kernels. -/
+/-! Strymonas kernels, software-defined radio and Mandelbrot escape times. -/
 
 set_option autoImplicit false
 

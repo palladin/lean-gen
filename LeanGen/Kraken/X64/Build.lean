@@ -17,8 +17,8 @@ abbrev Build := Native.Build Step
 def Module.plan (fs : Module) : Plan := (Native.Module.directives fs).toArray
 
 /-- Check the complete symbol table before passing code to Kraken. -/
-def Module.check (fs : Module) : Except String Unit := do
-  Native.Module.checkSignatures fs
+def Module.checkWithImports (fs imports : Module) : Except String Unit := do
+  Native.Module.checkSignatures (imports ++ fs)
   let mut labels : Std.TreeSet String := {}
   for f in fs do
     unless f.signature.args.size ≤ 8 do throw s!"Too many arguments in '{f.name}'"
@@ -40,6 +40,8 @@ def Module.check (fs : Module) : Except String Unit := do
           | _ => f.callees.any fun (s, sig) => s == name && sig.args.size == n
         unless valid do throw s!"Unknown callee or incorrect arity for '{name}'"
       | _ => pure ()
+
+def Module.check (fs : Module) : Except String Unit := fs.checkWithImports #[]
 
 def Module.verify {α : Type} (project : α → Module) (x : α) : Except String α :=
   (project x).check.map fun _ => x

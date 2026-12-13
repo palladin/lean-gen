@@ -9,13 +9,15 @@ variable {σ : Cde.Region} {n : Cde.Dim}
 
 /-- Unroll the coefficients. Start with the newest product and add the rest from left to right. -/
 def taps (C : Cde) (xs : C.Exp σ (.array n .f32)) (i stride : C.Exp σ .index) :
-    List Float32 → Option (C.Exp σ .f32) → C.Exp σ .f32
+    List (C.Exp σ .f32) → Option (C.Exp σ .f32) → C.Exp σ .f32
   | [], acc => acc.getD (C.lit 0)
   | w :: ws, acc =>
     let j := C.indexMulAdd i stride (C.dim (.fixed ws.length)) (C.dim n)
-    let term := C.mul (C.lit w) (C.getAtIndex xs j)
+    let term := C.mul w (C.getAtIndex xs j)
     taps C xs i stride ws (some (match acc with | none => term | some a => C.add a term))
 
+/-- The tap positions are known during generation. Each coefficient becomes a
+single literal in the unrolled loop body, with no runtime table lookup. -/
 def firFilter (C : Cde) (weights : Array Float32) (decimation : Nat := 0)
     {σ : Cde.Region} {n cap : Cde.Dim} (xs : C.Exp σ (.array n .f32))
     (out : C.Local σ (.array cap .f32)) : C.Stm σ .u64 :=
@@ -24,7 +26,9 @@ def firFilter (C : Cde) (weights : Array Float32) (decimation : Nat := 0)
   let count := if weights.isEmpty then C.index 0 else
     C.cond (C.indexLt (C.dim n) width) (C.index 0)
       (C.indexNext (C.indexDiv (C.sizeOps.distance width (C.dim n)) stride) (C.dim n))
-  writeArray C out count fun i => taps C xs i stride weights.toList none
+  C.newStaticArray .f32 weights fun table =>
+    let coefficients := List.ofFn (C.staticAt (σ := σ) table)
+    writeArray C out count fun i => taps C xs i stride coefficients none
 
 /-- Left and right channels occupy separate input arrays. -/
 def monauralize (C : Cde)

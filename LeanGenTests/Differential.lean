@@ -1,4 +1,6 @@
 import LeanGenTests.Kraken
+import LeanGenTests.Complex
+import LeanGenTests.Storage
 import LeanGen.Testing.Differential
 import LeanGenTests.Scalars
 import LeanGenTests.Outputs
@@ -247,11 +249,13 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
   let outputChecked ← Outputs.check directory runner config
   let optimizedChecked ← checkOptimization directory runner config
   let scalarChecked ← checkScalars directory runner config
-  let memoryChecked ← Memory.check directory runner config
+  let complexChecked ← Complex.check directory runner config
+  let memoryChecked := (← Memory.check directory runner config) + (← Storage.check directory runner)
   let proceduresChecked ← Procedures.check directory runner config
   IO.println (s!"{runner.name}: {count} unary + {words + unsigned} word-pair + {bytes} byte-pair + " ++
     s!"{Fixtures.nullaryLoops.size} nullary + {outputChecked} sequence + " ++
-    s!"{naturalChecked} Nat adapter + {scalarChecked} typed scalar + {memoryChecked} memory + " ++
+    s!"{naturalChecked} Nat adapter + {scalarChecked} typed scalar + " ++
+    s!"{complexChecked} complex and Mandelbrot + {memoryChecked} memory + " ++
     s!"{optimizedChecked} reference and optimized + {proceduresChecked} procedure checks passed (Kraken kernels vs Lean specs, Plausible seed {seed})")
 
 end LeanGenTests

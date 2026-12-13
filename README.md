@@ -22,5 +22,6 @@ Differential tests compare the native result with the specification on generated
 | Collection | Where to start |
 | --- | --- |
 | [Strymonas benchmarks](LeanGen/Examples/Strymonas/Benchmarks) | [11 microbenchmarks](docs/examples/strymonas.md) with signed 32-bit terms and 64-bit accumulators. |
-| [Run-length encoding](LeanGen/Examples/Strymonas/RunLengthEncoding) | Encode and decode Boolean runs or count adjacent equal values with `apples`. |
+| [Run-length encoding](LeanGen/Examples/Strymonas/RunLengthEncoding) | Encode and decode Boolean runs or count consecutive equal values. |
+| [Mandelbrot set](LeanGen/Examples/Mandelbrot) | [Spec](LeanGen/Examples/Mandelbrot/Spec.lean) · [Cde kernels](LeanGen/Examples/Mandelbrot/Kernel.lean) · [Theorems](LeanGen/Examples/Mandelbrot/Correctness.lean) · Run `lake exe mandelbrot` with `ffplay` installed. |
 | [Software-defined radio](LeanGen/Examples/SDR) | [AM radio](LeanGen/Examples/SDR/AmRadio), [sliding windows](LeanGen/Examples/SDR/SlidingWindow), [StreamIt FM](LeanGen/Examples/SDR/StreamItFm) and [GNU Radio FM](LeanGen/Examples/SDR/GnuRadioFm). |

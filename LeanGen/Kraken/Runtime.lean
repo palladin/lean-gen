@@ -32,6 +32,7 @@ def FloatOp.tag : FloatOp → Nat
   | .eq => 4 | .lt => 5 | .gt => 6
   | .math .atan => 7 | .math .atan2 => 8
   | .math .sin => 9 | .math .cos => 10 | .math .rem => 11
+  | .math .exp => 12 | .math .log => 13
 
 @[export lean_gen_f32]
 def f32 (op x y : UInt64) : UInt64 :=
@@ -46,6 +47,8 @@ def f32 (op x y : UInt64) : UInt64 :=
   | 8 => (a.atan2 b).toBits.toUInt64
   | 9 => a.sin.toBits.toUInt64
   | 10 => a.cos.toBits.toUInt64
+  | 12 => a.exp.toBits.toUInt64
+  | 13 => a.log.toBits.toUInt64
   | 11 => (Cde.floatRem a.toFloat b.toFloat).toFloat32.toBits.toUInt64
   | 4 => if a == b then 1 else 0
   | 5 => if a < b then 1 else 0
@@ -64,6 +67,8 @@ def f64 (op x y : UInt64) : UInt64 :=
   | 8 => (a.atan2 b).toBits
   | 9 => a.sin.toBits
   | 10 => a.cos.toBits
+  | 12 => a.exp.toBits
+  | 13 => a.log.toBits
   | 11 => (Cde.floatRem a b).toBits
   | 4 => if a == b then 1 else 0
   | 5 => if a < b then 1 else 0

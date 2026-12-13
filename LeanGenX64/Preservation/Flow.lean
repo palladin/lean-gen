@@ -11,7 +11,7 @@ open Kraken (WellFormedLayout)
 open Semantics (Fault)
 namespace Preservation
 
-/-- The only external operations interpreted by the Lean runner. -/
+/-- The standard external operations interpreted by the Lean runner. -/
 inductive NumericHelper where
   | cast | f32 | f64
 
@@ -35,14 +35,30 @@ def ExternalStep (e : Executable) (s : MachineState) (P : MachineState → Prop)
   ∃ op : NumericHelper, op.Guarded e ∧ e.labels.label? op.symbol = some s.pc ∧
     s.data.regs.rsp.toBitVec.toNat % 16 = 8 ∧ (helperReturn e s op.eval).All P
 
+/-- A pure word-ABI extension can return a scalar in rax. It has no access to
+memory and cannot replace an executable instruction or a standard helper. -/
+structure ScalarHelper where
+  symbol : String
+  eval : Reg64s → UInt64
+
+def ScalarHelper.Guarded (op : ScalarHelper) (e : Executable) : Prop :=
+  (∀ ⦃s : MachineState⦄ ⦃P : MachineState → Prop⦄, step1 e s P →
+    e.labels.label? op.symbol ≠ some s.pc) ∧
+  ∀ h : NumericHelper, e.labels.label? op.symbol ≠ e.labels.label? h.symbol
+
 /-- Linked code uses Kraken's step relation directly. The runner also
 interprets numeric helper entries, reserved as non-executable words. -/
 inductive Mode where
   | linked | runner
+  | extended (op : ScalarHelper)
 
 def Mode.step : Mode → Executable → MachineState → (MachineState → Prop) → Prop
   | .linked => step1
   | .runner => fun e s P => step1 e s P ∨ ExternalStep e s P
+  | .extended op => fun e s P => (step1 e s P ∨ ExternalStep e s P) ∨
+      (op.Guarded e ∧ e.labels.label? op.symbol = some s.pc ∧
+        s.data.regs.rsp.toBitVec.toNat % 16 = 8 ∧
+        (helperReturn e s (fun _ _ _ => op.eval s.data.regs)).All P)
 
 /-- A linked program. Code addresses come from the supplied placement. -/
 structure Image where
@@ -72,6 +88,7 @@ theorem Image.ordinary (m : Image) (st : step1 m.program.toExecutable s P) :
   cases m.mode
   · exact st
   · exact Or.inl st
+  · exact Or.inl (Or.inl st)
 
 /-- An instruction-only segment is valid in either calling environment. -/
 theorem Image.lift (m : Image) (run : Eventually (step1 m.program.toExecutable) P s) :
@@ -118,6 +135,11 @@ private theorem step_reaches (st : m.step s P) : ∃ t, P t := by
   | runner =>
     rcases st with ordinary | ⟨op, _, _, _, hit⟩
     · exact effect_reaches ordinary
+    · exact effect_reaches hit
+  | extended op =>
+    rcases st with (ordinary | ⟨_, _, _, _, hit⟩) | ⟨_, _, _, hit⟩
+    · exact effect_reaches ordinary
+    · exact effect_reaches hit
     · exact effect_reaches hit
 
 theorem reached (h : Eventually m.step P s) : ∃ t, P t := by

@@ -223,16 +223,16 @@ private def exports {D : Type} (fs : Native.Module D) : List String :=
   ["lean_gen_layout", "lean_gen_apply"] ++ fs.toList.map (objectName ·.name)
 
 private def renderBatch : (target : NativeTarget) → Native.Module target.compiler.D →
-    List Argument → Array String → IO String
-  | .aarch64, fs, args, entries => do
-    IO.ofExcept (AArch64.Module.check fs)
+    Native.Module target.compiler.D → List Argument → Array String → IO String
+  | .aarch64, fs, imports, args, entries => do
+    IO.ofExcept (AArch64.Module.check (imports ++ fs))
     let code := (AArch64.Module.program fs).map fun d => match d with
       | .label "main" => .label (objectName "main")
       | .instr ⟨.W64, .BL (.label "main")⟩ => instr (.BL (.label (objectName "main")))
       | _ => d
     return AArch64.assembly (exports fs) (code ++ (← IO.ofExcept (armAdapter args entries)))
-  | .x86_64, fs, args, entries => do
-    IO.ofExcept (X64.Module.check fs)
+  | .x86_64, fs, imports, args, entries => do
+    IO.ofExcept (X64.Module.checkWithImports fs imports)
     let code := (Native.Module.directives fs).map fun d => match d with
       | .label "main" => .label (objectName "main")
       | .call "main" n => .call (objectName "main") n
@@ -329,7 +329,7 @@ private def compileProgram {Args Result : Type} (result : Cde.Scalar) (directory
     return path
   let source := runDir / "kernels.s"
   let executable := runDir / "kernels"
-  IO.FS.writeFile source (← renderBatch runner.target program args entries)
+  IO.FS.writeFile source (← renderBatch runner.target program #[] args entries)
   let linked ← IO.Process.output { cmd := "leanc", args := runner.linkArgs ++
     #[source.toString, "-o", executable.toString] }
   unless linked.exitCode == 0 do
@@ -425,6 +425,17 @@ private def procArguments (ps : List CdeTop.Param) : List Argument :=
   ps.map fun p => match p with
     | .base k => .scalar k
     | .array k => .buffer (.scalar k)
+
+/-- Link writable kernels with one shared calling convention. Imported
+signatures are checked but the host supplies their implementations. -/
+def renderWritable (target : NativeTarget) (ps : List CdeTop.Param) (k r : Cde.Scalar)
+    (fs : Native.Module target.compiler.D) (imports : Native.Module target.compiler.D := #[]) :
+    IO String := do
+  let args := procArguments ps ++ [.buffer (.scalar k) true]
+  let signature : Native.Signature := ⟨(args.flatMap Argument.nativeTypes).toArray, .scalar r⟩
+  unless !fs.isEmpty && fs.all (·.signature == signature) && imports.all (·.code.isEmpty) do
+    throw <| IO.userError "Invalid writable kernel signature or import"
+  renderBatch target fs imports args (fs.map (·.name))
 
 /-- Compile all definitions and invoke the entry returned by the module builder. -/
 def compileModule {ps : List CdeTop.Param} {r : Cde.Scalar} (directory : System.FilePath)

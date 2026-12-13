@@ -1,7 +1,9 @@
+import LeanGen.Cde.C32
 import LeanGen.Cde.Notation
 import LeanGen.Cde.ScalarRepresentation
 import LeanGen.Cde.Uniform
 import LeanGen.Semantics.ModuleReplay
+import LeanGen.Semantics.StaticArray
 import LeanGen.Kraken.Execute
 import LeanGen.Kraken.Target
 import LeanGen.Kraken.LeafCorrectness
@@ -13,3 +15,4 @@ import LeanGen.Kraken.Execution
 import LeanGen.Kraken.ExecutePreservation
 import LeanGen.Kraken.RefinementExecution
 import LeanGen.Examples
+import LeanGen.Examples.Mandelbrot.Proofs.AArch64Machine

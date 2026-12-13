@@ -1,3 +1,4 @@
+import LeanGen.Cde.C32
 import LeanGen.CdeTop
 import LeanGen.Examples.Array
 
@@ -14,13 +15,9 @@ def demodQuadFm (C : Cde) (gain : Float32)
   let count := C.sizeOps.distance (C.indexMin (C.index 1) len) len
   writeArray C out count fun j =>
     let next := C.indexNext j len
-    let pi := C.getAtIndex is j
-    let pq := C.getAtIndex qs j
-    let i := C.getAtIndex is next
-    let q := C.getAtIndex qs next
-    let real := C.add (C.mul i pi) (C.mul q pq)
-    let imag := C.sub (C.mul q pi) (C.mul i pq)
-    C.mul (C.lit gain) (C.atan2 imag real)
+    let previous := C.complex (C.getAtIndex is j) (C.getAtIndex qs j)
+    let current := C.complex (C.getAtIndex is next) (C.getAtIndex qs next)
+    C.mul (C.lit gain) (current.mulConj previous).arg
 
 def demodQuadFmProc (C : CdeTop) (gain : Float32) :
     C.Proc [.array .f32, .array .f32] .u64 (some .f32) :=

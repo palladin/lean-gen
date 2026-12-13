@@ -87,7 +87,7 @@ def Executes (m : Image) (bytes : Nat) (name : String) (P : DataMem → Prop)
 call. Stability under extra temporary slots allows left-to-right evaluation. -/
 structure Prepared (g : World) (s : BuildState) (w : Words) (name : String)
     (ps : List Param) (r : Cde.Scalar) (fn : Semantics.Proc r ps) (args : Array Slot) : Prop where
-  plain : g.c.borrow = .empty
+  plain : CanPassArrays g ps
   available : ∀ {w'}, Kept s w w' → Available g.c w' args
   finish : ∀ {w'}, Kept s w w' → ∀ (xs : ProcArgs ps) (d : MachineData) (ra : Int64),
     Installed g.c w' args d.regs →
@@ -102,7 +102,7 @@ theorem Prepared.later (h : Prepared g s w name ps r fn args)
   ⟨h.plain, fun k => h.available (keep.trans e.size k), fun k => h.finish (keep.trans e.size k)⟩
 
 theorem Prepared.start {f : Semantics.Function ps r}
-    (plain : g.c.borrow = .empty) (h : Callee g.image g.extra name ps r (Semantics.applyInputs ps f)) :
+    (plain : CanPassArrays g ps) (h : Callee g.image g.extra name ps r (Semantics.applyInputs ps f)) :
     Prepared g s w name ps r (Semantics.enter ps f) #[] := by
   refine ⟨plain, fun _ i hi => by simp at hi, ?_⟩
   intro w' _ xs d ra _ inputs call
@@ -114,7 +114,7 @@ theorem Prepared.scalar {f : Semantics.Proc r (.base k :: ps)} {x : k.denote}
     (prior : Prepared g s w name (.base k :: ps) r f args)
     (a : Operand g s w v raw) (h : Raw env g (.scalar k) x raw) :
     Prepared g s w name ps r (f x) (args.push v) := by
-  refine ⟨prior.plain,fun keep => (prior.available keep).push (a.2.2.kept a.1 keep),?_⟩
+  refine ⟨fun i hi => prior.plain i (List.mem_cons_of_mem _ hi),fun keep => (prior.available keep).push (a.2.2.kept a.1 keep),?_⟩
   intro w' keep xs d ra installed inputs call
   obtain ⟨prev,last⟩ := installed.push
   have eq := last.unique (a.2.2.kept a.1 keep)
@@ -129,7 +129,7 @@ theorem Prepared.array {f : Semantics.Proc r (.array k :: ps)} {a : Dim}
     (size : Operand g s w l len) (eq : len.toNat = a.eval env)
     (ptr : Operand g s w v raw) (h : Contents env g w (.array a (.scalar k)) x raw) :
     Prepared g s w name ps r (f x.toArray) ((args.push l).push v) := by
-  refine ⟨prior.plain,fun keep => ((prior.available keep).push
+  refine ⟨fun i hi => prior.plain i (List.mem_cons_of_mem _ hi),fun keep => ((prior.available keep).push
     (size.2.2.kept size.1 keep)).push (ptr.2.2.kept ptr.1 keep),?_⟩
   intro w' keep xs d ra installed inputs call
   obtain ⟨prev,last⟩ := installed.push
@@ -140,7 +140,7 @@ theorem Prepared.array {f : Semantics.Proc r (.array k :: ps)} {a : Dim}
   have run := prior.finish keep (ProcArgs.cons (.array k) ps x.toArray xs) d ra prev
   rw [Semantics.applyBody_cons,ProcArgs.uncons_cons,actuals,ProcArgs.uncons_cons] at run
   rw [Array.size_push,Array.size_push] at inputs
-  exact run ⟨by rw [le,eq,Vector.size_toArray], e.symm ▸ (h.kept ctx keep).readable prior.plain,
+  exact run ⟨by rw [le,eq,Vector.size_toArray], e.symm ▸ (h.kept ctx keep).readable (prior.plain k (List.Mem.head _)),
     inputs⟩ call
 
 end LeanGen.AArch64.Preservation

@@ -59,6 +59,7 @@ macro "cde_derivation" : tactic =>
       | apply Operations.Derives.and
       | apply Operations.Derives.or
       | apply Operations.Derives.cond
+      | apply Operations.Derives.static_get
       | apply Operations.Derives.check
       | apply Operations.Derives.lit
       | apply Operations.Derives.neg

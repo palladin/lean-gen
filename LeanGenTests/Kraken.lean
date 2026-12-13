@@ -1,4 +1,6 @@
 import LeanGen.Examples
+import LeanGen.Examples.Mandelbrot.Viewer.Compile
+import LeanGenTests.Storage
 import LeanGen.Kraken.Execute
 import LeanGen.Kraken.KernelPreservation
 import LeanGen.Kraken.MutArrayPreservation
@@ -17,6 +19,23 @@ example {ps : List CdeTop.Param} {r : Cde.Scalar} {name : String} {fs : AArch64.
     (p : CdeTop.Kernel ps r) (compiled : AArch64Cde.compileKernel name p = .ok fs) :
     Preservation.Agrees (ps := ps) (k := r) name fs (Semantics.evalKernel p) :=
   compileKernel_correct p compiled
+
+-- Check the linked AArch64 kernels and the imported scalar signature on every host.
+open LeanGen.Examples.Mandelbrot in
+#guard (do
+  let (fast, ref) ← Viewer.compile .aarch64
+  let optimized ← Optimized.compile AArch64.generator "mandelbrot_native"
+  unless fast.code == optimized.code do throw "Expected the optimized Cde renderer"
+  AArch64.Module.check #[(Optimized.sample AArch64.generator).function, fast, ref] :
+    Except String Unit).isOk
+
+open LeanGen.Examples.Mandelbrot in
+example {fs : AArch64.Module}
+    (compiled : AArch64Cde.compileKernel "mandelbrot" Kernel.escapeProc = .ok fs) :
+    Preservation.Agrees (ps := [.base .f32, .base .f32, .base .u32]) (k := .u32)
+      "mandelbrot" fs (fun (x,y,n) => .ok (Spec.escape x y n)) :=
+  compileKernel_spec Kernel.escapeProc (fun (x,y,n) => Spec.escape x y n) compiled
+    (fun (x,y,n) => escape_correct x y n)
 
 -- The two writes go through a retargeted pointer to a pointer. Check that the
 -- general theorem composes with the ordinary Lean result for all input pairs.
@@ -419,6 +438,32 @@ private def checkOperations : IO Unit := do
   unless final.regs.X0 == expected do throw <| IO.userError "AArch64 floating-point functions"
   checkX64 b { entry := "trig", args := #[x.toBits, y.toBits] } (.returned expected #[])
 
+open LeanGen.Examples.Mandelbrot in
+private def checkTablesAndPixels : IO Unit := do
+  let table : Array Float32 := #[3, -0.0, 0.125, -17, 7]
+  let a ← IO.ofExcept (AArch64Cde.compileKernel "lut" (Storage.lookup table))
+  let b ← IO.ofExcept (X64Cde.compileKernel "lut" (Storage.lookup table))
+  for (value, i) in table.zipIdx do
+    let final ← IO.ofExcept (a.execute "lut" (machine { X0 := i.toUInt64 }) 500)
+    unless final.regs.X0 == value.toBits.toUInt64 do throw <| IO.userError "AArch64 table read"
+    checkX64 b { entry := "lut", args := #[i.toUInt64] } (.returned value.toBits.toUInt64 #[])
+  checkX64 b { entry := "lut", args := #[table.size.toUInt64] } .aborted
+  let a ← IO.ofExcept (AArch64Cde.compileKernel "scratch" Storage.scratch)
+  let b ← IO.ofExcept (X64Cde.compileKernel "scratch" Storage.scratch)
+  let final ← IO.ofExcept (a.execute "scratch" (machine { X0 := 42 }) 500)
+  unless final.regs.X0 == 42 do throw <| IO.userError "AArch64 scratch storage"
+  checkX64 b { entry := "scratch", args := #[42] } (.returned 42 #[])
+  let a ← IO.ofExcept (AArch64Cde.compileKernel "mandelbrot" Kernel.escapeProc)
+  let b ← IO.ofExcept (X64Cde.compileKernel "mandelbrot" Kernel.escapeProc)
+  for (x,y,n) in ([(0,0,0), (0,0,8), (1,0,20), (-0.75,0.1,50)] :
+      List (Float32 × Float32 × UInt32)) do
+    let expected := (Spec.escape x y n).toUInt64
+    let regs := { X0 := x.toBits.toUInt64, X1 := y.toBits.toUInt64, X2 := n.toUInt64 : Reg64s }
+    let final ← IO.ofExcept (a.execute "mandelbrot" (machine regs) 50000)
+    unless final.regs.X0 == expected do throw <| IO.userError "AArch64 Mandelbrot escape time"
+    checkX64 b { entry := "mandelbrot", args := #[regs.X0, regs.X1, regs.X2], fuel := 50000 }
+      (.returned expected #[])
+
 /-- Exercise the x86-64 model on every host, including the numeric call boundary
 and both non-returning outcomes. The runner checks the saved registers and stack. -/
 private def checkX64Model : IO Unit := do
@@ -476,6 +521,7 @@ private def malformed (d : X64.Step) : X64.Module :=
 whose hosted entry point is supplied by the kernel itself. -/
 def checkExecutable : IO Unit := do
   checkOperations
+  checkTablesAndPixels
   checkX64Model
   let fixtures ← IO.ofExcept (Fixtures.compileModule AArch64.generator)
   let examples ← IO.ofExcept (Examples.compileModule AArch64.generator)

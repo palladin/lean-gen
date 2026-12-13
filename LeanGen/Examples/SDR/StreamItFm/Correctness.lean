@@ -70,7 +70,7 @@ private theorem taps_ok (xs : Array Float32) (s : (region .f32 cap).denote) (i s
       | some a, some v => a s = .ok v
       | _, _ => False) :
     Kernel.taps backend (array (t := .f32) xs) (fun _ => .ok i) (backend.dim (.fixed stride))
-      ws acc s = .ok (accumulate init
+      (ws.map backend.lit) acc s = .ok (accumulate init
         (ws.zipWith (· * ·) (((xs.toList.drop (i*stride)).take ws.length).reverse))) := by
   induction ws generalizing acc init with
   | nil =>
@@ -88,7 +88,9 @@ private theorem taps_ok (xs : Array Float32) (s : (region .f32 cap).denote) (i s
     have term : backend.mul (backend.lit w) (backend.getAtIndex (array (t := .f32) xs) j) s =
         .ok (w * xs[i*stride+ws.length]) := by rw [mul_apply, get]; rfl
     have hw : ws.length < (xs.toList.drop (i*stride)).length := by simp; omega
-    rw [Kernel.taps.eq_def, List.length_cons, List.take_succ_eq_append_getElem hw, List.reverse_append,
+    rw [List.map_cons, Kernel.taps.eq_def]
+    simp only [List.length_map]
+    rw [List.length_cons, List.take_succ_eq_append_getElem hw, List.reverse_append,
       List.reverse_singleton, List.singleton_append, List.zipWith_cons_cons, List.getElem_drop, Array.getElem_toList]
     cases acc <;> cases init
     · exact ih (by omega) _ (some (w * xs[i*stride+ws.length])) term
@@ -106,6 +108,12 @@ theorem firFilter_correct (weights samples : Array Float32) (decimation : Nat)
     (fits : (Spec.firFilter weights samples decimation).size ≤ cap) :
     Writes (Kernel.firFilter backend weights decimation (array (t := .f32) samples) (buffer .f32 cap))
       (Spec.firFilter weights samples decimation).toList := by
+  have coefficients :
+      List.ofFn (backend.staticAt (σ := region .f32 cap) (k := .f32) ⟨weights.toVector⟩) =
+        weights.toList.map (backend.lit (k := .f32)) := by
+    apply List.ext_getElem <;> simp [Cde.staticAt]
+  unfold Kernel.firFilter Cde.newStaticArray
+  simp only [coefficients]
   apply writeArray_correct _ (by simpa using fits)
   · intro s
     rw [Array.length_toList]

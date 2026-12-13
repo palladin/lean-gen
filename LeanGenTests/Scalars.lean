@@ -164,12 +164,14 @@ private def integerCases (g : Native.Generator) (k : Cde.IntType)
 @[extern "fmod"] private opaque fmod64 : Float → Float → Float
 
 private def mathCases (g : Native.Generator) (k : Cde.Scalar) [Cde.IsFloat k]
-    (sin cos atan : k.denote → k.denote) (atan2 rem : k.denote → k.denote → k.denote) :
+    (sin cos exp log atan : k.denote → k.denote) (atan2 rem : k.denote → k.denote → k.denote) :
     Array (Case g k) :=
   let C := g.backend
   let test := binaryCase g k
   #[test "sine" (fun x _ => C.sin x) (fun x _ => sin x),
     test "cosine" (fun x _ => C.cos x) (fun x _ => cos x),
+    test "exponential" (fun x _ => C.exp x) (fun x _ => exp x),
+    test "logarithm" (fun x _ => C.log x) (fun x _ => log x),
     test "arctangent" (fun x _ => C.atan x) (fun x _ => atan x),
     test "angle" C.atan2 atan2,
     test "float_remainder" C.rem rem]
@@ -178,8 +180,9 @@ private def operationCases (g : Native.Generator) (k : Cde.Scalar) : Array (Case
   match k with
   | .int .u8 | .int .u16 | .int .u32 | .int .u64
   | .int .i8 | .int .i16 | .int .i32 | .int .i64 => integerCases g _
-  | .f32 => mathCases g .f32 Float32.sin Float32.cos Float32.atan Float32.atan2 fmod32
-  | .f64 => mathCases g .f64 Float.sin Float.cos Float.atan Float.atan2 fmod64
+  | .f32 => mathCases g .f32 Float32.sin Float32.cos Float32.exp Float32.log
+      Float32.atan Float32.atan2 fmod32
+  | .f64 => mathCases g .f64 Float.sin Float.cos Float.exp Float.log Float.atan Float.atan2 fmod64
 
 private def checkFamily (directory : System.FilePath) (runner : NativeCall.Runner)
     (config : Configuration) (k : Cde.Scalar) [OfNat k.denote 0] [OfNat k.denote 1]

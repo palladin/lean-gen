@@ -169,7 +169,7 @@ attribute [instance] IsFloat.f32 IsFloat.f64
 
 /-- The non-arithmetic functions supported by the floating-point runtime. -/
 inductive MathOp where
-  | sin | cos | atan | atan2 | rem
+  | sin | cos | atan | atan2 | rem | exp | log
 
 /-- Truncating remainder, including the sign of a zero result. Scaling the binary
 significands to integers avoids rounding or overflowing the quotient. A finite
@@ -191,12 +191,16 @@ def MathOp.eval (op : MathOp) (k : Scalar) [h : IsFloat k] : k.denote → k.deno
   | .f32, _ => fun x y => match op with
     | .sin => x.sin
     | .cos => x.cos
+    | .exp => x.exp
+    | .log => x.log
     | .atan => x.atan
     | .atan2 => x.atan2 y
     | .rem => (floatRem x.toFloat y.toFloat).toFloat32
   | .f64, _ => fun x y => match op with
     | .sin => x.sin
     | .cos => x.cos
+    | .exp => x.exp
+    | .log => x.log
     | .atan => x.atan
     | .atan2 => x.atan2 y
     | .rem => floatRem x y

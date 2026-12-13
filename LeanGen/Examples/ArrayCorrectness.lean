@@ -51,6 +51,33 @@ theorem append_cell {α : Type} {init dst : Vector α cap} {pre : List α}
     List.drop_eq_getElem_cons (l := init.toList) (by simpa using lt)]
   simp
 
+/-- A loop that writes cell i on step i preserves the unused suffix. -/
+theorem loop_writes (ys : List k.denote) (fits : ys.length ≤ cap)
+    (body : Nat → Stm (Vector k.denote cap × Unit) .unit)
+    (step : ∀ i (hi : i < ys.length) (dst : Vector k.denote cap),
+      body i (dst, ()) = .ok ((), dst.set i ys[i] (Nat.lt_of_lt_of_le hi fits), ()))
+    (init : Vector k.denote cap) :
+    ∃ last : Vector k.denote cap, loop body 0 ys.length (init, ()) = .ok ((), last, ()) ∧
+      last.toList = ys ++ init.toList.drop ys.length := by
+  have go (remaining i : Nat) (count : i + remaining = ys.length)
+      (dst : Vector k.denote cap) (written : dst.toList = ys.take i ++ init.toList.drop i) :
+      ∃ last : Vector k.denote cap, loop body i remaining (dst, ()) = .ok ((), last, ()) ∧
+        last.toList = ys ++ init.toList.drop ys.length := by
+    induction remaining generalizing i dst with
+    | zero =>
+      simp only [Nat.add_zero] at count
+      exact ⟨dst, rfl, by simpa [count] using written⟩
+    | succ remaining ih =>
+      have hi : i < ys.length := by omega
+      simp only [loop, step i hi, bind_ok]
+      apply ih (i+1) (by omega)
+      have ht : (ys.take i).length = i := by simp [Nat.le_of_lt hi]
+      have hp := append_cell (pre := ys.take i) (init := init) (dst := dst)
+        (by rwa [ht]) ys[i] (by omega)
+      simpa only [ht, List.length_append, List.length_singleton,
+        List.take_succ_eq_append_getElem hi] using hp
+  exact go ys.length 0 (by simp) init (by simp)
+
 /-- Prove a counted output loop one cell at a time. -/
 theorem writeArray_correct (ys : List k.denote) (fits : ys.length ≤ cap)
     (len : backend.Exp (region k cap) .index)
@@ -74,24 +101,7 @@ theorem writeArray_correct (ys : List k.denote) (fits : ys.length ≤ cap)
     rw [dite_eq_left b]
     simp only [bind_ok, cell i hi]
     rfl
-  have go (remaining i : Nat) (count : i + remaining = ys.length)
-      (dst : Vector k.denote cap) (written : dst.toList = ys.take i ++ init.toList.drop i) :
-      ∃ last : Vector k.denote cap, loop body i remaining (dst, ()) = .ok ((), last, ()) ∧
-        last.toList = ys ++ init.toList.drop ys.length := by
-    induction remaining generalizing i dst with
-    | zero =>
-      simp only [Nat.add_zero] at count
-      exact ⟨dst, rfl, by simpa [count] using written⟩
-    | succ remaining ih =>
-      have hi : i < ys.length := by omega
-      simp only [loop, step i hi, bind_ok]
-      apply ih (i+1) (by omega)
-      have ht : (ys.take i).length = i := by simp [Nat.le_of_lt hi]
-      have hp := append_cell (pre := ys.take i) (init := init) (dst := dst)
-        (by rwa [ht]) ys[i] (by omega)
-      simpa only [ht, List.length_append, List.length_singleton,
-        List.take_succ_eq_append_getElem hi] using hp
-  obtain ⟨dst, h, eq⟩ := go ys.length 0 (by simp) init (by simp)
+  obtain ⟨dst, h, eq⟩ := loop_writes ys fits body step init
   refine ⟨dst, ?_, eq⟩
   change (do
     let n ← len (init, ())

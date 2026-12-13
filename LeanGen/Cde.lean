@@ -383,12 +383,75 @@ def rem (x y : C.Exp σ (.scalar k)) := C.math .rem x y
 def sin (x : C.Exp σ (.scalar k)) := C.math .sin x (C.tbaseZero k)
 /-- Cosine of an angle in radians. -/
 def cos (x : C.Exp σ (.scalar k)) := C.math .cos x (C.tbaseZero k)
+/-- Natural exponential, at the operand's precision. -/
+def exp (x : C.Exp σ (.scalar k)) := C.math .exp x (C.tbaseZero k)
+/-- Natural logarithm, at the operand's precision. -/
+def log (x : C.Exp σ (.scalar k)) := C.math .log x (C.tbaseZero k)
 /-- Principal arctangent in radians. -/
 def atan (x : C.Exp σ (.scalar k)) := C.math .atan x (C.tbaseZero k)
 /-- Angle of the vector (x, y) in radians. -/
 def atan2 (y x : C.Exp σ (.scalar k)) := C.math .atan2 y x
 
 end
+
+/-- Types with a defined initial value for scratch storage. In particular there
+is no implicit choice of a valid pointer or a bounded index. -/
+class ZeroInit (t : Ty) where
+  zero : (C : Cde) → {σ : Region} → Initializer (C.Exp σ) t
+
+instance {k : Scalar} : ZeroInit (.scalar k) := ⟨fun C => .value (C.tbaseZero k)⟩
+instance : ZeroInit .bool := ⟨fun C => .value (C.bool false)⟩
+instance : ZeroInit .index := ⟨fun C => .value (C.index 0)⟩
+
+/-- A scratch local needs only a type. Reading before the first assignment
+returns zero (false for a Boolean) in every interpretation. -/
+def newURef (C : Cde) (t : Ty) [ZeroInit t] [IsBase t] [Live σ t] [Live σ u]
+    (body : C.Local (.local t σ) t → C.Stm (.local t σ) u) : C.Stm σ u :=
+  C.newStorage (ZeroInit.zero C) fun p => body (.here p)
+
+/-- A nonempty scratch array. Each cell starts at zero independently. -/
+def newUArray (C : Cde) (t : Ty) (n : Nat) [NeZero n] [ZeroInit t]
+    [IsBase t] [Live σ t] [Live σ u]
+    (body : let cell := Ty.array (.fixed n) t
+            let inner := Region.local cell σ
+            C.Local inner cell → C.Stm inner u) : C.Stm σ u :=
+  C.withArray (by
+    cases n with
+    | zero => exact (NeZero.ne 0 rfl).elim
+    | succ _ => exact .array fun _ => ZeroInit.zero C) body
+
+/-- An immutable table of generator-known values. It has no writable place
+or runtime address, and can be used in any lexical region. -/
+structure StaticArray (k : Scalar) (n : Nat) where
+  values : Vector k.denote n
+
+/-- Select a literal by binary search. Constants reside in the generated
+instructions, so there is no per-call allocation or copy of the table. -/
+def StaticArray.select {k : Scalar} {n : Nat} (xs : StaticArray k n) (C : Cde)
+    (i : C.Exp σ .index) (lo hi : Nat) : C.Exp σ (.scalar k) :=
+  if lo + 1 < hi then
+    let mid := (lo + hi) / 2
+    C.cond (C.indexLt i (C.dim (.fixed mid)))
+      (xs.select C i lo mid) (xs.select C i mid hi)
+  else C.lit (xs.values.toArray[lo]?.getD (k.ofNat 0))
+termination_by hi - lo
+decreasing_by all_goals omega
+
+/-- Use a dynamic index with the same bounds policy as an ordinary array. -/
+def staticGet (C : Cde) {k : Scalar} {n : Nat} (xs : StaticArray k n) (i : C.Exp σ .index) :
+    C.Exp σ (.scalar k) :=
+  C.check (C.indexLt i (C.dim (.fixed n))) (xs.select C i 0 n)
+
+/-- A statically bounded lookup embeds just the requested literal. -/
+def staticAt (C : Cde) {k : Scalar} {n : Nat} (xs : StaticArray k n) (i : Fin n) :
+    C.Exp σ (.scalar k) :=
+  C.lit xs.values[i]
+
+/-- Bind a read-only constant table. Empty tables have length zero and every
+lookup fails the ordinary bounds check. -/
+def newStaticArray (C : Cde) (k : Scalar) (values : Array k.denote)
+    (body : StaticArray k values.size → C.Stm σ u) : C.Stm σ u :=
+  body ⟨values.toVector⟩
 
 /-- Check a host-computed index before constructing the object expression. -/
 def index? (C : Cde) (n : Nat) : Option (C.Exp σ .index) :=

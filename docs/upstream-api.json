@@ -354,7 +354,7 @@
       "signature": "'a exp -> ('a mut -> 'w stm) -> 'w stm",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L107",
       "lean_name": "newURef",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -454,7 +454,7 @@
       "signature": "'a tbase -> ('b -> 'a exp) -> 'b array -> ('a arr -> 'w stm) -> 'w stm",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L131",
       "lean_name": "newStaticArray",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -464,7 +464,7 @@
       "signature": "'a tbase -> int -> ('a arr -> 'w stm) -> 'w stm",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L135",
       "lean_name": "newUArray",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -774,7 +774,7 @@
       "signature": "t exp -> t exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L63",
       "lean_name": "conj",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -784,7 +784,7 @@
       "signature": "t exp -> float_t exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L64",
       "lean_name": "norm2",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -794,7 +794,7 @@
       "signature": "t exp -> float_t exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L65",
       "lean_name": "arg",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -804,7 +804,7 @@
       "signature": "t exp -> float_t exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L66",
       "lean_name": "real",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -814,7 +814,7 @@
       "signature": "t exp -> float_t exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L67",
       "lean_name": "imag",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -824,7 +824,7 @@
       "signature": "float_t exp -> float_t exp -> t exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L68",
       "lean_name": "complex",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -834,7 +834,7 @@
       "signature": "float_t exp -> t exp -> t exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L69",
       "lean_name": "scale",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -945,10 +945,20 @@
     "Trx_code.make_ff1",
     "Backends.MetaOCamlExt"
   ],
+  "storage": {
+    "newURef": "Type-directed zero initialization for scalars, booleans, indices and C32.",
+    "newUArray": "Each element of a nonempty fixed-length scratch array starts at zero.",
+    "newStaticArray": "A read-only scalar table. staticAt embeds one literal. staticGet uses a bounds check and a balanced selection of literals in code."
+  },
+  "complex": {
+    "C32": "Two binary32 expressions, stored as a two-field record. Procedure arguments and results use the existing scalar and array interfaces.",
+    "comparison": "Equality compares both components. Strict comparisons use ascending squared magnitude.",
+    "division": "Compute the Cartesian quotient in binary64, then round each component to binary32."
+  },
   "lean_extensions": {
     "C_cde.logor": "logOr",
     "integer": ["logXor", "logNot", "shiftLeft", "shiftRight"],
-    "floating_point": ["atan2"]
+    "floating_point": ["atan2", "exp", "log"]
   },
   "lean_module_map": {
     "Cde": "Cde",
@@ -966,5 +976,5 @@
     "proc_t": "Proc",
     "ff": "FF"
   },
-  "naming_note": "Lean names record the port targets. implemented_fragment covers the stated Lean object types. Cde.Num supplies arithmetic and ordered comparisons for fixed-width integers, binary32 and binary64. Cde.forInt supports signed 32-bit bounds, an optional guard and a positive step. Cde.for_ uses target-width indices and a unit step. Cde.tbaseZero covers numeric scalars. The floating-point functions are typed operations on binary32 and binary64. Complex arithmetic, printing and partial evaluation remain open."
+  "naming_note": "Lean names record the port targets. implemented_fragment covers the stated Lean object types. Cde.Num supplies arithmetic and ordered comparisons for fixed-width integers, binary32 and binary64. Cde.forInt supports signed 32-bit bounds, an optional guard and a positive step. Cde.for_ uses target-width indices and a unit step. Cde.tbaseZero covers numeric scalars. The floating-point functions are typed operations on binary32 and binary64. Printing, general foreign calls and partial evaluation remain open."
 }

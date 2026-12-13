@@ -1,4 +1,5 @@
 import LeanGenX64
+import LeanGen.Examples.Mandelbrot.Correctness
 import LeanGenTests.Fixtures.SumOfSquares.Correctness
 import LeanGenTests.Fixtures.Memory.Correctness
 import LeanGenTests.Fixtures.Procedures.Correctness
@@ -16,6 +17,14 @@ open LeanGen
 #guard (X64.prepare #[.udiv, .label ".L_lean_gen_div_0_done"]).isOk == false
 #guard (X64.prepare #[.label ".L_stop", .ret]).isOk == false
 
+-- Validate the actual two-entry frame layout, including the reserved
+-- arithmetic entry, even on a host that only runs AArch64 object code.
+open LeanGen.Examples.Mandelbrot in
+#guard (do
+  let pair ← Viewer.entries X64.generator
+  X64.Module.checkWithImports #[pair.1, pair.2] #[(Optimized.sample X64.generator).function]
+  X64.CodeLayout.check (X86.code pair) : Except String Unit).isOk
+
 namespace LeanGenTests.Fixtures
 open LeanGen.X64
 
@@ -24,6 +33,14 @@ private theorem succeeds {α : Type} {result : Except String α}
   cases result with
   | ok x => exact ⟨x, rfl⟩
   | error msg => contradiction
+
+open LeanGen.Examples.Mandelbrot in
+example {program : Program}
+    (compiled : X64Cde.kernelProgram "mandelbrot" Kernel.escapeProc = .ok program) :
+    Preservation.Agrees (ps := [.base .f32, .base .f32, .base .u32]) (r := .u32)
+      "mandelbrot" program (fun (x,y,n) => .ok (Spec.escape x y n)) :=
+  compileKernel_spec Kernel.escapeProc (fun (x,y,n) => Spec.escape x y n) compiled
+    (fun (x,y,n) => escape_correct x y n)
 
 namespace SumOfSquares.X64Proof
 

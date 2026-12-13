@@ -153,6 +153,7 @@ abbrev backend (C : Cde) (vars : Variables C) : Cde where
   math {_ k} _ op :=
     let name := match op with
       | .sin => "sin" | .cos => "cos" | .atan => "atan" | .atan2 => "atan2" | .rem => "rem"
+      | .exp => "exp" | .log => "log"
     binary (((.op "math" : Term).app (.ty (.scalar k))).app (.op name)) (C.math op)
   bitwise {_ k} op :=
     let name := match op with

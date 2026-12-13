@@ -113,7 +113,7 @@ theorem regular_implements {body : kernelOperations.Proc ps r}
   let env := dimensions ps xs
   have prior : Scope g (imports env fs need) {name} :=
     ⟨rfl,fun h => False.elim h,fun h => False.elim h,by simp,
-      fun h => ⟨rfl,h m front tail linked extra remain runtime (by unfold remain; omega) totalFit⟩⟩
+      fun h => ⟨fun _ _ => rfl,h m front tail linked extra remain runtime (by unfold remain; omega) totalFit⟩⟩
   obtain ⟨R,s,a,b,formals,derived,value,run⟩ := (entered xs ret mid built).opened
   have scope := formals.scope prior
   have step := Forward.result (derived.interpret Forward.laws scope.stable) run

@@ -212,11 +212,16 @@ def Represents {env : Dim.Env} (g : World) (w : Words)
     (t : Ty) (x : t.denoteIn env) (v : Slot) : Prop :=
   Protected g v ∧ ∃ raw, Holds g.c w v raw ∧ Contents env g w t x raw
 
+/-- A scalar-only call can preserve a borrowed buffer as part of the caller's
+frame. Passing an array still requires the separate read-only array proof. -/
+def CanPassArrays (g : World) (ps : List CdeTop.Param) : Prop :=
+  ∀ k, CdeTop.Param.array k ∈ ps → g.c.borrow = .empty
+
 structure Bindings {env : Dim.Env} (g : World) (R : Relation env) (w : Words) : Prop where
   value {σ t a b} : R.exp σ t a b →
     ∃ x v, a = (fun _ => .ok x) ∧ expressionAction b = pure v ∧
       Protected g v ∧ ∃ raw, Holds g.c w v raw ∧ Raw env g t x raw
-  linked {ps k a b} : R.symbol ps k a b → g.c.borrow = .empty ∧
+  linked {ps k a b} : R.symbol ps k a b → CanPassArrays g ps ∧
     Callee g.image g.extra (X64Cde.callee b).name ps k (Semantics.applyInputs ps a)
 
 /-- Static scope facts can be reused at each iteration. -/
@@ -225,7 +230,7 @@ structure Scope {env : Dim.Env} (g : World) (R : Relation env) (s : BuildState) 
   allocated {i : Nat} : g.mutableWord i → i * 8 < s.size ∨ 8192 ≤ i
   vars {σ t a b} : R.exp σ t a b → ∃ v, expressionAction b = pure v ∧ Earlier s v
   dims {i : Nat} {v} : s.dimensions[i]? = some v → Earlier s v
-  linked {ps k a b} : R.symbol ps k a b → g.c.borrow = .empty ∧
+  linked {ps k a b} : R.symbol ps k a b → CanPassArrays g ps ∧
     Callee g.image g.extra (X64Cde.callee b).name ps k (Semantics.applyInputs ps a)
 
 def Dims (env : Dim.Env) (g : World) (ds : Array Slot) (w : Words) : Prop :=

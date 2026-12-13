@@ -135,7 +135,7 @@ theorem regular {R : ∀ env, Relation env} (closed : Closed R)
     rfl,fun _ => 0,fun _ => False,0⟩
   let env := dimensions ps xs
   have prior : Scope g (R env) {name} :=
-    ⟨rfl,fun h => False.elim h,fun h => (closed h).elim,by simp,fun h => ⟨rfl,linked h room valid⟩⟩
+    ⟨rfl,fun h => False.elim h,fun h => (closed h).elim,by simp,fun h => ⟨fun _ _ => rfl,linked h room valid⟩⟩
   obtain ⟨S,s,a,b,formals,derived,value,run⟩ := (entered xs).opened
   have scope := formals.scope prior
   have step := Forward.result (derived.interpret Forward.laws scope.stable) run

@@ -25,10 +25,25 @@ lean_lib LeanGenRunner
 
 @[default_target] lean_exe «lean-gen-demo» where
   root := `Main
-  needs := #[`@/«lean-gen-x64»]
+  -- The Mandelbrot preview uses the same native adapter as the differential tests.
+  needs := #[`@/«lean-gen-x64», `+LeanGenRunner:o, `+LeanGen.Kraken.Runtime:o, `+LeanGen.Cde.Scalar:o]
+
+-- Generate for the host once and link the actual Kraken entry point into the live viewer.
+target mandelbrotKernel pkg : System.FilePath := do
+  let some demo := pkg.findLeanExe? `«lean-gen-demo» | error "Missing lean-gen-demo"
+  let dir := pkg.irDir / "mandelbrot"
+  let asm ← buildFileAfterDep (dir / "viewer.s") (← demo.fetch) (text := true) fun exe =>
+    proc (quiet := true) {
+      cmd := exe.toString, args := #["--examples", "mandelbrot", "--viewer", dir.toString] }
+  buildO (dir / "viewer.o") asm
+
+@[default_target] lean_exe mandelbrot where
+  root := `LeanGen.Examples.Mandelbrot.Viewer.Live
+  moreLinkObjs := #[mandelbrotKernel]
 
 @[default_target] lean_exe leanGenTest where
   root := `LeanGenTests.Main
+  moreLinkObjs := #[mandelbrotKernel]
   supportInterpreter := true
   -- Check the x86-64 proofs separately from the AArch64 test executable.
   needs := #[`@/«lean-gen-x64», `+LeanGenTests.X64:olean,

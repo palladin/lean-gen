@@ -154,6 +154,22 @@ theorem lower_mutArrayBody {k r : Cde.Scalar} (p : MutArrayKernel k r)
   exact d.interpret (procedureProjection_laws C vars @link)
     (Operations.Relation.Assumptions.bind (R := R) ⟨id, id⟩ (fun _ => rfl)) scope
 
+/-- Project a statement with two already bound operands. This covers a scalar
+input and the place for a writable array, including a scalar lifted into the
+array's region. -/
+theorem lower_binary {σ : Cde.Region} {a b t : Cde.Ty}
+    (body : (A : Operations) → A.Exp σ a → A.Exp σ b → A.Stm σ t)
+    (derived : ∀ (A B : Operations) (R : Operations.Relation A B)
+      (x : A.Exp σ a) (y : B.Exp σ a) (p : A.Exp σ b) (q : B.Exp σ b),
+      Operations.Derives ((R.bind x y).bind p q) (.stm σ t) (body A x p) (body B y q))
+    (C : CdeTop) (vars : Variables C.toCde) (link : Bind C) (scope : Scope)
+    (x : Recorded (C.Exp σ a)) (y : C.Exp σ a) (p : Recorded (C.Exp σ b)) (q : C.Exp σ b)
+    (hx : ∀ s, x.lower s = y) (hp : ∀ s, p.lower s = q) :
+    (body (top C vars @link).toOperations x p).lower scope = body C.toOperations y q := by
+  let R := procedureProjection C vars @link
+  exact (derived _ _ R x y p q).interpret (procedureProjection_laws C vars @link)
+    ((Operations.Relation.Assumptions.bind (R := R) ⟨id, id⟩ hx).bind hp) scope
+
 /-- Projection also commutes with a body that calls any of the earlier definitions. -/
 theorem lower_open {scope : List Prototype} {ps : List Param} {r : Cde.Scalar} (p : OpenKernel scope ps r)
     {C : CdeTop} {vars : Variables C.toCde} {link : Bind C}

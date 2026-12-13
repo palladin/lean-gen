@@ -63,22 +63,25 @@ theorem boundary {i : Nat} (label : boundaries[i]? = some (.label name)) :
 
 /-- A nonempty word separates its address from every later directive.
 Kraken's layout bound rules out wrapping back to the same address. -/
-theorem distinct {i j : Nat} (word : boundaries[i]? = some boundaryWord)
-    (lt : i < j) : h.addr i ≠ h.addr j := by
+private theorem word_before {i j : Nat} (placed : m.program[i]? = some boundaryWord)
+    (lt : i < j) : m.pc i ≠ m.pc j := by
   intro eq
-  let e := h.runnerImage.program.toExecutable
-  have placed := (h.suffix i).trans word
-  have size : h.runnerImage.layout.size (p.length+i) = 4 := by
+  let e := m.program.toExecutable
+  have size : m.layout.size i = 4 := by
     rw [Kraken.Layout.size, placed]; rfl
-  have item : e.program[p.length+i]? = some { directive := boundaryWord, size := 4 } := by
+  have item : e.program[i]? = some { directive := boundaryWord, size := 4 } := by
     simp [e, Kraken.Layout.apply_getElem?, placed, size]
-  have same := Kraken.Program.sizeBefore_eq_of_addrOf_eq h.runnerImage.program eq
-  have order : e.sizeBefore (p.length+i+1) ≤ e.sizeBefore (p.length+j) :=
+  have same := Kraken.Program.sizeBefore_eq_of_addrOf_eq m.program eq
+  have order : e.sizeBefore (i+1) ≤ e.sizeBefore j :=
     e.sizeBefore_mono (by omega)
   rw [e.sizeBefore_succ item] at order
-  change e.sizeBefore (p.length+i) + 4 ≤ e.sizeBefore (p.length+j) at order
-  change e.sizeBefore (p.length+i) = e.sizeBefore (p.length+j) at same
+  change e.sizeBefore i + 4 ≤ e.sizeBefore j at order
+  change e.sizeBefore i = e.sizeBefore j at same
   omega
+
+theorem distinct {i j : Nat} (word : boundaries[i]? = some boundaryWord)
+    (lt : i < j) : h.addr i ≠ h.addr j :=
+  word_before ((h.suffix i).trans word) (by omega)
 
 theorem blocked {i : Nat} (word : boundaries[i]? = some boundaryWord)
     (step : step1 h.runnerImage.program.toExecutable s P) : s.pc ≠ h.addr i :=
@@ -141,5 +144,55 @@ theorem CodeLayout.Checked.runtime (h : CodeLayout.Checked p) :
   change "abort" ∈ Kraken.Program.labels (p ++ boundaries)
   rw [Kraken.Program.labels, List.filterMap_append]
   exact List.mem_append.mpr (.inr (by decide))
+
+namespace CodeLayout.Checked
+
+open Preservation (ScalarHelper)
+
+def extended (h : CodeLayout.Checked p) (op : ScalarHelper) : Image :=
+  {h.runnerImage with mode := .extended op}
+
+/-- The new entry consumes an otherwise non-executable word in the image.
+It lies strictly before the standard runtime and cannot shadow any helper. -/
+theorem guarded (h : CodeLayout.Checked p) (op : ScalarHelper) {i : Nat}
+    (label : p[i]? = some (.label op.symbol)) (word : p[i+1]? = some boundaryWord) :
+    op.Guarded (h.extended op).program.toExecutable := by
+  obtain ⟨fits,_⟩ := List.getElem?_eq_some_iff.mp word
+  have entry : h.runnerImage.program[i]? = some (.label op.symbol) := by
+    change (p ++ boundaries)[i]? = _
+    rwa [List.getElem?_append_left (by omega)]
+  have data : h.runnerImage.program[i+1]? = some boundaryWord := by
+    change (p ++ boundaries)[i+1]? = _
+    rwa [List.getElem?_append_left fits]
+  change op.Guarded h.runnerImage.program.toExecutable
+  unfold ScalarHelper.Guarded
+  rw [Image.resolve entry, ← label_pc entry]
+  constructor
+  · intro s P step eq
+    exact cannot_step data step (Option.some.inj eq.symm)
+  · intro other
+    rw [h.boundary other.label]
+    exact fun eq => word_before data (show i + 1 < p.length + (other.index + 1) by omega)
+      (Option.some.inj eq)
+
+/-- Standard helper calls still execute unchanged with a scalar extension. -/
+theorem extended_runtime (h : CodeLayout.Checked p) (op : ScalarHelper) :
+    RuntimeLinked (h.extended op) 8 := by
+  have lift {s : MachineState} {P : MachineState → Prop}
+      (run : Eventually h.runnerImage.step P s) :
+      Eventually (h.extended op).step P s := by
+    induction run with
+    | done _ hit => exact .done _ hit
+    | step t q step _ ih => exact .step t q (.inl step) ih
+  have keep {symbol fn} (run : Preservation.helper h.runnerImage 8 symbol fn) :
+      Preservation.helper (h.extended op) 8 symbol fn := by
+    intro i found
+    obtain ⟨idx,entry,call⟩ := run i found
+    refine ⟨idx,entry,?_⟩
+    intro R d pre
+    exact lift (call R d pre)
+  exact ⟨h.runtime.room,h.runtime.fit,h.runtime.abort,keep h.runtime.cast,keep h.runtime.f32,keep h.runtime.f64⟩
+
+end CodeLayout.Checked
 
 end LeanGen.X64

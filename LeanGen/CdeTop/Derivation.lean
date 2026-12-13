@@ -258,6 +258,25 @@ theorem Derives.shift_right :
 
 end
 
+/-- The lookup tree uses only a literal per leaf and index comparisons at
+the internal nodes, even when the table contents are parameters of the generator. -/
+theorem Derives.static_get {R : Relation A B} {σ : Region} {k : Scalar} {n : Nat}
+    {xs : Cde.StaticArray k n} {a x} (idx : Derives R (.exp σ .index) a x) :
+    Derives R (.exp σ (.scalar k)) (A.staticGet xs a) (B.staticGet xs x) := by
+  apply Derives.check (.indexLt idx (.dim _))
+  suffices ∀ lo hi, Derives R (.exp σ (.scalar k))
+      (xs.select A.toCde a lo hi) (xs.select B.toCde x lo hi) from this 0 n
+  intro lo hi
+  induction lo, hi using Cde.StaticArray.select.induct with
+  | case1 lo hi h mid left right =>
+    rw [Cde.StaticArray.select.eq_1, Cde.StaticArray.select.eq_1 (C := B.toCde),
+      ite_eq_left h, ite_eq_left h]
+    exact .cond (.indexLt idx (.dim _)) left right
+  | case2 lo hi h =>
+    rw [Cde.StaticArray.select.eq_1, Cde.StaticArray.select.eq_1 (C := B.toCde),
+      ite_eq_right h, ite_eq_right h]
+    exact .lit _
+
 def Form.Related (R : Relation A B) : (q : Form) → q.denote A → q.denote B → Prop
   | .exp σ t => R.exp σ t
   | .stm σ t => R.stm σ t
