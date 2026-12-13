@@ -2,7 +2,8 @@ import LeanGen.Cde.Notation
 
 set_option autoImplicit false
 
-namespace LeanGen.Examples.MixedScalars.Kernel
+namespace LeanGenTests.Fixtures.MixedScalars.Kernel
+open LeanGen
 
 open scoped LeanGen.Cde
 
@@ -18,4 +19,4 @@ def sumLevels (C : Cde) {n m}
     return total
   }
 
-end LeanGen.Examples.MixedScalars.Kernel
+end LeanGenTests.Fixtures.MixedScalars.Kernel

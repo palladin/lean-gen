@@ -1,5 +1,7 @@
 import LeanGenTests.WordPrograms
-import LeanGen.Examples.MixedScalars.Correctness
+import LeanGenTests.Fixtures.MixedScalars.Correctness
+import LeanGenTests.Fixtures.SumOfSquares.Kernel
+import LeanGenTests.Fixtures.SumOfSquares.Spec
 
 set_option autoImplicit false
 
@@ -137,8 +139,8 @@ private def checkFamily (directory : System.FilePath) (runner : NativeCall.Runne
     ⟨"identity_bits", lastValue C, (·.getLast?.getD 0), k.toBits⟩,
     ⟨"self_compare", selfCompare C, fun xs =>
       xs.getLast? |>.map (fun x => if x == x then 1 else 0) |>.getD 0, k.toBits⟩,
-    ⟨"squares", Examples.Strymonas.Benchmarks.Kernel.sumOfSquares C,
-      Examples.Strymonas.Benchmarks.Spec.sumOfSquares, observe k⟩,
+    ⟨"squares", Fixtures.SumOfSquares.Kernel.sumOfSquares C,
+      Fixtures.SumOfSquares.Spec.sumOfSquares, observe k⟩,
     ⟨"arithmetic", arithmetic C, fun xs => xs |>.foldl (fun a x =>
       if x < a then a - x else if x == a then -x else a + x * x) 0, observe k⟩,
     ⟨"quotient", divide C, fun xs => xs.tail |>.foldl (· / ·) (xs.head?.getD 0), observe k⟩]
@@ -177,9 +179,9 @@ private def checkMixed (directory : System.FilePath) (runner : NativeCall.Runner
   let _ : Plausible.Shrinkable Int16 := shrinkScalar .i16
   let _ : Plausible.Shrinkable Float32 := shrinkScalar .f32
   let compiled ← NativeCall.compileArrays directory runner .i16 .f32 .u64
-    #[("sum_levels", Examples.MixedScalars.Kernel.sumLevels runner.compiler.backend)]
+    #[("sum_levels", Fixtures.MixedScalars.Kernel.sumLevels runner.compiler.backend)]
   let test : Differential (List Int16 × List Float32) UInt64 _ UInt64 := {
-    spec := fun (samples, gains) => Examples.MixedScalars.Spec.sumLevels samples gains
+    spec := fun (samples, gains) => Fixtures.MixedScalars.Spec.sumLevels samples gains
     adapter := ⟨NativeCall.PairArgs.ofLists 0, .ok⟩
     invokeMany := compiled.invokeMany }
   let report ← test.run config #[([], []), ([1], []), ([], [1.0]),

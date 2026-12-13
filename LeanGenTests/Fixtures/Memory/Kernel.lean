@@ -3,7 +3,8 @@ import LeanGen.CdeTop.Kernel
 
 set_option autoImplicit false
 
-namespace LeanGen.Examples.Memory.Kernel
+namespace LeanGenTests.Fixtures.Memory.Kernel
+open LeanGen
 open scoped LeanGen.Cde
 
 cde_struct Point where
@@ -113,8 +114,4 @@ def raggedEntry (C : Cde) {n m} (data : C.Exp .empty (.array n .u64))
     (args : Vector (C.Exp .empty .index) 2) :=
   raggedAt C data offsets args[0] args[1]
 
-def retargetEntry (C : Cde) {n} (data : C.Exp .empty (.array n .u32)) :=
-  let word (i : C.Exp .empty .index) := C.getAtIndex data i
-  retarget C (word (C.index 0)) (word (C.index 1))
-
-end LeanGen.Examples.Memory.Kernel
+end LeanGenTests.Fixtures.Memory.Kernel

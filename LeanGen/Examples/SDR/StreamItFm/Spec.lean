@@ -3,7 +3,7 @@ The release supplies the FIR weights and demodulator gain at generation time. -/
 
 set_option autoImplicit false
 
-namespace LeanGen.Examples.Strymonas.StreamItFm.Spec
+namespace LeanGen.Examples.SDR.StreamItFm.Spec
 
 /-- Coefficient zero multiplies the newest sample. Full windows start `decimation + 1` samples
 apart. The upstream window requires at least two taps and a stride at most the tap count. -/
@@ -25,4 +25,4 @@ def fmDemodulator (gain : Float32) (samples : List Float32) : List Float32 :=
   samples |>.zipWith (fun previous current => gain * ((current * previous) |>.atan))
     (samples |>.drop 1)
 
-end LeanGen.Examples.Strymonas.StreamItFm.Spec
+end LeanGen.Examples.SDR.StreamItFm.Spec

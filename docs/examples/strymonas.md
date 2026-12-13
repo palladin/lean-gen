@@ -1,8 +1,9 @@
 # Strymonas v2 examples
 
-The port includes 11 selected microbenchmarks from Strymonas v2.1.1 and two
-introductory kernels. Each has a Lean specification, a low-level tagless-final
-kernel, a semantic equivalence proof, and a differential test against native AArch64 code.
+Each of the 11 selected microbenchmarks from Strymonas v2.1.1 has a Lean
+specification, a low-level tagless-final kernel, a semantic equivalence proof
+and a native differential test. The tests run on the host architecture,
+either AArch64 or x86-64.
 [Upstream release](https://github.com/strymonas/strymonas-ocaml/tree/69e20137a88d7bd44c6ca14158e057efcd9c20e1)
 
 ## Microbenchmarks
@@ -29,9 +30,14 @@ open LeanGen.Examples.Strymonas.Benchmarks
 | Zipping filtered inputs | `zipFilterFilter` |
 | Decoding two byte arrays | `decoding` |
 
-The reductions in the Lean benchmark suite use modular `UInt32` arithmetic.
-Sum of squares also has a worked `UInt64` specialization. The upstream benchmark
-uses a signed 64-bit accumulator.
+The 11 benchmarks follow upstream's
+[`sum_int_long`](https://github.com/strymonas/strymonas-ocaml/blob/69e20137a88d7bd44c6ca14158e057efcd9c20e1/lib/stream_cooked_fn.ml#L169-L170).
+They compute each term in `Int32` and sign-extend it before adding it to the
+`Int64` total. For example, three squares of `40_000` sum to `4_800_000_000`.
+The decoder reads byte values from 0 through 255 stored in `Int32` arrays.
+Lean defines wrapping at each width, including cases where signed overflow
+would be undefined in C. The separate sum-of-squares walkthrough uses `UInt64`
+throughout.
 [Lean specifications](../../LeanGen/Examples/Strymonas/Benchmarks/Spec.lean) ·
 [Kernels and proofs](../../LeanGen/Examples/Strymonas/Benchmarks) ·
 [Sum-of-squares walkthrough](sum-of-squares.md)
@@ -44,24 +50,13 @@ records the two omitted workloads, `mapsMegamorphic` and `filtersMegamorphic`.
 [Example catalogue](../strymonas-v2-examples.json) ·
 [Benchmark table in the paper](https://arxiv.org/pdf/2412.15768#page=41)
 
-## Introductory kernels
+## Run-length encoding
 
-- `ex2` sums the first ten squares whose residue modulo 17 exceeds 7. The result is `853`.
-- `sameSt` traverses the same source with two cursors, pairs successive values with multiples of three, and sums the pairs to get `24`.
+The [codec](../../LeanGen/Examples/Strymonas/RunLengthEncoding/Spec.lean)
+encodes and decodes Boolean runs. The decoding benchmark takes two encoded
+inputs and counts the set bits in their pointwise OR, stopping at the end
+of the shorter decoded input. The [reference cases](../../LeanGenTests/Strymonas.lean)
+also cover counting adjacent equal values.
 
-Both kernels compile to zero-argument AArch64 functions. [Specs](../../LeanGen/Examples/Strymonas/Spec.lean) ·
-[Kernels](../../LeanGen/Examples/Strymonas/Kernel.lean) ·
-[Proofs](../../LeanGen/Examples/Strymonas/Correctness.lean)
-
-## Further Lean specifications
-
-These examples have executable Lean specs with fixed reference cases.
-[Reference cases](../../LeanGenTests/Strymonas.lean)
-
-| Example | What the spec computes |
-| --- | --- |
-| [Run-length encoding](../../LeanGen/Examples/Strymonas/RunLengthEncoding/Spec.lean) | Encode and decode Boolean runs and count adjacent equal values. |
-| [Sliding windows](../../LeanGen/Examples/Strymonas/SlidingWindow/Spec.lean) | Compute moving averages over full windows. |
-| [AM radio](../../LeanGen/Examples/Strymonas/AmRadio/Spec.lean) | Upsample, modulate, and demodulate finite signals. |
-| [GNU Radio FM](../../LeanGen/Examples/Strymonas/GnuRadioFm/Spec.lean) | Demodulate complex samples using the phase change between successive samples. |
-| [StreamIt FM](../../LeanGen/Examples/Strymonas/StreamItFm/Spec.lean) | Filter and decimate samples, mix stereo channels to mono, and demodulate FM. |
+The radio and sliding-window examples have their own
+[SDR collection](../../README.md#software-defined-radio).

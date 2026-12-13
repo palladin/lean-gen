@@ -1,6 +1,6 @@
 import LeanGen.Kraken.Correctness
 import LeanGen.Kraken.Counted
-import LeanGen.Examples.Strymonas.Benchmarks.Correctness
+import LeanGenTests.Fixtures.SumOfSquares.Correctness
 
 /-! Agreement of the generated word-array reduction with its direct interpretation. -/
 
@@ -8,7 +8,8 @@ set_option autoImplicit false
 set_option maxRecDepth 8192
 set_option maxHeartbeats 1000000
 
-namespace LeanGen.Examples.Strymonas.Benchmarks.KrakenProof
+namespace LeanGenTests.Fixtures.SumOfSquares.KrakenProof
+open LeanGen
 open LeanGen.AArch64
 open Kraken (WellFormedLayout)
 open Std.ExtHashMap
@@ -300,4 +301,4 @@ theorem sumOfSquares_machine_spec :
   rw [funext sumOfSquaresProc_correct] at agrees
   exact agrees
 
-end LeanGen.Examples.Strymonas.Benchmarks.KrakenProof
+end LeanGenTests.Fixtures.SumOfSquares.KrakenProof

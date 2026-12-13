@@ -1,7 +1,7 @@
 import LeanGen.AArch64Cde
 import LeanGen.Semantics.Proc
-import LeanGen.Examples.Procedures.Kernel
-import LeanGen.Examples.Procedures.Spec
+import LeanGenTests.Fixtures.Procedures.Kernel
+import LeanGenTests.Fixtures.Procedures.Spec
 
 /-! Translation validation for the two exports of the existing squareProcedures module.
 The proof uses the symbolic execution pattern from Kraken's AArch64 call example
@@ -9,7 +9,8 @@ The proof uses the symbolic execution pattern from Kraken's AArch64 call example
 
 set_option autoImplicit false
 set_option maxRecDepth 8192
-namespace LeanGen.Examples.Procedures.KrakenProof
+namespace LeanGenTests.Fixtures.Procedures.KrakenProof
+open LeanGen
 open Kraken (WellFormedLayout)
 open AArch64
 
@@ -51,4 +52,4 @@ theorem generated_correct :
     · simp (config := { zetaDelta := true }) only [BitVec.extractLsb'_eq_self]
       simp [Spec.squarePlusOne, Spec.square] <;> rfl
 
-end LeanGen.Examples.Procedures.KrakenProof
+end LeanGenTests.Fixtures.Procedures.KrakenProof

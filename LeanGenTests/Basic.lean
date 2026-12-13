@@ -1,4 +1,5 @@
 import LeanGen
+import LeanGenTests.Fixtures.SumOfSquares.Kernel
 
 set_option autoImplicit false
 
@@ -21,7 +22,7 @@ example (C : Cde) (x : C.Exp .empty .u64) : C.Stm .empty .u64 := by
 -- The same scalar family supplies the initial literal and the arithmetic inside the loop.
 example {k : Cde.Scalar} {length} (C : Cde) (input : C.Exp .empty (.array length (.scalar k))) :
     let n := C.num k
-    Examples.Strymonas.Benchmarks.Kernel.sumOfSquares C input =
+    LeanGenTests.Fixtures.SumOfSquares.Kernel.sumOfSquares C input =
       C.withLocal (n.lit (k.ofNat 0)) fun sum =>
         C.seq (C.forArray (C.weaken input) fun x => C.assign sum (n.add (C.dref sum) (n.mul x x)))
           (C.ret (C.dref sum)) := rfl

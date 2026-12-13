@@ -1,4 +1,4 @@
-import LeanGen.Examples.Procedures.Correctness
+import LeanGenTests.Fixtures.Procedures.Correctness
 import LeanGen.Kraken.ExecutePreservation
 import LeanGenTests.While
 
@@ -6,7 +6,7 @@ set_option autoImplicit false
 
 namespace LeanGenTests.Procedures
 
-open LeanGen LeanGen.Testing LeanGen.Examples.Procedures
+open LeanGen LeanGen.Testing LeanGenTests.Fixtures.Procedures
 open scoped LeanGen.Cde
 
 -- Applying a related callee to a computed scalar and a sized array preserves the relation.

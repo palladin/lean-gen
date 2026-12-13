@@ -4,6 +4,7 @@ import LeanGen.Kraken.KernelPreservation
 import LeanGen.Kraken.MutArrayPreservation
 import LeanGen.Kraken.ExecutePreservation
 import LeanGen.Testing.NativeCall
+import LeanGenTests.Fixtures
 
 set_option autoImplicit false
 
@@ -19,35 +20,35 @@ example {ps : List CdeTop.Param} {r : Cde.Scalar} {name : String} {fs : AArch64.
 
 -- The two writes go through a retargeted pointer to a pointer. Check that the
 -- general theorem composes with the ordinary Lean result for all input pairs.
-example : ∃ fs, AArch64Cde.compileKernel "retarget" Examples.Memory.Kernel.retargetProc = .ok fs ∧
+example : ∃ fs, AArch64Cde.compileKernel "retarget" Fixtures.Memory.Kernel.retargetProc = .ok fs ∧
     Preservation.Agrees (ps := [.base .u32, .base .u32]) (k := .u64) "retarget" fs
       (fun ab => .ok (ab.1.toUInt64 * 4294967296 + ab.2.toUInt64)) := by
-  have success : (AArch64Cde.compileKernel "retarget" Examples.Memory.Kernel.retargetProc).isOk := by
+  have success : (AArch64Cde.compileKernel "retarget" Fixtures.Memory.Kernel.retargetProc).isOk := by
     rfl'
-  cases h : AArch64Cde.compileKernel "retarget" Examples.Memory.Kernel.retargetProc with
+  cases h : AArch64Cde.compileKernel "retarget" Fixtures.Memory.Kernel.retargetProc with
   | error msg => rw [h] at success; contradiction
   | ok fs =>
-    refine ⟨fs,rfl, compileKernel_spec Examples.Memory.Kernel.retargetProc
+    refine ⟨fs,rfl, compileKernel_spec Fixtures.Memory.Kernel.retargetProc
       (fun ab => ab.1.toUInt64 * 4294967296 + ab.2.toUInt64) h ?_⟩
     rintro ⟨a,b⟩
     rfl
 
 -- The in-place compiler returns a count and updates exactly the input array.
-private theorem squareInPlace_agrees : ∃ f, AArch64Cde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace = .ok f ∧
+private theorem squareInPlace_agrees : ∃ f, AArch64Cde.compileMutArray "square_in_place" Fixtures.Memory.Kernel.squareInPlace = .ok f ∧
     MutArrayAgrees .u32 .u64 "square_in_place" f (fun xs =>
-      .ok ((Examples.Memory.Spec.squareInPlace xs).1.toUInt64, (Examples.Memory.Spec.squareInPlace xs).2)) := by
-  have success : (AArch64Cde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace).isOk := by
+      .ok ((Fixtures.Memory.Spec.squareInPlace xs).1.toUInt64, (Fixtures.Memory.Spec.squareInPlace xs).2)) := by
+  have success : (AArch64Cde.compileMutArray "square_in_place" Fixtures.Memory.Kernel.squareInPlace).isOk := by
     rfl'
-  cases h : AArch64Cde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace with
+  cases h : AArch64Cde.compileMutArray "square_in_place" Fixtures.Memory.Kernel.squareInPlace with
   | error msg => rw [h] at success; contradiction
   | ok f =>
-    exact ⟨f,rfl, compileMutArray_spec Examples.Memory.Kernel.squareInPlace
-      (fun xs => ((Examples.Memory.Spec.squareInPlace xs).1.toUInt64, (Examples.Memory.Spec.squareInPlace xs).2))
-      h Examples.Memory.squareInPlace_correct⟩
+    exact ⟨f,rfl, compileMutArray_spec Fixtures.Memory.Kernel.squareInPlace
+      (fun xs => ((Fixtures.Memory.Spec.squareInPlace xs).1.toUInt64, (Fixtures.Memory.Spec.squareInPlace xs).2))
+      h Fixtures.Memory.squareInPlace_correct⟩
 
 -- The returned machine state contains both the result and the caller's
 -- updated buffer, for every input and every sufficient fuel budget.
-open Std.ExtHashMap Examples.Memory in
+open Std.ExtHashMap Fixtures.Memory in
 example : ∃ f, AArch64Cde.compileMutArray "square_in_place" Kernel.squareInPlace = .ok f ∧
     ∃ bytes, ∀ (xs : Array UInt32) (d : MachineData) (rest : DataMem),
       let addr := d.regs.X1.toBitVec
@@ -120,10 +121,10 @@ example : ∃ (fs : AArch64.Module) (h : AArch64Cde.compileKernel "read_first" r
 -- The illustrated loop is a concrete well-formed image with no external calls.
 example (base : Int64) :
     Preservation.RuntimeLinked
-      ⟨Examples.Strymonas.Benchmarks.KrakenProof.program,
-        Examples.Strymonas.Benchmarks.KrakenProof.layout base, .linked⟩ 0 := by
+      ⟨Fixtures.SumOfSquares.KrakenProof.program,
+        Fixtures.SumOfSquares.KrakenProof.layout base, .linked⟩ 0 := by
   apply Preservation.RuntimeLinked.of_no_calls <;>
-    simp [Examples.Strymonas.Benchmarks.KrakenProof.program, instr]
+    simp [Fixtures.SumOfSquares.KrakenProof.program, instr]
 
 -- The theorem establishes compilation as well as equality on every input.
 -- Exercise selection at both sides of the 12-bit immediate boundary.
@@ -171,7 +172,7 @@ example : ¬ Leaf.Selected "shifted" (shifted 4096) := by
 end
 
 private def sum (n : UInt64) (xs : List UInt64) : Except String UInt64 := do
-  let p ← AArch64Cde.compileKernel "sum_squares" (Examples.Strymonas.Benchmarks.Kernel.sumOfSquaresProc 0)
+  let p ← AArch64Cde.compileKernel "sum_squares" (Fixtures.SumOfSquares.Kernel.sumOfSquaresProc 0)
   let memory := (xs.flatMap UInt64.toBytes).At (w := 64) 0x100
   let s ← p.execute "sum_squares" (machine { X0 := n, X1 := 0x100 } memory) 300
   unless s.regs.SP == 0x100000 && s.regs.X29 == 0 do throw "Stack frame was not restored"
@@ -195,11 +196,11 @@ private def quotient (a b : UInt64) : Option UInt64 := do
 
 -- Observe both the scalar return and the caller's storage after a writable call.
 #guard (do
-  let f ← AArch64Cde.compileMutArray "square_in_place" Examples.Memory.Kernel.squareInPlace
+  let f ← AArch64Cde.compileMutArray "square_in_place" Fixtures.Memory.Kernel.squareInPlace
   let xs : Array UInt32 := #[3, 0xffffffff, 65536]
   let start := machine { X0 := 3, X1 := 0x100 } ((xs.toList.flatMap UInt32.toBytes).At 0x100)
   let final ← Module.execute #[f] "square_in_place" start 300
-  let expected := Examples.Memory.Spec.squareInPlace xs
+  let expected := Fixtures.Memory.Spec.squareInPlace xs
   return final.regs.X0 == expected.1.toUInt64 &&
     Mem.loadBytes final.dmem 0x100 12 == some (expected.2.toList.flatMap UInt32.toBytes)
   ).toOption == some true
@@ -207,7 +208,7 @@ private def quotient (a b : UInt64) : Option UInt64 := do
 -- Exercise external arithmetic, conversion and the shared call/return protocol.
 #guard (do
   let f ← AArch64Cde.compileArrays .i16 .f32 .u64 "sum_levels"
-    (Examples.MixedScalars.Kernel.sumLevels AArch64Cde.backend)
+    (Fixtures.MixedScalars.Kernel.sumLevels AArch64Cde.backend)
   let memory := Mem.storeInt (Mem.storeInt (w := 64) ∅ 0x100 2 7) 0x200 4 0x3f000000
   let start := machine { X0 := 1, X1 := 0x100, X2 := 1, X3 := 0x200 } memory
   let final ← Module.execute #[f] "sum_levels" start 500
@@ -281,11 +282,11 @@ example : ∃ fs, AArch64Cde.compileKernel "mixed" mixed = .ok fs ∧
 
 -- Exercise the nested field alias in both Kraken runners on every host.
 #guard (do
-  let fs ← AArch64Cde.compileKernel "particle_moment" Examples.Memory.Kernel.particleMomentProc
+  let fs ← AArch64Cde.compileKernel "particle_moment" Fixtures.Memory.Kernel.particleMomentProc
   let mass : Float32 := 1.5
   let start := machine { X0 := 3, X1 := 4, X2 := mass.toBits.toUInt64 }
   let final ← fs.execute "particle_moment" start 1000
-  return Float32.ofBits final.regs.X0.toUInt32 == Examples.Memory.Spec.particleMoment 3 4 mass
+  return Float32.ofBits final.regs.X0.toUInt32 == Fixtures.Memory.Spec.particleMoment 3 4 mass
   ).toOption == some true
 
 private def narrow (C : CdeTop) : C.Module (CdeTop.Ref C [.base .i8] .u16) := do
@@ -333,12 +334,12 @@ private def checkX64Model : IO Unit := do
   checkX64 cast { entry := "forward", args := #[0xff] } (.returned 65535 #[])
   unless !(X64.Module.check (cast.extract 1 2)).isOk && !(X64.Module.check (cast ++ cast)).isOk do
     throw <| IO.userError "x86-64 accepted a missing dependency or duplicate export"
-  let loop ← IO.ofExcept (X64Cde.compileModule (Examples.Procedures.procedures C))
+  let loop ← IO.ofExcept (X64Cde.compileModule (Fixtures.Procedures.procedures C))
   let xs : List UInt64 := [0, 3, 5, 0xffffffffffffffff]
   let bytes := (xs.flatMap UInt64.toBytes).toArray
   let input : X64.Call :=
     { entry := "sum_of_squares", args := #[xs.length.toUInt64, X64.bufferBase], bytes }
-  checkX64 loop input (.returned (Examples.Procedures.Spec.sumOfSquares xs) bytes)
+  checkX64 loop input (.returned (Fixtures.Procedures.Spec.sumOfSquares xs) bytes)
   checkX64 loop { input with fuel := 0 } .outOfFuel
   let first ← IO.ofExcept (X64Cde.compileKernel "read_first" readFirst)
   checkX64 first { entry := "read_first", args := #[0, 0] } .aborted
@@ -346,10 +347,10 @@ private def checkX64Model : IO Unit := do
   checkX64 #[f] {
     entry := "double_bytes", args := #[3, X64.bufferBase + 1], bytes := #[17, 128, 255, 7, 42]
   } (.returned 3 #[17, 0, 254, 14, 42])
-  let moment ← IO.ofExcept (X64Cde.compileKernel "particle_moment" Examples.Memory.Kernel.particleMomentProc)
+  let moment ← IO.ofExcept (X64Cde.compileKernel "particle_moment" Fixtures.Memory.Kernel.particleMomentProc)
   let mass : Float32 := 1.5
   checkX64 moment { entry := "particle_moment", args := #[3, 4, mass.toBits.toUInt64] }
-    (.returned (Examples.Memory.Spec.particleMoment 3 4 mass).toBits.toUInt64 #[])
+    (.returned (Fixtures.Memory.Spec.particleMoment 3 4 mass).toBits.toUInt64 #[])
   let fp ← IO.ofExcept (X64Cde.compileKernel "mixed" mixed)
   checkX64 fp { entry := "mixed", args := #[(1.5 : Float).toBits] }
     (.returned (mixedSpec 1.5).toBits #[])
@@ -376,15 +377,17 @@ private def malformed (d : X64.Step) : X64.Module :=
 whose hosted entry point is supplied by the kernel itself. -/
 def checkExecutable : IO Unit := do
   checkX64Model
-  let examples : AArch64.Module ← IO.ofExcept (Examples.compileModule AArch64.generator)
-  IO.ofExcept examples.check
-  for f in examples do
+  let fixtures ← IO.ofExcept (Fixtures.compileModule AArch64.generator)
+  let examples ← IO.ofExcept (Examples.compileModule AArch64.generator)
+  let functions : AArch64.Module := fixtures ++ examples
+  IO.ofExcept functions.check
+  for f in functions do
     unless (← Kraken.AArch64.Parser.parse (Kraken.AArch64.print f.code)) == f.code do
       throw <| IO.userError s!"Kraken print/parse mismatch in {f.name}"
   let target ← IO.ofExcept NativeTarget.host
   let C := target.compiler.top
   let program := do
-    let square ← C.define "square" (Examples.Procedures.Kernel.square C)
+    let square ← C.define "square" (Fixtures.Procedures.Kernel.square C)
     C.define "main" (C.procBody (C.ret (C.cast .i32 (square (C.lit 7)))))
   let fs ← IO.ofExcept (target.compiler.compileModule program)
   IO.FS.withTempDir fun dir => do

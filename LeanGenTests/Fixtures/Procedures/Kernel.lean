@@ -1,9 +1,10 @@
-import LeanGen.Examples.Memory.Kernel
+import LeanGenTests.Fixtures.Memory.Kernel
 import LeanGen.CdeTop.KernelModule
 
 set_option autoImplicit false
 
-namespace LeanGen.Examples.Procedures
+namespace LeanGenTests.Fixtures.Procedures
+open LeanGen
 
 open scoped LeanGen.Cde
 
@@ -31,6 +32,37 @@ private def sumBody (C : CdeTop.Operations) (square : C.Symbol [.base .u64] .u64
 def squarePlusOne (C : CdeTop) (square : Unary C) := plusBody C square.symbol
 
 def sumOfSquares (C : CdeTop) (square : Unary C) := sumBody C square.symbol
+
+/-- Stop updating the accumulator once ten squares have passed the filter. -/
+def filteredSquares : CdeTop.Kernel [] .u32 := .of fun C =>
+  C.procBody <| cde {
+    let mut next : .u32 := 1
+    let mut kept : .u32 := 0
+    let mut sum : .u32 := 0
+    for _ in [:17] do
+      unless kept == 10 do
+        let square := next * next
+        next += 1
+        if square % 17 > 7 then
+          kept += 1
+          sum += square
+    return sum
+  }
+
+/-- Snapshot the right cursor before incrementing it. Only a match advances the left cursor. -/
+def pairedCursors : CdeTop.Kernel [] .u32 := .of fun C =>
+  C.procBody <| cde {
+    let mut left : .u32 := 1
+    let mut right : .u32 := 1
+    let mut sum : .u32 := 0
+    for _ in [:10] do
+      let x := right
+      right += 1
+      if x % 3 == 0 then
+        sum += left + x
+        left += 1
+    return sum
+  }
 
 end Kernel
 
@@ -73,4 +105,4 @@ def selectExports (C : CdeTop) (refs : CdeTop.References C ProcedureScope) : Exp
 def procedures (C : CdeTop) : C.Module (Exports C) :=
   procedureModule.toModule C (selectExports C)
 
-end LeanGen.Examples.Procedures
+end LeanGenTests.Fixtures.Procedures

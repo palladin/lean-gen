@@ -54,9 +54,9 @@ arbitrarily many machine steps.
 
 A proof that the Lean evaluator meets a specification transfers to the
 generated program via `compileKernel_spec`, `compileMutArray_spec` or
-`compileModule_spec`. See the sum-of-squares loop on
-[AArch64](LeanGen/Examples/Strymonas/Benchmarks/Kraken.lean) and
-[x86-64](LeanGenX64/Examples.lean).
+`compileModule_spec`. The kernel in the [sum-of-squares walkthrough](docs/examples/sum-of-squares.md)
+has proofs for [AArch64](LeanGenTests/Fixtures/SumOfSquares/Kraken.lean)
+and [x86-64](LeanGenTests/X64.lean).
 
 ### Running generated code with a fuel budget
 
@@ -74,14 +74,32 @@ kernel diverges, every finite budget gives `out of fuel`.
 
 ## Examples
 
-| Guide | What it shows |
+| Collection | Where to start |
 | --- | --- |
-| [Sum of squares](docs/examples/sum-of-squares.md) | Follow the kernel through desugaring, the source proof, the emitted AArch64 loop, and a differential test. |
-| [Named procedures](LeanGen/Examples/Procedures/Kernel.lean) | Define `square` once and call it from `square_plus_one` and the loop in `sum_of_squares`. [Source proofs](LeanGen/Examples/Procedures/Correctness.lean) · [AArch64 proof](LeanGen/Examples/Procedures/Kraken.lean) · [x86-64 proofs](LeanGenX64/Examples.lean) · [Native tests](LeanGenTests/Procedures.lean) |
-| [Strymonas v2 examples](docs/examples/strymonas.md) | Explore 11 microbenchmarks, from dot products to decoding, plus introductory kernels and signal-processing specs. |
-| [Arrays and pointers](LeanGen/Examples/Memory/Kernel.lean) | Read a matrix with `a[i][j]` and update a caller-owned array with `xs[i] := x * x`. Each index carries its dimension’s bound. The examples also cover ragged rows, inline arrays, and pointer-to-pointer writes. [Lean proofs](LeanGen/Examples/Memory/Correctness.lean) · [AArch64 proof](LeanGen/Examples/Memory/Kraken.lean) · [x86-64 proof](LeanGenX64/Examples.lean) · [Native tests](LeanGenTests/Memory.lean) |
+| [Strymonas](LeanGen/Examples/Strymonas) | Explore [11 microbenchmarks](LeanGen/Examples/Strymonas/Benchmarks) with signed 32-bit terms and 64-bit accumulators. The [guide](docs/examples/strymonas.md) covers reductions, zipping, flattening and [run-length decoding](LeanGen/Examples/Strymonas/RunLengthEncoding). |
+| [SDR](LeanGen/Examples/SDR) | Run the Lean specifications for [AM radio](LeanGen/Examples/SDR/AmRadio/Spec.lean), [sliding windows](LeanGen/Examples/SDR/SlidingWindow/Spec.lean), [StreamIt FM](LeanGen/Examples/SDR/StreamItFm/Spec.lean) and [GNU Radio FM](LeanGen/Examples/SDR/GnuRadioFm/Spec.lean). |
 
-### Regions and local records
+Each example starts with an ordinary Lean function in `Spec.lean`. For compiled
+examples, `Kernel.lean` gives the Cde implementation and `Correctness.lean`
+proves that its Lean evaluation agrees with the specification.
+
+### Software-defined radio
+
+The [SDR collection](LeanGen/Examples/SDR.lean) follows Kobayashi and Kiselyov’s
+[Complete Stream Fusion for Software-Defined Radio](https://okmij.org/ftp/meta-programming/SDR.pdf).
+These examples operate on finite samples in Lean. In this [AM example](LeanGenTests/SDR.lean),
+each message sample spans two carrier samples. The demodulator keeps the positive
+peak at the end of each pair.
+
+```lean
+import LeanGen.Examples.SDR
+
+open LeanGen.Examples.SDR.AmRadio.Spec
+
+#eval amModulate 2 0.5 [0, 1] [-1, 1, -1, 1] |> demodulate 2  -- [1.0, 1.5]
+```
+
+## Regions and local records
 
 A [region](LeanGen/Cde/Ty.lean) tracks the stack of live local cells.
 `.empty` means the kernel has no locals. The evaluator starts with the
@@ -106,17 +124,17 @@ def pointNorm (C : Cde) (x y : C.Exp .empty .u32) : C.Stm .empty .u32 :=
   }
 ```
 
-The [particle example](LeanGen/Examples/Memory/Kernel.lean) nests two points
+The [particle test](LeanGenTests/Fixtures/Memory/Kernel.lean) nests two points
 and a float in one record. Both targets reserve eight bytes per leaf in
 declaration order. Local arrays can contain records. Fields can hold by-value
 cells or nested records. Whole-record assignment, inline array fields and
 passing records by value are outside this fragment.
-[Lean proof](LeanGen/Examples/Memory/Correctness.lean) · [AArch64 proof](LeanGen/Examples/Memory/Kraken.lean) · [x86-64 proof](LeanGenX64/Examples.lean) · [Tests](LeanGenTests/Records.lean)
+[Lean proof](LeanGenTests/Fixtures/Memory/Correctness.lean) · [AArch64 proof](LeanGenTests/Fixtures/Memory/Kraken.lean) · [x86-64 proof](LeanGenTests/X64.lean) · [Tests](LeanGenTests/Records.lean)
 
 ## Building and running
 
-Lake fetches the pinned dependencies. The demo and native tests select the
-host architecture. CI builds the library, assembles the examples and runs
+Lake fetches the pinned dependencies. The demo emits the 11 Strymonas benchmarks
+for the host architecture. CI builds the library, assembles the examples and runs
 the test suite on Linux x86-64, Linux ARM64 and Apple silicon.
 
 ```sh
@@ -154,5 +172,9 @@ helper contracts, including the return through
 [the stack on x86-64](LeanGenX64/LayoutPreservation.lean).
 The native tests exercise the printer, assembler and linked runtime
 against Lean specifications. These steps lie outside the machine proofs.
+
+The [test fixtures](LeanGenTests/Fixtures) cover [scalar reductions](LeanGenTests/Fixtures/SumOfSquares),
+[mixed scalars](docs/examples/mixed-scalars.md), [memory](LeanGenTests/Fixtures/Memory)
+and [named procedures](LeanGenTests/Fixtures/Procedures).
 
 [MIT license](LICENSE) · [Upstream attribution](NOTICE)

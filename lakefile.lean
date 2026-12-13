@@ -30,5 +30,6 @@ lean_lib LeanGenRunner
 @[default_target] lean_exe leanGenTest where
   root := `LeanGenTests.Main
   supportInterpreter := true
-  needs := #[`@/«lean-gen-x64», `+LeanGenX64,
+  -- Check the x86-64 proofs separately from the AArch64 test executable.
+  needs := #[`@/«lean-gen-x64», `+LeanGenTests.X64:olean,
     `+LeanGenRunner:o, `+LeanGen.Kraken.Runtime:o, `+LeanGen.Cde.Scalar:o]

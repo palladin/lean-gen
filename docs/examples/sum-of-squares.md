@@ -1,17 +1,19 @@
 # Sum of squares
 
-For `[1, 2, 3]`, the sum of squares is `1 + 4 + 9 = 14`. This example specializes
-the Strymonas kernel to `UInt64` for the input, product, and sum. A single input of
-`65_536` gives `4_294_967_296`.
+For `[1, 2, 3]`, the sum of squares is `1 + 4 + 9 = 14`. This walkthrough specializes
+the test kernel `sumOfSquares` to `UInt64` for the input, product, and sum. A single input of
+`65_536` gives `4_294_967_296`. The [Strymonas benchmark](strymonas.md) uses
+`Int32` products and an `Int64` sum.
 [Upstream benchmark](https://github.com/strymonas/strymonas-ocaml/blob/69e20137a88d7bd44c6ca14158e057efcd9c20e1/benchmarks/benchmark_abstract.ml#L88-L92)
 
 ## The Lean specification
 
 The specification squares each list element and folds the results with addition.
-[Benchmark specs](../../LeanGen/Examples/Strymonas/Benchmarks/Spec.lean)
+[Lean specification](../../LeanGenTests/Fixtures/SumOfSquares/Spec.lean)
 
 ```lean
 import LeanGen
+import LeanGenTests.Fixtures.SumOfSquares.Correctness
 import LeanGen.Testing.NativeCall
 import LeanGen.Testing.Differential
 
@@ -37,7 +39,7 @@ element with an index of type `.fin n`. The backend argument `(C : Cde)`
 supplies the operations used by the `cde` block. In `C.Stm .empty .u64`,
 `.empty` means there are no enclosing local cells. The result type `.u64`
 denotes Lean `UInt64` and occupies one AArch64 word.
-[Object types](../../LeanGen/Cde/Ty.lean) · [Benchmark kernels](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean)
+[Object types](../../LeanGen/Cde/Ty.lean) · [Kernel](../../LeanGenTests/Fixtures/SumOfSquares/Kernel.lean)
 
 ```lean
 def Kernel.sumOfSquares (C : Cde) {n} (input : C.Exp .empty (.array n .u64)) :
@@ -96,7 +98,7 @@ final `return`. [Kernel notation](../../LeanGen/Cde/Notation.lean)
 With `Semantics.backend`, the kernel reads a Lean `Array UInt64` and returns
 `Except Fault UInt64`. An out-of-bounds read yields `.error .outOfBounds`.
 The theorem proves that for every list `xs`, this kernel succeeds with the
-value computed by the spec. [Equivalence proof](../../LeanGen/Examples/Strymonas/Benchmarks/Correctness.lean)
+value computed by the spec. [Equivalence proof](../../LeanGenTests/Fixtures/SumOfSquares/Correctness.lean)
 
 ```lean
 def runLean (xs : List UInt64) : Except Fault UInt64 :=
@@ -109,7 +111,7 @@ def runLean (xs : List UInt64) : Except Fault UInt64 :=
 #eval runLean [1, 2, 3]  -- Except.ok 14
 
 example (xs : List UInt64) : runLean xs = .ok (Spec.sumOfSquares xs) :=
-  Examples.Strymonas.Benchmarks.sumOfSquares64_correct xs
+  LeanGenTests.Fixtures.SumOfSquares.sumOfSquares64_correct xs
 ```
 
 For kernels with `while` loops, `Semantics.checkedBackend fuel` reports
@@ -120,14 +122,14 @@ interpreter gives a nonterminating loop the mathematical denotation
 
 ## Compiling and executing with Kraken
 
-The [procedure](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean) binds one array.
+The [procedure](../../LeanGenTests/Fixtures/SumOfSquares/Kernel.lean) binds one array.
 [AArch64Cde](../../LeanGen/AArch64Cde.lean) builds a Kraken AArch64 program for that procedure.
 The [model runner](../../LeanGen/Kraken/Execute.lean) steps those instructions with a
 bounded execution budget. For this example, `x0` holds the length and `x1` points
 to the first array element. The result comes back in `x0`.
 
 ```lean
-def squares := Examples.Strymonas.Benchmarks.Kernel.sumOfSquaresProc 0
+def squares := LeanGenTests.Fixtures.SumOfSquares.Kernel.sumOfSquaresProc 0
 def compiledSquares := AArch64Cde.compileKernel "sum_squares_u64" squares
 
 #eval show Except String UInt64 from do
@@ -199,7 +201,7 @@ ret
 ```
 
 The [general compiler theorem](../../LeanGen/Kraken/KernelPreservation.lean)
-applies to this kernel. The [proof for this loop](../../LeanGen/Examples/Strymonas/Benchmarks/Kraken.lean)
+applies to this kernel. The [proof for this loop](../../LeanGenTests/Fixtures/SumOfSquares/Kraken.lean)
 also establishes successful compilation and the exact stack requirement
 using Kraken’s unbounded execution semantics.
 
@@ -253,7 +255,6 @@ spec. On an AArch64 or x86-64 host, run the following from the repository root. 
 
 ```sh
 lake build
-lake exe lean-gen-demo  # writes build/example/kernel.s
 lake test
 lake test -- 42 160     # use seed 42 and 160 random samples per property
 ```

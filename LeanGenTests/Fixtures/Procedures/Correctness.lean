@@ -1,12 +1,13 @@
-import LeanGen.Examples.Procedures.Kernel
-import LeanGen.Examples.Procedures.Spec
-import LeanGen.Examples.Memory.Correctness
-import LeanGen.Examples.Strymonas.Benchmarks.Correctness
+import LeanGenTests.Fixtures.Procedures.Kernel
+import LeanGenTests.Fixtures.Procedures.Spec
+import LeanGenTests.Fixtures.Memory.Correctness
+import LeanGenTests.Fixtures.SumOfSquares.Correctness
 import LeanGen.Semantics.Proc
 
 set_option autoImplicit false
 
-namespace LeanGen.Examples.Procedures
+namespace LeanGenTests.Fixtures.Procedures
+open LeanGen
 
 /-- Interpret the same definitions and named calls as the native module. -/
 def exports : Except String (Semantics.ModuleExports procedures) := Semantics.runModule procedures
@@ -23,11 +24,26 @@ theorem sumOfSquares_correct (xs : List UInt64) :
     apply congrArg Except.ok
     change (if h : xs.toArray.size = xs.toArray.size then _ else _) = _
     rw [dite_eq_left rfl]
-    exact Strymonas.Benchmarks.sumOfSquares64_correct xs
+    exact SumOfSquares.sumOfSquares64_correct xs
 
 theorem retarget_correct (a b : UInt32) :
     (exports.map fun f => (f.retarget.symbol a b).map Memory.unpack) =
       .ok (.ok (Memory.Spec.retarget a b)) := by
   with_unfolding_all exact congrArg Except.ok (Memory.retarget_correct a b)
 
-end LeanGen.Examples.Procedures
+/-- Seventeen candidates suffice to collect the first ten matches. -/
+theorem filteredSquares_prefix (tail : List Nat) :
+    Spec.selectSquares (Spec.squarePrefix ++ tail) = Spec.selectSquares Spec.squarePrefix := by
+  unfold Spec.selectSquares
+  rw [List.filter_append, List.take_append_of_le_length (by decide)]
+
+theorem filteredSquares_correct :
+    Semantics.evalKernel Kernel.filteredSquares () = .ok Spec.filteredSquares := by cbv
+
+theorem pairedCursors_correct :
+    Semantics.evalKernel Kernel.pairedCursors () = .ok Spec.pairedCursors := by cbv
+
+example : Spec.filteredSquares = 853 := by decide
+example : Spec.pairedCursors = 24 := by decide
+
+end LeanGenTests.Fixtures.Procedures

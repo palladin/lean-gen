@@ -1,4 +1,4 @@
-import LeanGen.Examples.Memory.Correctness
+import LeanGenTests.Fixtures.Memory.Correctness
 import LeanGenTests.NativeCall
 
 /-! Typed record paths, rejection of invalid initializers, and native layout checks. -/
@@ -7,7 +7,7 @@ set_option autoImplicit false
 
 namespace LeanGenTests.Records
 
-open LeanGen LeanGen.Testing LeanGen.Examples.Memory
+open LeanGen LeanGen.Testing LeanGenTests.Fixtures.Memory
 open scoped LeanGen.Cde
 
 example : Kernel.Point = Cde.Ty.record [("x", .u32), ("y", .u32)] := rfl

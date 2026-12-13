@@ -3,7 +3,7 @@ Inputs are in the source integer range, including intermediate window sums. -/
 
 set_option autoImplicit false
 
-namespace LeanGen.Examples.Strymonas.SlidingWindow.Spec
+namespace LeanGen.Examples.SDR.SlidingWindow.Spec
 
 /-- Emit an F64 average for each full window. -/
 def averages (width : Nat) (xs : List Int) (_ : 0 < width := by decide) : List Float :=
@@ -32,4 +32,4 @@ def indexedOdd (xs : List Int) : List Int :=
     |>.zipIdx 1
     |>.map fun (mean, i) => 100 * (i : Int) + (mean |>.toInt64 |>.toInt)
 
-end LeanGen.Examples.Strymonas.SlidingWindow.Spec
+end LeanGen.Examples.SDR.SlidingWindow.Spec

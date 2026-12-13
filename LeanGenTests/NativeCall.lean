@@ -1,6 +1,7 @@
 import LeanGen.Testing.NativeCall
 import LeanGen.Testing.Differential
 import LeanGenTests.Basic
+import LeanGenTests.Fixtures.SumOfSquares.Spec
 
 set_option autoImplicit false
 
@@ -169,7 +170,8 @@ def checkNativeCall (directory : System.FilePath) (runner : NativeCall.Runner)
     omega)
   let last := lastIteration C limit.val limit.isLt
   let cases : Array (String × (runner.compiler.ArrayArg 0 .u32 → C.Stm .empty .u32) × UInt32) := #[
-    ("sum", Examples.Strymonas.Benchmarks.Kernel.sum C, xs.sum),
+    ("sum_u32", fun input => C.withAccumulator (C.u32 0) fun acc =>
+      C.forArray (C.weaken input) (C.addAssign acc), xs.sum),
     ("count", count C, UInt32.ofNat xs.length),
     ("constant", fun _ => C.ret (C.u32 42), 42), ("write_only", fun _ => writeOnly C, 42),
     ("unused_local", fun _ => Tests.weakened C, 3), ("snapshot", fun _ => Tests.snapshot C, 3),
@@ -193,7 +195,7 @@ def checkNativeCall (directory : System.FilePath) (runner : NativeCall.Runner)
     let .error .outOfBounds := Semantics.execute (t := .u32) body
       | throw (IO.userError s!"{name}: expected a bounds fault in Lean")
   let original ← (← IO.wait first) |> IO.ofExcept
-  unless original == #[Examples.Strymonas.Benchmarks.Spec.sumOfSquares xs] &&
+  unless original == #[Fixtures.SumOfSquares.Spec.sumOfSquares xs] &&
       squares.executable != fixtures.executable do
     throw (IO.userError "The earlier sum-of-squares handle changed after recompilation")
   checkReplay fixtures

@@ -1,6 +1,6 @@
 # Mixed scalar types
 
-This kernel scales signed 16-bit samples by per-sample `Float32` gains, converts
+This test kernel scales signed 16-bit samples by per-sample `Float32` gains, converts
 each product to an unsigned byte, and sums the byte levels in a `UInt64`.
 For `[-10, 7, 300]` with gains `[1.0, 0.5, 1.0]`, the levels are
 `[0, 3, 255]` and the sum is `258`.
@@ -8,12 +8,12 @@ For `[-10, 7, 300]` with gains `[1.0, 0.5, 1.0]`, the levels are
 ## The Lean specification
 
 The spec pairs samples and gains with `zipWith`, so it stops when either list
-runs out. It uses ordinary Lean conversions for each pair. [Specification](../../LeanGen/Examples/MixedScalars/Spec.lean)
+runs out. It uses ordinary Lean conversions for each pair. [Specification](../../LeanGenTests/Fixtures/MixedScalars/Spec.lean)
 
 ```lean
-import LeanGen
+import LeanGenTests.Fixtures.MixedScalars.Correctness
 
-open LeanGen LeanGen.Examples.MixedScalars
+open LeanGen LeanGenTests.Fixtures.MixedScalars
 open scoped LeanGen.Cde
 
 #eval Spec.sumLevels [-10, 7, 300] [1.0, 0.5, 1.0]  -- 258
@@ -23,7 +23,7 @@ open scoped LeanGen.Cde
 
 Each array, local, and result has its own object type. The loop bound is the
 shorter of the two array lengths. The casts mark where arithmetic changes
-type. [Kernel](../../LeanGen/Examples/MixedScalars/Kernel.lean)
+type. [Kernel](../../LeanGenTests/Fixtures/MixedScalars/Kernel.lean)
 
 ```lean
 def sumLevels (C : Cde) {n m}
@@ -55,7 +55,7 @@ implementation, so the differential test checks how those conversions are called
 
 The proof relates evaluation of the kernel on two Lean arrays to the spec on the
 two original lists, including lists of different lengths.
-[Equivalence proof](../../LeanGen/Examples/MixedScalars/Correctness.lean)
+[Equivalence proof](../../LeanGenTests/Fixtures/MixedScalars/Correctness.lean)
 
 ```lean
 example (samples : List Int16) (gains : List Float32) :

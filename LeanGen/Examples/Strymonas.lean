@@ -1,40 +1,34 @@
 import LeanGen.Kraken.Compiler
-import LeanGen.Examples.Strymonas.AmRadio.Spec
+import LeanGen.Examples.Strymonas.RunLengthEncoding.Spec
 import LeanGen.Examples.Strymonas.Benchmarks.Correctness
-import LeanGen.Examples.Strymonas.Correctness
-import LeanGen.Examples.Strymonas.GnuRadioFm.Spec
-import LeanGen.Examples.Strymonas.SlidingWindow.Spec
-import LeanGen.Examples.Strymonas.StreamItFm.Spec
 
-/-! Runnable kernels and ordinary Lean specifications for native differential tests. -/
+/-! Strymonas v2.1.1 microbenchmarks.
+The decoding benchmark uses the run-length codec in `RunLengthEncoding.Spec`. -/
 
 set_option autoImplicit false
 
 namespace LeanGen.Examples.Strymonas
 
-universe u
-
-structure Example (Input : Type) (Program : Type u) where
+structure ArrayExample (g : Native.Generator) where
   name : String
-  spec : Input → UInt32
-  program : Program
+  spec : List Int32 → Int64
+  program : g.ArrayArg 0 .i32 → g.Stm .empty .i64
 
-def arrayExamples (g : Native.Generator) : Array (Example (List UInt32) (g.ArrayArg 0 .u32 → g.Stm .empty .u32)) :=
+def arrayExamples (g : Native.Generator) : Array (ArrayExample g) :=
   let C := g.backend
   #[⟨"sum_squares", Benchmarks.Spec.sumOfSquares, Benchmarks.Kernel.sumOfSquares C⟩,
     ⟨"sum", Benchmarks.Spec.sum, Benchmarks.Kernel.sum C⟩,
     ⟨"sum_squares_even", Benchmarks.Spec.sumOfSquaresEven, Benchmarks.Kernel.sumOfSquaresEven C⟩]
 
-def closedExamples : Array (Example Unit (CdeTop.Kernel [] .u32)) := #[
-  ⟨"ex2", fun _ => Spec.ex2, .of fun C => C.procBody (Kernel.ex2 C.toCde)⟩,
-  ⟨"same_st", fun _ => Spec.sameSt, .of fun C => C.procBody (Kernel.sameSt C.toCde)⟩]
-
-structure PairExample (t : Cde.Ty) where
+/-- The decoder has byte inputs in its spec and signed words in its native arrays. -/
+structure PairExample (src dst : Cde.Scalar) (α : Type := src.denote) where
   name : String
-  spec : List t.denote → List t.denote → UInt32
-  program : Cde.PairKernel t
+  spec : List α → List α → dst.denote
+  program : (C : Cde) → {n m : Cde.Dim} →
+    C.Exp .empty (.array n (.scalar src)) → C.Exp .empty (.array m (.scalar src)) →
+      C.Stm .empty (.scalar dst)
 
-def wordPairs : Array (PairExample .u32) :=
+def wordPairs : Array (PairExample .i32 .i64) :=
   #[
     ⟨"cart", Benchmarks.Spec.cart, Benchmarks.Kernel.cart⟩,
     ⟨"dot_product", Benchmarks.Spec.dotProduct, Benchmarks.Kernel.dotProduct⟩,
@@ -44,16 +38,14 @@ def wordPairs : Array (PairExample .u32) :=
     ⟨"zip_filter_filter", Benchmarks.Spec.zipFilterFilter, Benchmarks.Kernel.zipFilterFilter⟩,
     ⟨"zip_flat_flat", Benchmarks.Spec.zipFlatFlat, Benchmarks.Kernel.zipFlatFlat⟩]
 
-def bytePairs : Array (PairExample .u8) :=
+def bytePairs : Array (PairExample .i32 .i64 UInt8) :=
   #[⟨"decoding", Benchmarks.Spec.decoding, Benchmarks.Kernel.decoding⟩]
 
 /-- Compile all runnable kernels with their native ABI signatures. -/
 def compileModule (g : Native.Generator) : Except String (Native.Module g.D) := do
-  let squares64 ← g.compileKernel "sum_squares_u64" (Benchmarks.Kernel.sumOfSquaresProc 0)
-  let unary ← (arrayExamples g).mapM fun e => g.compileArray .u32 .u32 e.name e.program
-  let closed ← closedExamples.mapM fun e => g.compileKernel e.name e.program
-  let words ← wordPairs.mapM fun e => g.compilePair e.name e.program
-  let bytes ← bytePairs.mapM fun e => g.compilePair e.name e.program
-  return squares64 ++ unary ++ closed.flatten ++ words ++ bytes
+  let unary ← (arrayExamples g).mapM fun e => g.compileArray .i32 .i64 e.name e.program
+  let words ← wordPairs.mapM fun e => g.compileArrays .i32 .i32 .i64 e.name (e.program g.backend)
+  let bytes ← bytePairs.mapM fun e => g.compileArrays .i32 .i32 .i64 e.name (e.program g.backend)
+  return unary ++ words ++ bytes
 
 end LeanGen.Examples.Strymonas

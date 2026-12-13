@@ -1,14 +1,14 @@
 import LeanGen.Kraken.Execute
 import LeanGenTests.NativeCall
 import LeanGenTests.Records
-import LeanGen.Examples.Memory.Correctness
+import LeanGenTests.Fixtures.Memory.Correctness
 import Plausible.DeriveShrinkable
 
 set_option autoImplicit false
 
 namespace LeanGenTests.Memory
 
-open LeanGen LeanGen.Testing LeanGen.Examples.Memory
+open LeanGen LeanGen.Testing LeanGenTests.Fixtures.Memory
 open scoped LeanGen.Cde
 
 -- A table of row pointers has a base type whenever its row elements do.

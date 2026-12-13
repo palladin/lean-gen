@@ -1,11 +1,12 @@
-import LeanGen.Examples.Memory.Kernel
-import LeanGen.Examples.Memory.Spec
+import LeanGenTests.Fixtures.Memory.Kernel
+import LeanGenTests.Fixtures.Memory.Spec
 import LeanGen.Semantics.Proc
 import Std.Tactic.BVDecide
 
 set_option autoImplicit false
 
-namespace LeanGen.Examples.Memory
+namespace LeanGenTests.Fixtures.Memory
+open LeanGen
 
 theorem pointNorm_correct (x y : UInt32) :
     Semantics.execute (Kernel.pointNorm Semantics.backend (fun _ => .ok x) (fun _ => .ok y)) =
@@ -134,4 +135,4 @@ theorem raggedAt_correct (rows : Array (Array UInt64)) (i : Fin rows.size) (j : 
   · exact rowOffsets_get rows i.val (Nat.le_of_lt i.isLt)
   · simpa only [step, Array.size_append] using rowOffsets_get rows (i.val + 1) i.isLt
 
-end LeanGen.Examples.Memory
+end LeanGenTests.Fixtures.Memory

@@ -1,10 +1,11 @@
-import LeanGen.Examples.MixedScalars.Kernel
-import LeanGen.Examples.MixedScalars.Spec
+import LeanGenTests.Fixtures.MixedScalars.Kernel
+import LeanGenTests.Fixtures.MixedScalars.Spec
 import LeanGen.Semantics
 
 set_option autoImplicit false
 
-namespace LeanGen.Examples.MixedScalars
+namespace LeanGenTests.Fixtures.MixedScalars
+open LeanGen
 
 open Semantics (backend)
 
@@ -32,4 +33,4 @@ theorem sumLevels_correct (samples : List Int16) (gains : List Float32) :
     simp_all [Cde.addAssign, update, Spec.level]
   exact hv
 
-end LeanGen.Examples.MixedScalars
+end LeanGenTests.Fixtures.MixedScalars

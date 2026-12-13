@@ -1,7 +1,7 @@
 import LeanGen.Kraken.KernelPreservation
 import LeanGen.Kraken.Mutable
 import LeanGen.Kraken.Counted
-import LeanGen.Examples.Memory.Correctness
+import LeanGenTests.Fixtures.Memory.Correctness
 
 /-! Machine-level correctness of the record and in-place array examples. -/
 
@@ -9,7 +9,8 @@ set_option autoImplicit false
 set_option maxRecDepth 8192
 set_option maxHeartbeats 1000000
 
-namespace LeanGen.Examples.Memory.KrakenProof
+namespace LeanGenTests.Fixtures.Memory.KrakenProof
+open LeanGen
 open LeanGen.AArch64
 open Kraken (WellFormedLayout)
 open Std.ExtHashMap
@@ -262,4 +263,4 @@ theorem squareInPlace_kernel_correct :
   obtain ⟨w, hm⟩ := cells_of_owned (n := 10) (by decide) h
   exact c.start w c.t.dmem hm
 
-end LeanGen.Examples.Memory.KrakenProof
+end LeanGenTests.Fixtures.Memory.KrakenProof

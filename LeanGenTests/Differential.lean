@@ -3,6 +3,7 @@ import LeanGen.Testing.Differential
 import LeanGenTests.Scalars
 import LeanGenTests.Memory
 import LeanGenTests.Procedures
+import LeanGenTests.Fixtures
 
 set_option autoImplicit false
 
@@ -10,6 +11,7 @@ namespace LeanGenTests
 
 open LeanGen LeanGen.Examples.Strymonas LeanGen.Testing
 open NativeCall (ArrayArgs Compiled)
+open scoped LeanGen.Cde
 
 /-- Mix full-width words, small values, and numeric boundaries. -/
 def word : Plausible.Gen UInt32 := do
@@ -25,19 +27,24 @@ def word : Plausible.Gen UInt32 := do
     let x ← Plausible.Gen.choose Nat 0 (UInt32.size - 1) (by decide)
     return UInt32.ofNat x.val
 
-def inputGenerator : Plausible.Gen (List UInt32) :=
-  Plausible.Gen.listOf word
+private instance : Plausible.Shrinkable Int32 where
+  shrink x := Plausible.Shrinkable.shrink x.toInt |>.map Int32.ofInt
 
-def boundaryInputs : Array (List UInt32) := #[
-  [], [0], [1], [1, 2, 3], [6, 7, 8, 9], [4294967295], [2147483648],
-  [0, 1, 2, 3, 65535, 65536, 2147483647, 2147483648, 4294967294, 4294967295],
-  List.range 65 |>.map UInt32.ofNat,
-  List.range 100 |>.map (fun i => (i % 10).toUInt32)]
+def inputGenerator : Plausible.Gen (List Int32) :=
+  Plausible.Gen.listOf (UInt32.toInt32 <$> word)
+
+def boundaryInputs : Array (List Int32) := #[
+  [], [0], [1], [1, 2, 3], [6, 7, 8, 9], [-1], [Int32.minValue],
+  [-3, -2, -1, 0, 1], [Int32.maxValue, Int32.maxValue, 2], [Int32.minValue, -1],
+  [-40_000, 40_000, -40_000], [46_340, 46_341], [65_536],
+  [0, 1, 2, 3, 65_535, 65_536, Int32.maxValue, Int32.minValue, -2, -1],
+  List.range 65 |>.map Int32.ofNat,
+  List.range 100 |>.map (fun i => Int32.ofNat (i % 10))]
 
 /-- The high-level input is a Lean list. The runner passes its length and a pointer to its words.
-The kernel returns UInt32 directly. -/
-private def arrayProperty (compiled : Compiled (ArrayArgs UInt32) UInt32) (index : Nat)
-    (spec : List UInt32 → UInt32) : Differential (List UInt32) UInt32 (ArrayArgs UInt32) UInt32 where
+The kernel returns the full signed accumulator. -/
+private def arrayProperty (compiled : Compiled (ArrayArgs Int32) Int64) (index : Nat)
+    (spec : List Int32 → Int64) : Differential (List Int32) Int64 (ArrayArgs Int32) Int64 where
   spec := spec
   adapter := { lower := ArrayArgs.ofList index, liftResult := Except.ok }
   invokeMany := compiled.invokeMany
@@ -71,13 +78,13 @@ private def checkNaturalAdapter (compiled : Compiled (ArrayArgs UInt32) UInt32) 
   let report ← test.run config
     #[[], [0], [1, 2, 3, 4], [UInt32.size, UInt32.size + 1, UInt32.size + 2],
       [2 * UInt32.size + 4, 3 * UInt32.size + 6]]
-  checkReport "sum_squares (Nat adapter)" compiled runner config test report
+  checkReport "sum_squares_u32 (Nat adapter)" compiled runner config test report
 
 /-- Exercise the IO comparator and Plausible shrinking against a compiled kernel using
 a deliberately false spec. An always-off-by-one oracle must fail even on []. -/
-def checkFailureDetection (compiled : Compiled (ArrayArgs UInt32) UInt32) : IO Unit := do
+def checkFailureDetection (compiled : Compiled (ArrayArgs Int32) Int64) : IO Unit := do
   let test := arrayProperty compiled 0 fun xs => Benchmarks.Spec.sumOfSquares xs + 1
-  let _ : Plausible.Arbitrary (List UInt32) := ⟨inputGenerator⟩
+  let _ : Plausible.Arbitrary (List Int32) := ⟨inputGenerator⟩
   let report ← test.run { numTests := 0 } #[[1, 2, 3]]
   let some failure := report.failure
     | throw (IO.userError "Differential checker accepted a deliberately false spec")
@@ -85,9 +92,9 @@ def checkFailureDetection (compiled : Compiled (ArrayArgs UInt32) UInt32) : IO U
     throw (IO.userError "Differential checker did not shrink the mismatch to []")
 
 /-- Prefixes of the v2.1.1 driver patterns. The right-hand vLo has all ten entries. -/
-private def wordPairInputs : Array (List UInt32 × List UInt32) :=
-  let periodic := fun n => List.range n |>.map (fun i => (i % 10).toUInt32)
-  let ramp := fun n => List.range n |>.map Nat.toUInt32
+private def wordPairInputs : Array (List Int32 × List Int32) :=
+  let periodic := fun n => List.range n |>.map (fun i => Int32.ofNat (i % 10))
+  let ramp := fun n => List.range n |>.map Int32.ofNat
   let v := periodic 100
   let vHi := periodic 40
   let vLo := periodic 10
@@ -96,7 +103,10 @@ private def wordPairInputs : Array (List UInt32 × List UInt32) :=
   #[(vHi, vLo), (vHi, vHi), (vFaZ, vFaZ), (vZaF, vZaF), (v, vHi), (v, vLo),
     ([], []), ([], [8]), ([9], []), ([2], [3]), ([1, 2], [3, 4, 5]), ([3, 4, 5], [1, 2]),
     ([1, 2, 3, 4, 5], [7]), ([8, 9], [0, 5]), ([7, 8, 9], [5, 6]),
-    ([7, 7, 9, 7, 8], [5, 6, 5, 7, 8]), ([0xffffffff, 1], [1, 0xffffffff, 7])]
+    ([7, 7, 9, 7, 8], [5, 6, 5, 7, 8]), ([-1, 1], [1, -1, 7]),
+    ([-8, 9], [-7, 6]), ([-40_000, -40_000, -40_000], [40_000, 40_000, 40_000]),
+    ([800_000_000, 800_000_000, 800_000_000], [1, 2, 3]),
+    ([Int32.minValue, Int32.maxValue], [-1, 1])]
 
 private def bytePairInputs : Array (List UInt8 × List UInt8) :=
   let v := List.range 100 |>.map (fun i => (i % 10).toUInt8)
@@ -112,30 +122,32 @@ private def byte : Plausible.Gen UInt8 := do
   else Plausible.Arbitrary.arbitrary
 
 /-- Two lists are lowered independently. The executable receives both pointers and both lengths. -/
-def pairProperty {α : Type} (compiled : Compiled (NativeCall.PairArgs α) UInt32)
-    (index : Nat) (spec : List α → List α → UInt32) :
-    Differential (List α × List α) UInt32 (NativeCall.PairArgs α) UInt32 where
+def pairProperty {α β γ : Type} (compiled : Compiled (NativeCall.PairArgs β) γ)
+    (index : Nat) (lower : List α → List β) (spec : List α → List α → γ) :
+    Differential (List α × List α) γ (NativeCall.PairArgs β) γ where
   spec := fun (xs, ys) => spec xs ys
-  adapter := { lower := NativeCall.PairArgs.ofLists index, liftResult := .ok }
+  adapter := {
+    lower := fun (xs, ys) => NativeCall.PairArgs.ofLists index (lower xs, lower ys)
+    liftResult := .ok }
   invokeMany := compiled.invokeMany
 
 private def checkPairs (directory : System.FilePath) (runner : NativeCall.Runner) (config : Configuration)
-    (element : Cde.Scalar) [Repr element.denote] [Plausible.Shrinkable element.denote]
-    (generator : Plausible.Gen (List element.denote)) (examples : Array (PairExample (.scalar element)))
-    (inputs : Array (List element.denote × List element.denote)) : IO Nat := do
-  let _ : Plausible.Arbitrary (List element.denote × List element.denote) :=
-    ⟨do return (← generator, ← generator)⟩
+    (src dst : Cde.Scalar) {α : Type} [Repr α] [Plausible.Shrinkable α]
+    [Repr dst.denote] [BEq dst.denote] (lower : List α → List src.denote)
+    (generator : Plausible.Gen (List α)) (examples : Array (PairExample src dst α))
+    (inputs : Array (List α × List α)) : IO Nat := do
+  let _ : Plausible.Arbitrary (List α × List α) := ⟨do return (← generator, ← generator)⟩
   let compiled ← examples |>.map (fun e => (e.name, e.program runner.compiler.backend))
-    |> NativeCall.compileArrays directory runner element element .u32
+    |> NativeCall.compileArrays directory runner src src dst
   let mut count := 0
   for (e, i) in examples.zipIdx do
-    let test := pairProperty compiled i e.spec
+    let test := pairProperty compiled i lower e.spec
     let report ← test.run config inputs
     count := count + (← checkReport e.name compiled runner config test report)
   return count
 
 /-- Exercise the same take kernels with budgets that end before or inside the second row. -/
-private def takeFixtures : Array (PairExample .u32) := Id.run do
+private def takeFixtures : Array (PairExample .i32 .i64) := Id.run do
   let mut cases := #[]
   for limit in ([0, 5] : List USize) do
     cases := cases.push ⟨s!"flat_map_take_{limit}", Benchmarks.Spec.flatMapTakeUpTo limit.toNat,
@@ -145,17 +157,24 @@ private def takeFixtures : Array (PairExample .u32) := Id.run do
   return cases
 
 /-- Exercise unsigned bitwise AND on pairs of full-width words from the existing generator. -/
-private def bitwiseAndFixture : PairExample .u32 where
+private def bitwiseAndFixture : PairExample .u32 .u32 where
   name := "cart_bitwise_and"
   spec := fun xs ys => xs |>.flatMap (fun x => ys.map (fun y => x &&& y)) |>.sum
-  program := fun C {_ _} xs ys => Benchmarks.Kernel.sumRows C xs ys C.logAnd
+  program C {_ _} xs ys :=
+    cde {
+      let mut sum : .u32 := 0
+      for x in xs do
+        for y in ys do
+          sum += C.logAnd x y
+      return sum
+    }
 
 example (x y : UInt32) :
     (Semantics.backend.logAnd (σ := .empty) (Semantics.backend.u32 x) (Semantics.backend.u32 y)) () =
       .ok (x &&& y) := rfl
 
 /-- An empty input makes its head read fail. Both orientations of `cond` must skip that read. -/
-private def firstAvailable : PairExample .u32 where
+private def firstAvailable : PairExample .u32 .u32 where
   name := "first_available"
   spec := fun xs ys => xs.headD (ys.headD 0)
   program C {n m} xs ys :=
@@ -167,11 +186,14 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
   let directory : System.FilePath := (← IO.getEnv "LEAN_GEN_TEST_DIR").getD "build/differential"
   let runner ← NativeCall.runner
   KrakenModel.checkExecutable
-  let _ : Plausible.Arbitrary (List UInt32) := ⟨inputGenerator⟩
+  let _ : Plausible.Arbitrary (List Int32) := ⟨inputGenerator⟩
   let arrayExamples := arrayExamples runner.compiler
   let compiled ← arrayExamples |>.map (fun e => (e.name, e.program))
-    |> NativeCall.compileArray directory runner .u32 .u32
-  checkNativeCall directory runner compiled
+    |> NativeCall.compileArray directory runner .i32 .i64
+  -- The Nat adapter observes a distinct, same-width unsigned reduction.
+  let squares ← NativeCall.compileArray directory runner .u32 .u32
+    #[("sum_squares_u32", Fixtures.SumOfSquares.Kernel.sumOfSquares runner.compiler.backend)]
+  checkNativeCall directory runner squares
   checkFailureDetection compiled
   let config : Configuration := { seed, numTests }
   let mut count := 0
@@ -180,23 +202,28 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
     let checked ← (← test.run config boundaryInputs)
       |> checkReport sample.name compiled runner config test
     count := count + checked
-  let closedConfig := { config with numTests := 0 }
-  for sample in closedExamples do
-    let entry ← NativeCall.compileProc directory runner sample.name (sample.program runner.compiler.top)
+  let fixed := { config with numTests := 0 }
+  for (name, kernel, expected) in Fixtures.nullaryLoops do
+    let entry ← NativeCall.compileProc directory runner name (kernel runner.compiler.top)
     let test : Differential Unit UInt32 Unit UInt32 := {
-      spec := sample.spec
+      spec := fun () => expected
       adapter := { lower := id, liftResult := .ok }
       invokeMany := entry.invokeMany }
-    let report ← test.run closedConfig #[()]
-    checkReport sample.name entry runner closedConfig test report |> discard
-  let words ← checkPairs directory runner config .u32 inputGenerator
-    (wordPairs ++ takeFixtures ++ #[bitwiseAndFixture, firstAvailable]) wordPairInputs
-  let bytes ← checkPairs directory runner config .u8 (Plausible.Gen.listOf byte) bytePairs bytePairInputs
-  let naturalChecked ← checkNaturalAdapter compiled runner { config with seed := seed + 1 }
+    let report ← test.run fixed #[()]
+    checkReport name entry runner fixed test report |> discard
+  let words ← checkPairs directory runner config .i32 .i64 id inputGenerator
+    (wordPairs ++ takeFixtures) wordPairInputs
+  let bytes ← checkPairs directory runner config .i32 .i64 (List.map Benchmarks.byteWord)
+    (Plausible.Gen.listOf byte) bytePairs bytePairInputs
+  let unsigned ← checkPairs directory runner config .u32 .u32 id (Plausible.Gen.listOf word)
+    #[bitwiseAndFixture, firstAvailable]
+    (wordPairInputs.map fun (xs, ys) => (xs.map Int32.toUInt32, ys.map Int32.toUInt32))
+  let naturalChecked ← checkNaturalAdapter squares runner { config with seed := seed + 1 }
   let scalarChecked ← checkScalars directory runner config
   let memoryChecked ← Memory.check directory runner config
   let proceduresChecked ← Procedures.check directory runner config
-  IO.println (s!"{runner.name}: {count} unary + {words} word-pair + {bytes} byte-pair + {closedExamples.size} closed + " ++
+  IO.println (s!"{runner.name}: {count} unary + {words + unsigned} word-pair + {bytes} byte-pair + " ++
+    s!"{Fixtures.nullaryLoops.size} nullary + " ++
     s!"{naturalChecked} Nat adapter + {scalarChecked} typed scalar + {memoryChecked} memory + " ++
     s!"{proceduresChecked} procedure checks passed (Kraken kernels vs Lean specs, Plausible seed {seed})")
 

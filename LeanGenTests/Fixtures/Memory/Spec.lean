@@ -1,6 +1,6 @@
 set_option autoImplicit false
 
-namespace LeanGen.Examples.Memory.Spec
+namespace LeanGenTests.Fixtures.Memory.Spec
 
 def pointNorm (x y : UInt32) : UInt32 :=
   let x' := x + 1
@@ -26,4 +26,4 @@ def raggedAt (rows : Array (Array UInt64)) (i j : Nat) : Option UInt64 := do
 /-- The two writes in Oleg's retargeting example are observed independently. -/
 def retarget (first second : UInt32) : UInt32 × UInt32 := (first, second)
 
-end LeanGen.Examples.Memory.Spec
+end LeanGenTests.Fixtures.Memory.Spec

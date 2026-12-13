@@ -3,7 +3,7 @@ The upstream rate ratio is an integer greater than one. -/
 
 set_option autoImplicit false
 
-namespace LeanGen.Examples.Strymonas.AmRadio.Spec
+namespace LeanGen.Examples.SDR.AmRadio.Spec
 
 /-- Repeat each message sample by the integral carrier/message rate ratio. -/
 def upsample {α : Type} (factor : Nat) (samples : List α) : List α :=
@@ -26,4 +26,4 @@ def demodulate (factor : Nat) (samples : List Float32) : List Float32 :=
     |>.map (fun x => if x > 0 then x else 0)
     |> decimate factor
 
-end LeanGen.Examples.Strymonas.AmRadio.Spec
+end LeanGen.Examples.SDR.AmRadio.Spec

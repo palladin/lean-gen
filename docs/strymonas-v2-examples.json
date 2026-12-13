@@ -2,67 +2,13 @@
   "release": "v2.1.1",
   "commit": "69e20137a88d7bd44c6ca14158e057efcd9c20e1",
   "source": "https://github.com/strymonas/strymonas-ocaml/tree/69e20137a88d7bd44c6ca14158e057efcd9c20e1",
-  "scope": "Six OCaml release example directories and eleven selected workloads from the thirteen upstream microbenchmarks. The examples and benchmarks trees are identical at the backend inventory revision 3e33fcbc01f91cec58edb3c5f7db1bde3683255c.",
+  "scope": "Five OCaml release example directories and eleven selected workloads from the thirteen upstream microbenchmarks. The examples and benchmarks trees are identical at the backend inventory revision 3e33fcbc01f91cec58edb3c5f7db1bde3683255c.",
   "status": {
     "kernel": "An ordinary Lean spec, a direct final kernel, a semantic equivalence theorem, and a native differential check against the spec.",
     "spec": "An executable ordinary Lean reference with example checks. The tagless-final kernel and its equivalence proof are proposed.",
     "proposed": "Source-identified work with a concrete next step and acceptance check."
   },
   "examples": [
-    {
-      "directory": "examples/TryFirst",
-      "sources": ["simple.ml", "simple_c.ml"],
-      "lean": "LeanGen/Examples/Strymonas",
-      "workloads": [
-        {
-          "names": ["ex1", "sum", "ex2", "ex2_code"],
-          "status": "kernel",
-          "port": "ex1 is the square producer and sum is its consumer. The closed ex2 sums the first ten squares with residue modulo 17 greater than 7. A proved sufficient finite prefix drives a bounded kernel loop.",
-          "check": "853. Appending any tail to the first 17 squares preserves the selected values."
-        },
-        {
-          "names": ["ex_dot1", "ex_dot", "ex_dot1'", "ex_dot_fn"],
-          "status": "spec",
-          "port": "Implement the two-array dot product up to the shorter length. Preserve the three construction forms: captured literals, local arrays, and two dynamic arguments.",
-          "needs": "Two independent array arguments and lengths, static/local arrays, and the signed integer domain.",
-          "check": "[1,2,3] and [4,5,6] give 32. Also check empty inputs and unequal lengths in both directions."
-        },
-        {
-          "names": ["cart", "ex_cart", "cart_fn", "cart_fn'"],
-          "status": "spec",
-          "port": "Nested loops over two arrays. Model both printing int/F64 pairs and returning the collected pairs in emission order.",
-          "needs": "Typed two-array procedures and a captured output trace or output buffer.",
-          "check": "Three left values and two right values give six ordered pairs. An empty side produces none."
-        },
-        {
-          "names": ["join1", "join_fn"],
-          "status": "spec",
-          "port": "Implement the truncating int/F64 join and the keyed table join with a second predicate and doubled output value.",
-          "needs": "Two arrays, record or column representation for rows, F64 truncation in range, and variable-length output.",
-          "check": "The release's keyed example returns only the pair (b,24). Check duplicate matches and their order."
-        },
-        {
-          "names": ["minmax_fn"],
-          "status": "spec",
-          "port": "Track signed minimum and maximum in one pass and emit both, including the target integer sentinels on empty input.",
-          "needs": "Signed comparisons, defined target integer bounds, and two observable results.",
-          "check": "[10,-100,0,500,100] gives (-100,500)."
-        },
-        {
-          "names": ["same_st"],
-          "status": "kernel",
-          "port": "Zip the values 1 through 10 with the multiples of three in that same range, add each pair, and sum. Give the two consumers separate cursors.",
-          "check": "24."
-        },
-        {
-          "names": ["paper_test", "paper_test_code"],
-          "status": "spec",
-          "port": "Zip the filtered and twice-squared finite left input with a nested right producer, preserving pair order and shortest-input termination.",
-          "needs": "Bounded nested cursor control and a pair-output trace.",
-          "check": "The ordered pairs are (0,2) and (16,4)."
-        }
-      ]
-    },
     {
       "directory": "examples/run-length-encoding",
       "sources": ["rle.ml", "apples.ml"],
@@ -93,7 +39,7 @@
     {
       "directory": "examples/sliding-window",
       "sources": ["sliding_window.ml"],
-      "lean": "LeanGen/Examples/Strymonas/SlidingWindow/Spec.lean",
+      "lean": "LeanGen/Examples/SDR/SlidingWindow/Spec.lean",
       "workloads": [
         {
           "names": ["sliding_window", "sliding_average", "test1", "test2"],
@@ -114,7 +60,7 @@
     {
       "directory": "examples/amradio",
       "sources": ["am_radio.ml"],
-      "lean": "LeanGen/Examples/Strymonas/AmRadio/Spec.lean",
+      "lean": "LeanGen/Examples/SDR/AmRadio/Spec.lean",
       "workloads": [
         {
           "names": ["sine_wave", "set_array", "bb_arr", "bb_arr'", "carrier", "message"],
@@ -142,7 +88,7 @@
     {
       "directory": "examples/streamit-fm",
       "sources": ["fir.ml", "parameters.ml", "stream_streamit_sdr_fn.ml", "sit_emulator.ml", "sit_experiments.ml", "util.ml", "main.ml", "test.ml", "test_c.ml"],
-      "lean": "LeanGen/Examples/Strymonas/StreamItFm/Spec.lean",
+      "lean": "LeanGen/Examples/SDR/StreamItFm/Spec.lean",
       "workloads": [
         {
           "names": ["fir_filter", "monauralize", "fmDemodulator"],
@@ -170,7 +116,7 @@
     {
       "directory": "examples/gnuradio-fm",
       "sources": ["fir.ml", "parameters.ml", "stream_gnuradio_sdr_fn.ml", "main.ml", "fast_atanf.h", "atan_test.c"],
-      "lean": "LeanGen/Examples/Strymonas/GnuRadioFm/Spec.lean",
+      "lean": "LeanGen/Examples/SDR/GnuRadioFm/Spec.lean",
       "workloads": [
         {
           "names": ["demod_quad_fm", "demod_quad_fm_faster"],
@@ -212,7 +158,7 @@
       {"paper": "mapsMegamorphic", "upstream": "maps", "inputs": ["v"]},
       {"paper": "filtersMegamorphic", "upstream": "filters", "inputs": ["v"]}
     ],
-    "arithmetic": "The Lean variants use modular UInt32 and UInt8 decoder inputs. The upstream benchmarks use signed integer elements and a signed 64-bit accumulator.",
+    "arithmetic": "Each kernel computes Int32 terms and sign-extends each term into an Int64 accumulator, following upstream sum_int_long. The decoder's UInt8 values occupy Int32 slots in both native arrays. Lean defines wrapping at each width even where signed overflow would be undefined in C.",
     "checks": "Each selected workload has an ordinary Lean specification, a final kernel, a universal semantic equivalence theorem and a native differential test. Plausible generates independent lists. Deterministic fixtures include the listed input patterns at test_length. The take kernels also run with limits 0 and 5.",
     "workloads": [
       {"paper": "sum", "inputs": ["v"], "upstream": "sum", "lean": "sum", "native_export": "sum", "status": "kernel"},
@@ -241,8 +187,7 @@
     }
   ],
   "proposed_order": [
-    "Signed int elements and an int64_t accumulator for exact upstream numeric results on the eleven ported microbenchmarks.",
-    "Variable-length outputs with written counts: the RLE codec, apples, pair traces and table joins.",
+    "Variable-length outputs with written counts for the RLE codec and the apples example.",
     "Writable windows, index arithmetic and F64: all four sliding-window examples.",
     "F32 sample buffers, typed math calls and byte output: AM radio, then the StreamIt FIR stages and receiver.",
     "C32 and chunked I/O: GNU Radio FIR, both quadrature demodulators, and the four input/sink variants."

@@ -33,7 +33,7 @@ SOFTWARE.
 
 The backend port follows the design and interfaces of Strymonas:
 https://github.com/strymonas/strymonas-ocaml
-The Strymonas examples adapt the v2.1.1 release, commit
+The Strymonas and SDR examples adapt the v2.1.1 release, commit
 69e20137a88d7bd44c6ca14158e057efcd9c20e1.
 
 MIT License
