@@ -6,6 +6,46 @@ set_option autoImplicit false
 namespace LeanGen.Examples.Memory.Kernel
 open scoped LeanGen.Cde
 
+cde_struct Point where
+  x : .u32
+  y : .u32
+
+cde_struct Particle where
+  position : Point
+  velocity : Point
+  mass : .f32
+
+/-- Move a point one step along the x-axis and compute its squared norm. -/
+def pointNorm (C : Cde) (x y : C.Exp .closed .u32) : C.Stm .closed .u32 :=
+  cde {
+    let mut p : Point := { x := x, y := y }
+    p.x := p.x + 1
+    return p.x * p.x + p.y * p.y
+  }
+
+/-- Move a particle by (1, 2). The pointer to y aliases the nested field. -/
+def particleMoment (C : Cde) (x y : C.Exp .closed .u32) (mass : C.Exp .closed .f32) :
+    C.Stm .closed .f32 :=
+  cde {
+    let mut p : Particle := {
+      position := { x := x, y := y }
+      velocity := { x := 1, y := 2 }
+      mass := mass
+    }
+    let py := C.addr p.position.y
+    p.position.x += p.velocity.x
+    C.store py (p.position.y + p.velocity.y)
+    let dx := C.cast .f32 p.position.x
+    let dy := C.cast .f32 p.position.y
+    return p.mass * (dx * dx + dy * dy)
+  }
+
+def particleMomentProc : CdeTop.Kernel [.base .u32, .base .u32, .base .f32] .f32 := .of fun C =>
+  C.argBase "x" fun x =>
+    C.argBase "y" fun y =>
+      C.argBase "mass" fun mass =>
+        C.procBody (particleMoment C x y mass)
+
 /-- Square each caller-owned word in place and return the number of elements visited. -/
 def squareInPlace : CdeTop.MutArrayKernel .u32 .u64 := .argMutArray fun C {n} {_} xs =>
   cde {

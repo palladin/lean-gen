@@ -51,7 +51,7 @@ theorem initial {d : MachineData} (rt : RuntimeLinked m extra)
     refine ⟨inferInstance,Nat.le_refl _,.here,rfl,?_⟩
     intro slots same
     have eq : slots 0 = bufferStart := same 0 (Nat.lt_succ_self 0)
-    simp only [LocationPath.address,depth,eq,Nat.zero_mul, show Nat.toUInt64 0 = 0 by rfl,
+    simp only [LocationPath.address,depth,eq, show Nat.toUInt64 0 = 0 by rfl,
       UInt64.add_zero, Activation.address, Nat.lt_irrefl, ↓reduceIte, Nat.sub_self]
     exact ptr.trans input.ptr
   have room : 2 ≤ c.capacity := by have := c.space; omega

@@ -222,13 +222,14 @@ private theorem laws (x : UInt64) : (relation g x).Laws where
   borrow := by unselected
   load := by unselected
   store := by unselected
+  fieldAddr := by unselected
   elementAddr := by unselected
   unit := by unselected
   seq := by unselected
   if_ := by unselected
   letL := by unselected
   newRef := by unselected
-  newArray := by unselected
+  newStorage := by unselected
   weaken := by unselected
   for_ := by unselected
   while_ := by unselected

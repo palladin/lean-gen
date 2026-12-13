@@ -39,6 +39,28 @@ theorem Resident.child (h : Resident env g w (.array dim t) xs off) (i : Fin (di
     rw [Nat.add_assoc]
     exact h.owned _ (by omega)
 
+theorem Resident.fields {name : String} {u : Ty} {v : (Ty.member name t u).denoteIn env}
+    (h : Resident env g w (.member name t u) v off) :
+    Resident env g w t v.1 off ∧
+    Resident env g w u v.2 (off + t.recordWords * 8) := by
+  have align : off % 8 = 0 := h.aligned
+  have fits := h.fits
+  have owned := h.owned
+  rw [extent_member] at fits owned
+  cases h.base with
+  | member a b l r =>
+    have := inline_extent env a
+    have := inline_extent env b
+    refine ⟨⟨l, ?_, ?_, fun i lt => owned i (by omega), h.stored.1⟩,
+      ⟨r, ?_, ?_, ?_, h.stored.2⟩⟩
+    · rcases leaf_width l with e|e|e|e <;> rw [e] <;> omega
+    · unfold Fits at *; omega
+    · rcases leaf_width r with e|e|e|e <;> rw [e] <;> omega
+    · unfold Fits at *; omega
+    · intro i lt
+      rw [Nat.add_assoc]
+      exact owned _ (by omega)
+
 theorem Resident.kept (h : Resident env g w t x off) (ctx : Scope g R s)
     (keep : Kept s w w') : Resident env g w' t x off :=
   ⟨h.base, h.aligned, h.fits, h.owned,
@@ -52,6 +74,12 @@ theorem Stored.disjoint {pos len : Nat} (h : Stored env g w t x off) (base : Cde
     rw [Stored]
     intro i
     exact ih (h i) (by have := child_end (t := t) i; omega)
+  | recordEnd => trivial
+  | member a b _ _ ih jh =>
+    rw [extent_member] at sep
+    have := inline_extent env a
+    have := inline_extent env b
+    exact ⟨ih h.1 (by omega), jh h.2 (by omega)⟩
   | _ =>
     obtain ⟨raw, rep, enc⟩ := h
     refine ⟨raw, rep, ?_⟩
@@ -121,11 +149,16 @@ theorem Active.bound (h : Active env g w σ st) (ctx : Scope g R s) :
 
 def LocationPath.offset (p : LocationPath env σ t) (g : World) :=
   let a := p.address g.slots
-  a.allocation + a.index * (leafType t).bytes
+  a.allocation + a.displacement
 
 theorem LocationPath.element_offset (p : LocationPath env σ (.array dim t)) (i : Fin (dim.eval env)) :
     (p.element i).offset g = p.offset g + i.val * extent env t := by
-  simp only [offset, address, leafType, extent, Nat.add_mul, Nat.mul_assoc, Nat.add_assoc]
+  simp only [offset, address, Nat.add_assoc]
+
+theorem LocationPath.rest_offset {u : Ty} {name : String}
+    (p : LocationPath env σ (.member name t u)) :
+    p.rest.offset g = p.offset g + t.recordWords * 8 := by
+  simp only [offset, address, Nat.add_assoc]
 
 theorem LocationPath.resident (p : LocationPath env σ t) (h : Active env g w σ st) :
     Resident env g w t (p.location.get st) (p.offset g) ∧
@@ -133,7 +166,7 @@ theorem LocationPath.resident (p : LocationPath env σ t) (h : Active env g w σ
   induction p with
   | @here r t =>
     obtain ⟨_, stored, _, aligned, fits, owned, _, base, _⟩ := h
-    simp only [offset, address, Nat.zero_mul, Nat.add_zero, highWater]
+    simp only [offset, address, Nat.add_zero, highWater]
     refine ⟨⟨base, ?_, fits, owned, stored⟩, Nat.le_refl _⟩
     rcases leaf_width base with e|e|e|e <;> rw [e] <;> omega
   | outer p ih =>
@@ -146,19 +179,41 @@ theorem LocationPath.resident (p : LocationPath env σ t) (h : Active env g w σ
     have := child_end (t := t) i
     rw [(res.fits.add (i := i.val * extent env t) (by omega)).2]
     exact ⟨res.child i, by omega⟩
+  | @first r name t u p ih =>
+    obtain ⟨res, le⟩ := ih h
+    cases res.base with
+    | member a _ _ _ =>
+      rw [extent_member] at le
+      have := inline_extent env a
+      exact ⟨res.fields.1, show rank (p.offset g) + extent env t ≤ _ by omega⟩
+  | @rest r name t u p ih =>
+    obtain ⟨res, le⟩ := ih h
+    rw [rest_offset]
+    have room : t.recordWords * 8 ≤ extent env (.member name t u) := by rw [extent_member]; omega
+    rw [(res.fits.add room).2]
+    cases res.base with
+    | member _ b _ _ =>
+      rw [extent_member] at le
+      have := inline_extent env b
+      exact ⟨res.fields.2, by omega⟩
 
 theorem LocationPath.physical (p : LocationPath env σ t) (h : Active env g w σ st) :
     let a := p.address g.slots
-    g.c.address a.allocation + (a.index * (leafType t).bytes).toUInt64 =
+    g.c.address a.allocation + a.displacement.toUInt64 =
       g.c.address (p.offset g) := by
   induction p with
   | here =>
     simp [offset, address, show Nat.toUInt64 0 = 0 by rfl]
   | outer p ih => exact ih h.1
+  | first _ ih => exact ih h
+  | @rest r name t u p ih =>
+    have room : t.recordWords * 8 ≤ extent env (.member name t u) := by rw [extent_member]; omega
+    rw [rest_offset, ((p.resident h).1.fits.add room).1, ← ih h]
+    simp only [address, Nat.toUInt64, UInt64.ofNat_add, UInt64.add_assoc]
   | @element r n t p i ih =>
     have := child_end (t := t) i
     rw [element_offset, ((p.resident h).1.fits.add (by omega)).1, ← ih h]
-    simp only [address, leafType, extent, Nat.add_mul, Nat.mul_assoc, Nat.toUInt64,
+    simp only [address, Nat.toUInt64,
       UInt64.ofNat_add, UInt64.add_assoc]
 
 
@@ -169,7 +224,7 @@ theorem LocationPath.replace (p : LocationPath env σ t) (h : Active env g w σ 
   induction p with
   | @here r t =>
     obtain ⟨parent, _, order, align, fits, owned, live, base, size⟩ := h
-    simp only [offset, address, Nat.zero_mul, Nat.add_zero] at write other
+    simp only [offset, address, Nat.add_zero] at write other
     exact ⟨parent.above other fits order, write, order, align, fits, owned, live, base, size⟩
   | outer p ih =>
     obtain ⟨parent, stored, order, align, fits, owned, live, base, size⟩ := h
@@ -182,6 +237,28 @@ theorem LocationPath.replace (p : LocationPath env σ t) (h : Active env g w σ 
     refine ih h (res.stored.update res.base.element i write other) ?_
     intro k len disjoint
     exact other k len (by have := child_end (t := t) i; omega)
+  | @first r name t u p ih =>
+    change Stored _ _ _ _ _ (p.offset g) at write
+    change Outside _ _ (p.offset g) _ at other
+    have res := (p.resident h).1
+    cases res.base with
+    | member a _ _ b =>
+      have := inline_extent env a
+      refine ih h ⟨write, res.stored.2.disjoint b other (.inr (by omega))⟩ ?_
+      intro k len disjoint
+      rw [extent_member] at disjoint
+      exact other k len (by omega)
+  | @rest r name t u p ih =>
+    rw [rest_offset] at write other
+    have res := (p.resident h).1
+    cases res.base with
+    | member a b l _ =>
+      have := inline_extent env a
+      have := inline_extent env b
+      refine ih h ⟨res.stored.1.disjoint l other (.inl (by omega)), write⟩ ?_
+      intro k len disjoint
+      rw [extent_member] at disjoint
+      exact other k len (by omega)
 
 theorem byValue_layout [h : Cde.ByValue t] :
     extent env t = (nativeType t).bytes ∧ leafType t = nativeType t := by

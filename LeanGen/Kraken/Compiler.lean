@@ -112,12 +112,14 @@ def element (g : Generator) (t : Cde.Ty) (base index : Slot) : Build g.D Slot :=
   g.offset (leafType t) base offset
 
 def readAt (g : Generator) (t : Cde.Ty) (p : Slot) : Build g.D Slot := do
-  if t matches .array .. then return p
+  if t matches .array .. | .member .. | .recordEnd then return p
   g.read (nativeType t) p
 
 def flatten (g : Generator) {σ : Cde.Region} {t : Cde.Ty} :
     Cde.Initializer (g.Value σ) t → Build g.D (Array Slot)
   | @Cde.Initializer.value _ _ _ x => do return #[← x.run]
+  | @Cde.Initializer.last _ _ _ _ x => flatten g x
+  | @Cde.Initializer.cons _ _ _ _ _ _ _ x xs => do return (← flatten g x) ++ (← flatten g xs)
   | .array xs => do return (← Vector.ofFnM fun i => flatten g (xs i)).toArray.flatten
 
 def countRange (g : Generator) {σ : Cde.Region} {t : Cde.Ty} (lo hi : Slot)
@@ -158,6 +160,7 @@ abbrev emitter (g : Generator) : Cde where
   borrow p := ⟨p.run⟩
   load {_ t _} _ p := ⟨do g.readAt t (← p.run)⟩
   store {_ t _} _ _ p x := ⟨g.writeValue t p.run x.run⟩
+  fieldAddr p f := ⟨do g.offset .ptr (← p.run) (.literal f.wordOffset.toUInt64.toNat)⟩
   elementAddr {_ t _ _} p i := ⟨do g.element t (← p.run) (← i.run)⟩
   unit := ⟨pure none⟩
   seq p q := ⟨do let _ ← p.run; q.run⟩
@@ -170,7 +173,7 @@ abbrev emitter (g : Generator) : Cde where
     let p ← g.alloc (nativeType t) 1
     g.store (nativeType t) p v
     (body ⟨pure p⟩).run⟩
-  newArray {_ t _ _} _ _ _ _ init body := ⟨do
+  newStorage {_ t _} _ _ _ init body := ⟨do
     let values ← g.flatten init
     let p ← g.alloc (leafType t) values.size
     g.initializeCells (leafType t) p values
@@ -218,6 +221,7 @@ extents separately, while pointers still refer to the full extent of their point
 private def bufferDimensions (flat : Bool) : Cde.Ty → List Cde.Dim
   | .array d t => if flat then bufferDimensions true t else d :: bufferDimensions false t
   | .ptr t _ => bufferDimensions false t
+  | .member _ t u => bufferDimensions flat t ++ bufferDimensions flat u
   | _ => []
 
 private def capacityCheck (g : Generator) (capacity : Slot) (dims : List Slot) : Build g.D Unit := do

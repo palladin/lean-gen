@@ -7,7 +7,7 @@ mutable array arguments, procedures, and PkCde is tracked in docs/PORTING.md.
 The Lean backend distinguishes size arithmetic from indices bounded by an array dimension.
 
 `σ` describes the local state available at a program point. Introducing a local of object type `t`
-extends its lexical region to `.local t σ`. Arrays, bounded indices and scoped
+extends its lexical region to `.local t σ`. Records, arrays, bounded indices and scoped
 pointers are object types. A scalar write requires a pointer to live storage.
 -/
 set_option autoImplicit false
@@ -130,6 +130,10 @@ structure Cde where
   elementAddr : {σ : Cde.Region} → {t : Cde.Ty} → {r : Cde.Region} → {n : Cde.Dim} →
     Exp σ (.ptr (.array n t) r) → Exp σ (.fin n) → Exp σ (.ptr t r)
 
+  /-- Project a field without copying it or changing its home region. -/
+  fieldAddr : {σ : Cde.Region} → {s t : Cde.Ty} → {r : Cde.Region} →
+    Exp σ (.ptr s r) → Cde.Field s t → Exp σ (.ptr t r)
+
   /-- The empty statement. -/
   unit : {σ : Cde.Region} → Stm σ .unit
   /-- Run the first statement, then run the second in its resulting state. -/
@@ -142,13 +146,11 @@ structure Cde where
   newRef : {σ : Cde.Region} → {t u : Cde.Ty} → [Cde.ByValue t] → [Cde.Live σ t] → [Cde.Live σ u] →
     Exp σ t →
     (Exp (.local t σ) (.ptr t (.local t σ)) → Stm (.local t σ) u) → Stm σ u
-  /-- Initialize a nonempty inline array and pass its address to the body.
-  The initializer determines the element type and extent. The array lives for the body. -/
-  newArray : {σ : Cde.Region} → {t u : Cde.Ty} → {n : Nat} → [NeZero n] →
-    [Cde.Live σ t] → [Cde.Live σ u] →
-    [Cde.IsBase t] → Cde.Initializer (Exp σ) (.array (.fixed n) t) →
-    (Exp (.local (.array (.fixed n) t) σ) (.ptr (.array (.fixed n) t) (.local (.array (.fixed n) t) σ)) →
-      Stm (.local (.array (.fixed n) t) σ) u) → Stm σ u
+  /-- Allocate a local cell from an initializer tree. The entire tree is evaluated
+  before the cell becomes accessible to the body. -/
+  newStorage : {σ : Cde.Region} → {t u : Cde.Ty} → [Cde.IsBase t] →
+    [Cde.Live σ t] → [Cde.Live σ u] → Cde.Initializer (Exp σ) t →
+    (Exp (.local t σ) (.ptr t (.local t σ)) → Stm (.local t σ) u) → Stm σ u
   /-- Use an outer expression under one more local. In state `(local, outer)` it reads `outer`. -/
   weaken : {σ : Cde.Region} → {τ t : Cde.Ty} → Exp σ t → Exp (.local τ σ) t
   /-- Evaluate both bounds on entry, then visit `lo ≤ i < hi` in increasing unit steps. -/
@@ -225,6 +227,10 @@ abbrev assign (C : Cde) [ByValue t] (x : Local C σ t) (v : C.Exp σ t) : C.Stm 
 abbrev addr (C : Cde) (x : Local C σ t) : C.Exp σ (.ptr t σ) :=
   @C.borrow σ t x.home x.path x.pointer
 
+/-- A field shares the allocation and lifetime of its parent place. -/
+abbrev field (C : Cde) (x : C.Local σ t) (f : Field t u) : C.Local σ u :=
+  ⟨x.home, x.path, C.fieldAddr x.pointer f⟩
+
 abbrev weakenLocal (C : Cde) {τ : Ty} (x : Local C σ t) : Local C (.local τ σ) t :=
   ⟨x.home, .under x.path, C.weaken x.pointer⟩
 
@@ -232,12 +238,29 @@ abbrev withLocal (C : Cde) [ByValue t] [Live σ t] [Live σ u] (initial : C.Exp 
     (body : Local C (.local t σ) t → C.Stm (.local t σ) u) : C.Stm σ u :=
   C.newRef initial fun p => body ⟨.local t σ, .here, p⟩
 
+/-- Initialize a nonempty inline array and bind its address for the duration of the body. -/
+abbrev newArray (C : Cde) {n : Nat} [NeZero n] [Live σ t] [Live σ u] [IsBase t]
+    (initial : Initializer (C.Exp σ) (.array (.fixed n) t))
+    (body : let cell := Ty.array (.fixed n) t
+            let inner := Region.local cell σ
+            C.Exp inner (.ptr cell inner) → C.Stm inner u) : C.Stm σ u :=
+  C.newStorage initial body
+
 /-- Introduce an initialized local array and bind its writable handle. -/
 def withArray (C : Cde) {n : Nat} [NeZero n] [Live σ t] [Live σ u] [IsBase t]
     (initial : Initializer (C.Exp σ) (.array (.fixed n) t))
     (body : C.MutArray (.local (.array (.fixed n) t) σ) (.fixed n) t →
       C.Stm (.local (.array (.fixed n) t) σ) u) : C.Stm σ u :=
   C.newArray initial fun p => body (.here p)
+
+/-- Bind a record as a writable place in its own region. -/
+abbrev withRecord (C : Cde) {name : String} {rest : Ty} [Live σ (.member name t rest)]
+    [Live σ u] [IsBase (.member name t rest)]
+    (initial : Initializer (C.Exp σ) (.member name t rest))
+    (body : let cell := Ty.member name t rest
+            let inner := Region.local cell σ
+            C.Local inner cell → C.Stm inner u) : C.Stm σ u :=
+  C.newStorage initial fun p => body (.here p)
 
 def arrayLen (C : Cde) {n} (_ : C.Exp σ (.array n t)) : C.Exp σ .index := C.dim n
 

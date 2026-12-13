@@ -48,7 +48,7 @@ theorem Expression.bound (h : R.exp σ t a b) : Expression R a b := by
   apply At.intro
   refine ⟨w, pre, fun _ _ => rfl, eq, safe, raw, held, ?_⟩
   cases t with
-  | array => exact Or.inl val
+  | array | member | recordEnd => exact Or.inl val
   | _ => exact val
 
 theorem Statement.unit :

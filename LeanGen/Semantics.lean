@@ -214,6 +214,24 @@ def evalInitializer {env : Cde.Dim.Env} {memory : Type} {u : Cde.Ty} (s : σ) :
     Cde.Initializer (ExpWith env memory σ) u → Except Fault (u.denoteWith (.ofEnv env memory))
   | @Cde.Initializer.value _ _ _ x => x s
   | .array elements => Vector.ofFnM fun i => evalInitializer s (elements i)
+  | @Cde.Initializer.last _ _ _ _ x => do return (← evalInitializer s x, ())
+  | @Cde.Initializer.cons _ _ _ _ _ _ _ x xs => do return (← evalInitializer s x, ← evalInitializer s xs)
+
+/-- Each projected update preserves the other component of the record. -/
+def firstLocation {β : Type} (p : Location σ (α × β)) : Location σ α where
+  get s := (p.get s).1
+  set x s := p.set (x, (p.get s).2) s
+  get_set x s := by simp [p.get_set]
+
+def restLocation {β : Type} (p : Location σ (α × β)) : Location σ β where
+  get s := (p.get s).2
+  set x s := p.set ((p.get s).1, x) s
+  get_set x s := by simp [p.get_set]
+
+def fieldLocation {types : Cde.Dim.Types} {s t : Cde.Ty} :
+    Cde.Field s t → Location σ (s.denoteWith types) → Location σ (t.denoteWith types)
+  | .here, p => firstLocation p
+  | .there f, p => fieldLocation f (restLocation p)
 
 /-- Selecting an array element yields a lens into the original vector. -/
 def elementLocation {n : Nat} (array : Location σ (Vector α n)) (i : Fin n) :
@@ -255,6 +273,7 @@ private abbrev evaluator (env : Cde.Dim.Env) (memory : Type)
   borrow {_ _ _} path p := fun s => do return path.location (types := .ofEnv env memory) (← p s)
   load {_ _ _} path p := fun s => do return (path.location (types := .ofEnv env memory) (← p s)).get s
   store {_ _ _} path _ := writeThrough (path.location (types := .ofEnv env memory))
+  fieldAddr p f := fun s => do return fieldLocation (types := .ofEnv env memory) f (← p s)
   elementAddr p i := fun s => do return elementLocation (← p s) (← i s)
   unit := fun s => pure ((), s)
   seq first second := fun s => do
@@ -269,7 +288,7 @@ private abbrev evaluator (env : Cde.Dim.Env) (memory : Type)
     let v ← initial s
     let (result, (_, outer)) ← body (fun _ => .ok Cde.Location.fst) (v, s)
     return (result, outer)
-  newArray {_ _ _ _} _ _ _ _ initial body := fun s => do
+  newStorage {_ _ _} _ _ _ initial body := fun s => do
     let v ← evalInitializer s initial
     let (result, (_, outer)) ← body (fun _ => .ok Cde.Location.fst) (v, s)
     return (result, outer)

@@ -21,7 +21,8 @@ private def bufferKernels (g : Native.Generator) : Array (Except String (Native.
 def compileModule (g : Native.Generator) : Except String (Native.Module g.D) := do
   let examples ← Strymonas.compileModule g
   let buffers ← (bufferKernels g).mapM id
-  return examples ++ buffers ++ (← g.compileModule (Procedures.procedures g.top))
+  let particles ← g.compileKernel "particle_moment" Memory.Kernel.particleMomentProc
+  return examples ++ buffers ++ particles ++ (← g.compileModule (Procedures.procedures g.top))
 
 def renderModule : IO String := do
   let target ← IO.ofExcept NativeTarget.host

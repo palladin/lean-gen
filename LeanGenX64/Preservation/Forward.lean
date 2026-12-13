@@ -207,9 +207,7 @@ theorem element (t : Cde.Ty) (base i : Slot) : Forward (X64Cde.element t base i)
 
 theorem readAt (t : Cde.Ty) (p : Slot) : Forward (X64Cde.read t p) := by
   unfold X64Cde.read Native.Generator.readAt
-  split
-  · exact pure _
-  · exact read ..
+  split <;> first | exact pure _ | exact read ..
 
 theorem write {a b : Build Slot} {t : Cde.Ty} (ha : Forward a) (hb : Forward b) :
     Forward (X64Cde.writeValue t a b) := by
@@ -251,6 +249,12 @@ theorem flatten {σ : Cde.Region} {t : Cde.Ty} {a b}
   | value v =>
     rw [X64Cde.flatten, Native.Generator.flatten]
     exact Forward.bind v (fun _ => pure _)
+  | last _ ih =>
+    rw [X64Cde.flatten, Native.Generator.flatten]
+    exact ih
+  | cons _ _ ih jh =>
+    rw [X64Cde.flatten, Native.Generator.flatten]
+    exact ih.bind fun _ => jh.bind fun _ => pure _
   | array _ ih =>
     rw [X64Cde.flatten, Native.Generator.flatten]
     exact Forward.bind (ofFn ih) (fun _ => pure _)
@@ -326,13 +330,14 @@ theorem laws : (stable env).Laws := by
            borrow := ?_
            load := ?_
            store := ?_
+           fieldAddr := ?_
            elementAddr := ?_
            unit := ?_
            seq := ?_
            if_ := ?_
            letL := ?_
            newRef := ?_
-           newArray := ?_
+           newStorage := ?_
            weaken := ?_
            for_ := ?_
            while_ := ?_

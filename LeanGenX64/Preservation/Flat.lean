@@ -67,6 +67,75 @@ theorem Flat.value [v : Cde.ByValue t] {i : Slot} {raw : UInt64}
     rw [stored_value]
     exact ⟨_,rep,by simpa only [Fin.val_zero,Nat.zero_mul,Nat.add_zero,(byValue_layout (t := t) (env := env)).2] using atCell⟩
 
+private theorem take_bytes {n m : Nat} (le : n ≤ m) (v : Int) :
+    (Int.toBytes m v).take n = Int.toBytes n v := by
+  induction n generalizing m v with
+  | zero => rfl
+  | succ n ih =>
+    cases m with
+    | zero => omega
+    | succ m => simp [Int.toBytes, ih (Nat.le_of_succ_le_succ le)]
+
+/-- A narrow field reads the low bytes of the word written by the initializer. -/
+theorem Encoded.narrow {v : UInt64} (h : Encoded w off 8 v) (le : n ≤ 8) :
+    Encoded w off n v := by
+  unfold Encoded localBytes at *
+  rw [storeValue_bytes] at h ⊢
+  have eq := congrArg (List.take n) h
+  simpa only [List.take_take, Nat.min_eq_left le, Nat.min_eq_right le, take_bytes le] using eq
+
+theorem Flat.inline (h : Flat env g s w t x vs) (a : Cde.FieldType t)
+    (copied : ∀ i : Fin vs.size, ∃ raw, Holds g.c w vs[i] raw ∧
+      Encoded w' (off + i.val * 8) 8 raw) : Stored env g w' t x off := by
+  apply h.storage
+  intro i
+  obtain ⟨v, read, enc⟩ := copied i
+  refine ⟨v,read,?_⟩
+  have size := h.length.trans (inline_count env a)
+  cases a with
+  | member | recordEnd => exact enc
+  | value v =>
+    have one : t.recordWords = 1 := by cases v <;> rfl
+    have bound : i.val < 1 := Nat.lt_of_lt_of_eq i.isLt (size.trans one)
+    rw [show i.val = 0 by omega, Nat.zero_mul, Nat.add_zero] at enc ⊢
+    exact enc.narrow (Native.NativeType.bytes_le_word _)
+
+theorem Flat.last {name : String} [a : Cde.FieldType t] (h : Flat env g s w t x vs) :
+    Flat env g s w (.member name t .recordEnd) (x, ()) vs := by
+  refine ⟨h.length.trans (inline_count env a), h.ready, ?_⟩
+  intro w' off copied
+  exact ⟨h.inline a copied, trivial⟩
+
+theorem Flat.cons {name next : String} {head rest : Ty} {ys : Array Slot}
+    {y : (Ty.member next head rest).denoteIn env} [a : Cde.FieldType t]
+    (l : Flat env g s w t x vs) (r : Flat env g s w (.member next head rest) y ys) :
+    Flat env g s w (.member name t (.member next head rest)) (x, y) (vs ++ ys) := by
+  have size := l.length.trans (inline_count env a)
+  refine ⟨by rw [Array.size_append, size, r.length]; rfl, ?_, ?_⟩
+  · intro j
+    have lt : j.val < vs.size + ys.size := Nat.lt_of_lt_of_eq j.isLt (Array.size_append ..)
+    simp only [Fin.getElem_fin]
+    by_cases small : j.val < vs.size
+    · rw [Array.getElem_append_left small]
+      exact l.ready ⟨_,small⟩
+    · rw [Array.getElem_append_right (by omega)]
+      exact r.ready ⟨j.val - vs.size,by omega⟩
+  · intro w' off copied
+    constructor
+    · apply l.inline a
+      intro i
+      obtain ⟨v,read,enc⟩ := copied ⟨i.val,by rw [Array.size_append]; omega⟩
+      exact ⟨v, by simpa only [Fin.getElem_fin, Array.getElem_append_left i.isLt] using read, enc⟩
+    · apply r.storage
+      intro i
+      obtain ⟨v,read,enc⟩ := copied ⟨vs.size+i.val,by rw [Array.size_append]; omega⟩
+      simp only [Fin.getElem_fin, Array.getElem_append_right (Nat.le_add_right ..),
+        Nat.add_sub_cancel_left] at read
+      refine ⟨v, read, ?_⟩
+      change Encoded w' (off + (vs.size + i.val) * 8) 8 v at enc
+      rw [size, Nat.add_mul, ← Nat.add_assoc] at enc
+      exact enc
+
 theorem flattenRows {rows : Nat}
     (xs : Vector (t.denoteIn env) rows) (vs : Vector (Array Slot) rows)
     (each : ∀ i : Fin rows, Flat env g s w t xs[i] vs[i]) :

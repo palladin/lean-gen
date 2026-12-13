@@ -279,6 +279,15 @@ example : ∃ fs, AArch64Cde.compileKernel "mixed" mixed = .ok fs ∧
     final.regs.X0 == (4.5 : Float).toBits
   ).toOption == some true
 
+-- Exercise the nested field alias in both Kraken runners on every host.
+#guard (do
+  let fs ← AArch64Cde.compileKernel "particle_moment" Examples.Memory.Kernel.particleMomentProc
+  let mass : Float32 := 1.5
+  let start := machine { X0 := 3, X1 := 4, X2 := mass.toBits.toUInt64 }
+  let final ← fs.execute "particle_moment" start 1000
+  return Float32.ofBits final.regs.X0.toUInt32 == Examples.Memory.Spec.particleMoment 3 4 mass
+  ).toOption == some true
+
 private def narrow (C : CdeTop) : C.Module (CdeTop.Ref C [.base .i8] .u16) := do
   let widen ← C.define "widen" <| C.argBase "x" fun x => C.procBody (C.ret (C.cast .u16 x))
   C.define "forward" <| C.argBase "x" fun x => C.procBody (C.ret (widen x))
@@ -337,6 +346,10 @@ private def checkX64Model : IO Unit := do
   checkX64 #[f] {
     entry := "double_bytes", args := #[3, X64.bufferBase + 1], bytes := #[17, 128, 255, 7, 42]
   } (.returned 3 #[17, 0, 254, 14, 42])
+  let moment ← IO.ofExcept (X64Cde.compileKernel "particle_moment" Examples.Memory.Kernel.particleMomentProc)
+  let mass : Float32 := 1.5
+  checkX64 moment { entry := "particle_moment", args := #[3, 4, mass.toBits.toUInt64] }
+    (.returned (Examples.Memory.Spec.particleMoment 3 4 mass).toBits.toUInt64 #[])
   let fp ← IO.ofExcept (X64Cde.compileKernel "mixed" mixed)
   checkX64 fp { entry := "mixed", args := #[(1.5 : Float).toBits] }
     (.returned (mixedSpec 1.5).toBits #[])

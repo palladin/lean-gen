@@ -18,11 +18,6 @@ variable {st : σ.denoteIn env} {w' : Words} {off n : Nat} {x : t.denoteIn env}
 
 variable {p : Slot} {raw : UInt64} {r : Region}
 
-theorem byValue_or_array (base : Cde.IsBase t) : Cde.ByValue t ∨ ∃ n l, t = .array n l := by
-  cases base with
-  | array => exact .inr ⟨_,_,rfl⟩
-  | _ => exact .inl inferInstance
-
 theorem read_value [h : Cde.ByValue t] (p : Slot) :
     AArch64Cde.read t p = Build.read (nativeType t) p := by cases h <;> rfl
 
@@ -33,7 +28,7 @@ theorem Resident.contents (res : Resident env g w (.array dim t) xs off) :
 theorem Resident.read (ctx : Scope g R s) (res : Resident env g w t x off)
     (ptr : Operand g s w p (g.c.address off)) :
     Evaluates g R s w st t (AArch64Cde.read t p) (.ok x) := by
-  rcases byValue_or_array res.base with val | ⟨n,l,rfl⟩
+  by_cases val : Cde.ByValue t
   · rw [read_value]
     obtain ⟨bits, rep, enc⟩ := stored_value.mp res.stored
     have width := leaf_width res.base
@@ -51,18 +46,28 @@ theorem Resident.read (ctx : Scope g R s) (res : Resident env g w t x off)
     rw [(range_access fits pos (width.fit align) hm).1]
     unfold localBytes
     rw [k _ (ctx.allocated owned), show ((w (off/8)).toBytes.drop (off%8)).take _ = _ from enc]
-  · constructor
+  · have aggregate : AArch64Cde.read t p = pure p := by
+      cases res.base with
+      | array | member | recordEnd => rfl
+      | _ => exact (val inferInstance).elim
+    rw [aggregate]
+    constructor
     intro a z out w1 e k scope run pl d pre
     have eq : (.ok (p,a) : Except String (Slot × BuildState)) = .ok (out,z) := run
     cases eq
     obtain ⟨early,safe,held⟩ := ptr.keep e k
-    exact Observes.pure (At.intro ⟨w1,pre,.refl _ _,early,safe,_,held,(res.kept ctx k).contents⟩)
+    refine Observes.pure (At.intro ⟨w1,pre,.refl _ _,early,safe,_,held,?_⟩)
+    cases res.base with
+    | array => exact (res.kept ctx k).contents
+    | member => exact .inr ⟨off, rfl, (res.kept ctx k).stored⟩
+    | recordEnd => exact .inr ⟨off, rfl⟩
+    | _ => exact (val inferInstance).elim
 
 theorem Raw.lvalue {loc : Cde.Location (r.denoteIn env) (t.denoteIn env)}
     (path : Cde.Suffix r σ) (rep : Raw env g (.ptr t r) loc raw) :
     ∃ p : LocationPath env σ t, path.location (types := .ofEnv env) loc = p.location ∧
       let a := p.address g.slots
-      raw = g.c.address a.allocation + (a.index * (leafType t).bytes).toUInt64 := by
+      raw = g.c.address a.allocation + a.displacement.toUInt64 := by
   obtain ⟨_, _, p, rfl, addr⟩ := rep
   refine ⟨p.lift path, (p.lift_location path).symm, ?_⟩
   rw [LocationPath.lift_address]

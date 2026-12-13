@@ -34,7 +34,7 @@ theorem LocationPath.agree {a b : Nat → Nat} (p : LocationPath env σ t)
   induction p with
   | here => rw [address,address,same _ (Nat.lt_succ_self _)]
   | outer _ ih => exact ih fun i lt => same i (Nat.lt_succ_of_lt lt)
-  | element _ _ ih => rw [address,address,ih same]
+  | first _ ih | rest _ ih | element _ _ ih => rw [address,address,ih same]
 
 theorem World.earlier (lt : n < g.level) (off len : Nat) : (g.enter off len).slots n = g.slots n :=
   ite_eq_right (Nat.ne_of_lt lt)
@@ -84,12 +84,16 @@ theorem Stored.enter {pos : Nat} (h : Stored env g w t x pos) (base : Cde.IsBase
     Stored env (g.enter off n) w t x pos := by
   induction base generalizing pos with
   | array _ ih => rw [Stored]; exact fun i => ih (h i)
+  | recordEnd => trivial
+  | member => rename_i a b; exact ⟨a h.1, b h.2⟩
   | _ => obtain ⟨v,rep,enc⟩ := h; exact ⟨v,rep.enter,enc⟩
 
 theorem Stored.leave {pos : Nat} (h : Stored env (g.enter off n) w t x pos)
     (live : Cde.Live σ t) (level : depth σ ≤ g.level) : Stored env g w t x pos := by
   induction live generalizing pos with
   | array _ ih => rw [Stored]; exact fun i => ih (h i)
+  | recordEnd => trivial
+  | member => rename_i a b; exact ⟨a h.1, b h.2⟩
   | ptr path _ =>
     obtain ⟨v,rep,enc⟩ := h
     exact ⟨v,rep.leave (Nat.le_trans (suffix_depth path) level),enc⟩

@@ -168,6 +168,9 @@ theorem fundamental {q : Form} {a b} (d : Derives R q a b) :
     intro S h
     exact ⟨.store (a h).1 (b h).1,
       Statement.store (a h).1 (b h).1 (a h).2 (b h).2⟩
+  | fieldAddr f _ a =>
+    intro S h
+    exact ⟨.fieldAddr f (a h).1, Expression.fieldAddr f (a h).1 (a h).2⟩
   | elementAddr _ _ a b =>
     intro S h
     exact ⟨.elementAddr (a h).1 (b h).1,
@@ -215,13 +218,19 @@ theorem fundamental {q : Form} {a b} (d : Derives R q a b) :
     intro S h
     exact ⟨.initValue (a h).1,
       Initializer.value (a h).1 (a h).2⟩
+  | initLast _ a =>
+    intro S h
+    exact ⟨.initLast (a h).1, Initializer.last (a h).2⟩
+  | initCons _ _ a b =>
+    intro S h
+    exact ⟨.initCons (a h).1 (b h).1, Initializer.cons (a h).2 (b h).2⟩
   | initArray _ each =>
     intro S h
     exact ⟨.initArray (fun i => (each i h).1), Initializer.array (fun i => (each i h).2)⟩
-  | newArray _ _ a body =>
+  | newStorage _ _ a body =>
     intro S h
-    exact ⟨.newArray (a h).1 (fun {_ _} => (body (under h)).1),
-      Statement.newArray (fun {_ _} => (body (under h)).1) (a h).2 (fun {_ _} => (body (under h)).2)⟩
+    exact ⟨.newStorage (a h).1 (fun {_ _} => (body (under h)).1),
+      Statement.newStorage (fun {_ _} => (body (under h)).1) (a h).2 (fun {_ _} => (body (under h)).2)⟩
   | procBody _ a =>
     intro S h
     exact procedure_case (.procBody (a h).1)

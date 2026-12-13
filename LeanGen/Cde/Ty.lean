@@ -60,6 +60,9 @@ mutual
     /-- An element position strictly below its array dimension. -/
     | fin (bound : Dim)
     | array (length : Dim) (element : Ty)
+    /-- The end of a record's field list. -/
+    | recordEnd
+    | member (name : String) (field rest : Ty)
     deriving DecidableEq
 
   /-- The object locals available when taking an address. Regions erase on emission. -/
@@ -81,6 +84,8 @@ mutual
     | .fin n => types.Index n
     | .ptr t r => Location (r.denoteWith types) (t.denoteWith types)
     | .array n t => types.Buffer n (t.denoteWith types)
+    | .recordEnd => Unit
+    | .member _ t rest => t.denoteWith types × rest.denoteWith types
 
   abbrev Region.denoteWith (types : Dim.Types) : Region → Type
     | .root => types.Memory
@@ -101,6 +106,7 @@ storage requirement to the rest of the arguments. -/
 abbrev inputScope (t : Ty) (outer : Region := .closed) : Region := match t with
   | .ptr _ r => r
   | .array _ element => inputScope element outer
+  | .member _ t u => inputScope t (inputScope u outer)
   | _ => outer
 
 @[match_pattern] abbrev u8 := scalar .u8
@@ -114,27 +120,22 @@ abbrev inputScope (t : Ty) (outer : Region := .closed) : Region := match t with
 @[match_pattern] abbrev f32 := scalar .f32
 @[match_pattern] abbrev f64 := scalar .f64
 
+/-- Named fields in declaration order. Names are part of the object type. -/
+abbrev record : List (String × Ty) → Ty
+  | [] => .recordEnd
+  | (name, t) :: fields => .member name t (record fields)
+
 end Ty
 
-/-- Object types that can occupy storage. Arrays and pointers require admissible elements.
-`Ty.unit` is reserved for statement results. -/
-class inductive IsBase : Ty → Prop
-  | scalar (k : Scalar) : IsBase (.scalar k)
-  | index : IsBase .index
-  | bool : IsBase .bool
-  | fin (n : Dim) : IsBase (.fin n)
-  | ptr {t : Ty} {r : Region} : IsBase t → IsBase (.ptr t r)
-  | array {n : Dim} {t : Ty} : IsBase t → IsBase (.array n t)
+/-- A typed projection. A proof of membership determines both the name and the type. -/
+inductive Field : Ty → Ty → Type
+  | here {name t rest} : Field (.member name t rest) t
+  | there {name t rest u} : Field rest u → Field (.member name t rest) u
 
-attribute [instance] IsBase.scalar IsBase.index IsBase.bool IsBase.fin
-instance {t : Ty} {r : Region} [h : IsBase t] : IsBase (.ptr t r) := .ptr h
-instance {n : Dim} {t : Ty} [h : IsBase t] : IsBase (.array n t) := .array h
-
-theorem IsBase.pointee {t : Ty} {r : Region} : IsBase (.ptr t r) → IsBase t
-  | .ptr h => h
-
-theorem IsBase.element {n : Dim} {t : Ty} : IsBase (.array n t) → IsBase t
-  | .array h => h
+/-- Declaration order, independent of the target layout. -/
+def Field.index {s t : Ty} : Field s t → Nat
+  | .here => 0
+  | .there f => f.index + 1
 
 /-- Scalar and pointer values admit whole-value reads and writes. -/
 class inductive ByValue : Ty → Prop
@@ -145,6 +146,40 @@ class inductive ByValue : Ty → Prop
   | ptr {t : Ty} {r : Region} : ByValue (.ptr t r)
 
 attribute [instance] ByValue.scalar ByValue.index ByValue.bool ByValue.ptr ByValue.fin
+
+/-- A field holds a by-value cell or a nested record. Arrays may contain records. -/
+class inductive FieldType : Ty → Prop
+  | value {t : Ty} : ByValue t → FieldType t
+  | recordEnd : FieldType .recordEnd
+  | member {name t u} : FieldType (.member name t u)
+
+attribute [instance] FieldType.member FieldType.recordEnd
+instance {t : Ty} [h : ByValue t] : FieldType t := .value h
+
+/-- Object types that can occupy storage. Arrays and pointers require admissible elements.
+`Ty.unit` is reserved for statement results. -/
+class inductive IsBase : Ty → Prop
+  | scalar (k : Scalar) : IsBase (.scalar k)
+  | index : IsBase .index
+  | bool : IsBase .bool
+  | fin (n : Dim) : IsBase (.fin n)
+  | ptr {t : Ty} {r : Region} : IsBase t → IsBase (.ptr t r)
+  | array {n : Dim} {t : Ty} : IsBase t → IsBase (.array n t)
+  | recordEnd : IsBase .recordEnd
+  | member {name t u} : FieldType t → FieldType u → IsBase t → IsBase u → IsBase (.member name t u)
+
+instance {name : String} {t u : Ty} [a : FieldType t] [b : FieldType u] [c : IsBase t] [d : IsBase u] :
+    IsBase (.member name t u) := .member a b c d
+
+attribute [instance] IsBase.recordEnd IsBase.scalar IsBase.index IsBase.bool IsBase.fin
+instance {t : Ty} {r : Region} [h : IsBase t] : IsBase (.ptr t r) := .ptr h
+instance {n : Dim} {t : Ty} [h : IsBase t] : IsBase (.array n t) := .array h
+
+theorem IsBase.pointee {t : Ty} {r : Region} : IsBase (.ptr t r) → IsBase t
+  | .ptr h => h
+
+theorem IsBase.element {n : Dim} {t : Ty} : IsBase (.array n t) → IsBase t
+  | .array h => h
 
 /-- A structural path from the current scope to an enclosing storage region. -/
 class inductive Suffix (home : Region) : Region → Type
@@ -172,8 +207,13 @@ class inductive Live (σ : Region) : Ty → Prop
   | unit : Live σ .unit
   | ptr {t : Ty} {r : Region} (p : Suffix r σ) (h : Live σ t) : Live σ (.ptr t r)
   | array {n} {t : Ty} (h : Live σ t) : Live σ (.array n t)
+  | recordEnd : Live σ .recordEnd
+  | member {name t u} : Live σ t → Live σ u → Live σ (.member name t u)
 
-attribute [instance] Live.scalar Live.index Live.fin Live.bool Live.unit
+instance {σ : Region} {name : String} {t u : Ty} [a : Live σ t] [b : Live σ u] :
+    Live σ (.member name t u) := .member a b
+
+attribute [instance] Live.recordEnd Live.scalar Live.index Live.fin Live.bool Live.unit
 instance {σ r : Region} {t : Ty} [p : Suffix r σ] [h : Live σ t] : Live σ (.ptr t r) := .ptr p h
 instance {σ : Region} {t : Ty} {n} [h : Live σ t] : Live σ (.array n t) := .array h
 
@@ -182,11 +222,18 @@ theorem Live.weaken {σ : Region} {cell t : Ty} [h : Live σ t] : Live (.local c
   | scalar | index | fin | bool | unit => constructor
   | ptr p _ ih => exact .ptr (.under p) ih
   | array _ ih => exact .array ih
+  | recordEnd => exact .recordEnd
+  | member _ _ a b => exact .member a b
 
 /-- An initializer tree for local storage. Every inline array dimension has a positive fixed extent. -/
 inductive Initializer (Exp : Ty → Type) : Ty → Type
   | value {t : Ty} [ByValue t] (x : Exp t) : Initializer Exp t
   | array {t : Ty} {n : Nat} (elements : Fin (n + 1) → Initializer Exp t) :
       Initializer Exp (.array (.fixed (n + 1)) t)
+  | last {name : String} {t : Ty} [FieldType t] (x : Initializer Exp t) :
+      Initializer Exp (.member name t .recordEnd)
+  | cons {name next : String} {t u rest : Ty} [FieldType t] (x : Initializer Exp t)
+      (xs : Initializer Exp (.member next u rest)) :
+      Initializer Exp (.member name t (.member next u rest))
 
 end LeanGen.Cde

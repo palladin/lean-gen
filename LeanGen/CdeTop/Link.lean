@@ -125,10 +125,12 @@ private def sizes {E : Cde.Ty → Type} (ops : Cde.SizeOps E) : Cde.SizeOps (fun
     ofByte := unary (.op "ofByte") ops.ofByte
     toUInt64 := unary (.op "toUInt64") ops.toUInt64 }
 
-/-- Record the leaves of an initializer in array order. -/
+/-- Record initializer leaves in declaration order and arrays in row-major order. -/
 def initializer {E : Cde.Ty → Type} {t : Cde.Ty} :
     Cde.Initializer (fun u => Recorded (E u)) t → Recorded (Cde.Initializer E t)
   | @Cde.Initializer.value _ _ h x => unary (.op "value") (@Cde.Initializer.value _ _ h) x
+  | @Cde.Initializer.last _ _ _ h x => unary (.op "last") (@Cde.Initializer.last _ _ _ h) (initializer x)
+  | @Cde.Initializer.cons _ _ _ _ _ _ h x xs => binary (.op "cons") (@Cde.Initializer.cons _ _ _ _ _ _ h) (initializer x) (initializer xs)
   | .array xs =>
     let items := Vector.ofFn fun i => initializer (xs i)
     ⟨fun s => items.foldl (fun tree e => tree.app (e.describe s)) (.op "array"),
@@ -162,6 +164,8 @@ abbrev backend (C : Cde) (vars : Variables C) : Cde where
   borrow p := unary (.op "borrow") C.borrow p
   load p := unary (.op "load") C.load p
   store p x := binary (.op "store") C.store p x
+  fieldAddr {_ t _ _} p f :=
+    unary (.app (.app (.op "fieldAddr") (.ty t)) (.number f.index)) (fun ptr => C.fieldAddr ptr f) p
   elementAddr p i := binary (.op "elementAddr") C.elementAddr p i
   unit := atom (.op "unit") C.unit
   seq := binary (.op "seq") C.seq
@@ -172,11 +176,11 @@ abbrev backend (C : Cde) (vars : Variables C) : Cde where
   newRef x body := ⟨fun s => ((.op "newRef" : Term).app (x.describe s)).app
       ((body (atom (.var s.level) (vars.address (x.lower s)))).describe s.next),
     fun s => C.newRef (x.lower s) fun v => (body (atom (.var s.level) v)).lower s.next⟩
-  newArray xs body :=
+  newStorage {_ t _} _ _ _ xs body :=
     let init := initializer xs
-    ⟨fun s => ((.op "newArray" : Term).app (init.describe s)).app
+    ⟨fun s => ((.app (.op "newStorage") (.ty t) : Term).app (init.describe s)).app
         ((body (atom (.var s.level) vars.input)).describe s.next),
-     fun s => C.newArray (init.lower s) fun v => (body (atom (.var s.level) v)).lower s.next⟩
+     fun s => C.newStorage (init.lower s) fun v => (body (atom (.var s.level) v)).lower s.next⟩
   weaken x := unary (.op "weaken") C.weaken x
   for_ lo hi body := ⟨fun s => (((.op "for" : Term).app (lo.describe s)).app (hi.describe s)).app
       ((body (atom (.var s.level) vars.input)).describe s.next),

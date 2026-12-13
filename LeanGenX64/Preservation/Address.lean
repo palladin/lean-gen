@@ -113,8 +113,54 @@ theorem Raw.element {p : Cde.Location (r.denoteIn env) ((Ty.array n t).denoteIn 
   obtain ⟨base, lev, parent, rfl, read⟩ := h
   refine ⟨base.element, lev, .element parent i, rfl, ?_⟩
   intro slots eq
-  simp only [read slots eq, leafType, LocationPath.address, extent, Nat.add_mul, Nat.mul_assoc,
-    Nat.toUInt64, UInt64.ofNat_add, UInt64.add_assoc]
+  simp only [read slots eq, LocationPath.address, Nat.toUInt64, UInt64.ofNat_add, UInt64.add_assoc]
+
+theorem Raw.field {s : Ty} {p : Cde.Location (r.denoteIn env) (s.denoteIn env)}
+    (h : Raw env g (.ptr s r) p addr) (f : Cde.Field s t) :
+    Raw env g (.ptr t r) (Semantics.fieldLocation (types := .ofEnv env) f p)
+      (addr + (f.wordOffset * 8).toUInt64) := by
+  induction f generalizing addr with
+  | here =>
+    obtain ⟨base, lev, parent, rfl, read⟩ := h
+    cases base with
+    | member _ _ a _ =>
+      refine ⟨a, lev, .first parent, rfl, ?_⟩
+      intro slots eq
+      rw [read slots eq, Cde.Field.wordOffset, Nat.zero_mul, show Nat.toUInt64 0 = 0 by rfl, UInt64.add_zero]
+      rfl
+  | @there name head rest u f ih =>
+    obtain ⟨base, lev, parent, rfl, read⟩ := h
+    cases base with
+    | member _ _ _ b =>
+      rw [Cde.Field.wordOffset, Nat.add_mul, Nat.toUInt64, UInt64.ofNat_add, ← UInt64.add_assoc]
+      apply ih (p := Semantics.restLocation parent.location)
+      refine ⟨b, lev, .rest parent, rfl, ?_⟩
+      intro slots eq
+      simp only [read slots eq, LocationPath.address, Nat.toUInt64, UInt64.ofNat_add, UInt64.add_assoc]
+
+theorem Expression.fieldAddr {src : Ty} (f : Cde.Field src t)
+    {a : (Semantics.kernelOperations env).Exp σ (.ptr src r)}
+    {b : kernelOperations.Exp σ (.ptr src r)}
+    (da : Derives R (.exp σ (.ptr src r)) a b) (e : Expression R a b) :
+    Expression R ((Semantics.kernelOperations env).fieldAddr a f) (kernelOperations.fieldAddr b f) := by
+  let i : Slot := .literal f.wordOffset.toUInt64.toNat
+  refine Expression.of_eval (act := do Build.offset .ptr (← expressionAction b) i) rfl ?_
+  intro g s w st ctx lev
+  change Evaluates g R s w st (.ptr t r) _
+    (do return Semantics.fieldLocation (types := .ofEnv env) f (← a st))
+  refine (e.eval lev).bind (ctx.expr da) (fun _ => Forward.offset ..) ?_
+  intro u w1 j raw p h k ptr val
+  refine Evaluates.make (val.field f) ?_
+  intro z w2 d l scope out q
+  have idx : Holds g.c w2 i f.wordOffset.toUInt64 := by
+    have := Holds.lit (c := g.c) (w := w2) f.wordOffset.toUInt64.toNat_lt_size
+    rwa [Nat.toUInt64, UInt64.ofNat_toNat] at this
+  have same : (f.wordOffset * 8).toUInt64 =
+      (f.wordOffset.toUInt64.toNat * Native.NativeType.ptr.bytes).toUInt64 := by
+    simp only [Nat.toUInt64, UInt64.ofNat_mul, UInt64.ofNat_toNat]
+    rfl
+  rw [same]
+  exact produces_offset scope (ptr.keep d l).2.2 idx (by unfold Width; decide)
 
 theorem Expression.borrow {path : Cde.Suffix r σ}
     {a : (Semantics.kernelOperations env).Exp σ (.ptr t r)}

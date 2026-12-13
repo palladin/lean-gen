@@ -7,6 +7,16 @@ set_option autoImplicit false
 
 namespace LeanGen.Examples.Memory
 
+theorem pointNorm_correct (x y : UInt32) :
+    Semantics.execute (Kernel.pointNorm Semantics.backend (fun _ => .ok x) (fun _ => .ok y)) =
+      .ok (Spec.pointNorm x y) := rfl
+
+theorem particleMoment_correct (args : UInt32 × UInt32 × Float32) :
+    Semantics.evalKernel Kernel.particleMomentProc args =
+      .ok (Spec.particleMoment args.1 args.2.1 args.2.2) := by
+  rcases args with ⟨x, y, mass⟩
+  rfl
+
 private theorem square_loop {n : Nat} (xs : Vector UInt32 n)
     (step : Nat → Vector UInt32 n × Unit → Except Semantics.Fault (Unit × (Vector UInt32 n × Unit)))
     (update : ∀ i (hi : i < n) (ys : Vector UInt32 n),
@@ -68,7 +78,7 @@ theorem inlineAt_correct (matrix : Vector (Vector UInt64 3) 2) (i : Fin 2) (j : 
   have ofFn_ok {α : Type} {n : Nat} (f : Fin n → α) :
       Vector.ofFnM (fun k => Except.ok (ε := Semantics.Fault) (f k)) = .ok (Vector.ofFn f) :=
     Vector.ofFnM_pure
-  simp [Kernel.inlineAt, Semantics.execute, Semantics.evalInitializer, ofFn_ok,
+  simp [Kernel.inlineAt, Cde.newArray, Semantics.execute, Semantics.evalInitializer, ofFn_ok,
     Kernel.matrixAt, Spec.matrixAt]
   rfl
 

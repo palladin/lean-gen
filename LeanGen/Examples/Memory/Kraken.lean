@@ -1,8 +1,9 @@
+import LeanGen.Kraken.KernelPreservation
 import LeanGen.Kraken.Mutable
 import LeanGen.Kraken.Counted
 import LeanGen.Examples.Memory.Correctness
 
-/-! Agreement of the generated in-place map with its direct interpretation. -/
+/-! Machine-level correctness of the record and in-place array examples. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 8192
@@ -13,6 +14,19 @@ open LeanGen.AArch64
 open Kraken (WellFormedLayout)
 open Std.ExtHashMap
 open LeanGen.AArch64.scratch
+
+/-- The nested field update and its alias have the same result as the ordinary Lean function. -/
+theorem particleMoment_machine_spec :
+    ∃ fs, AArch64Cde.compileKernel "particle_moment" Kernel.particleMomentProc = .ok fs ∧
+      Preservation.Agrees (ps := [.base .u32, .base .u32, .base .f32]) (k := .f32)
+        "particle_moment" fs (fun args => .ok (Spec.particleMoment args.1 args.2.1 args.2.2)) := by
+  have success : (AArch64Cde.compileKernel "particle_moment" Kernel.particleMomentProc).isOk := by
+    rfl'
+  cases h : AArch64Cde.compileKernel "particle_moment" Kernel.particleMomentProc with
+  | error msg => rw [h] at success; contradiction
+  | ok fs =>
+    exact ⟨fs, rfl, compileKernel_spec Kernel.particleMomentProc
+      (fun args => Spec.particleMoment args.1 args.2.1 args.2.2) h particleMoment_correct⟩
 
 /-- Reify the actual compiler output so that instruction selection and label
 positions in the proof are checked independently by the Lean kernel. -/

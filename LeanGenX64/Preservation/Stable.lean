@@ -19,6 +19,15 @@ theorem extent_array (env : Dim.Env) (n : Dim) (t : Ty) :
     extent env (.array n t) = n.eval env * extent env t := by
   simp only [extent, cellCount, leafType, Nat.mul_assoc]
 
+theorem inline_extent (env : Dim.Env) (h : Cde.FieldType t) :
+    extent env t ≤ t.recordWords * 8 := by
+  rw [extent, inline_count env h]
+  exact Nat.mul_le_mul_left _ (Native.NativeType.bytes_le_word _)
+
+theorem extent_member (env : Dim.Env) (name : String) (t u : Ty) :
+    extent env (.member name t u) = t.recordWords * 8 + u.recordWords * 8 :=
+  Nat.add_mul ..
+
 theorem Stored.stable {x : t.denoteIn env} {off : Nat}
     (val : Stored env g w t x off) (base : Cde.IsBase t)
     (keep : ∀ i, i < extent env t → w' ((off+i)/8) = w ((off+i)/8)) :
@@ -35,6 +44,15 @@ theorem Stored.stable {x : t.denoteIn env} {off : Nat}
     have := Nat.mul_le_mul_right (extent env t) i.isLt
     rw [Nat.succ_mul] at this
     omega
+  | recordEnd => trivial
+  | member a b _ _ ih jh =>
+    rw [extent_member] at keep
+    have := inline_extent env a
+    have := inline_extent env b
+    refine ⟨ih val.1 (fun i lt => keep i (by omega)), jh val.2 ?_⟩
+    intro i lt
+    rw [Nat.add_assoc]
+    exact keep _ (by omega)
   | scalar k =>
     have pos : 0 < extent env (.scalar k) := by
       cases k with

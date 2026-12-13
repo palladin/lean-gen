@@ -104,7 +104,7 @@ theorem save_exec {out : Slot} {x : XReg}
 theorem Raw.contents {x : t.denoteIn env} {raw : UInt64} (h : Raw env g t x raw) :
     Contents env g w t x raw := by
   cases t with
-  | array => exact Or.inl h
+  | array | member | recordEnd => exact Or.inl h
   | _ => exact h
 
 theorem Contents.raw [h : Cde.ByValue t] {x : t.denoteIn env} {raw : UInt64}

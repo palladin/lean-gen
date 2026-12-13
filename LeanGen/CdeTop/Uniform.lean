@@ -50,6 +50,8 @@ private theorem initializer_congr {A B : Cde} {va : Variables A} {vb : Variables
     SameDescription (initializer a) (initializer b) := by
   induction h with
   | value hx => exact one _ hx
+  | last _ ih => exact one _ ih
+  | cons _ _ ih jh => exact two _ ih jh
   | array h ih =>
     intro s
     rw [initializer_array, initializer_array]
@@ -88,6 +90,7 @@ private theorem descriptions_laws {A B : Cde} (va : Variables A) (vb : Variables
   borrow := by recorded_op
   load := by recorded_op
   store := by recorded_op
+  fieldAddr := by recorded_op
   elementAddr := by recorded_op
   unit := by recorded_op
   seq := by recorded_op
@@ -100,8 +103,8 @@ private theorem descriptions_laws {A B : Cde} (va : Variables A) (vb : Variables
     dsimp only
     intro a b h f g j s
     exact app_eq (one _ h s) (j (fun _ => rfl) s.next)
-  newArray := by
-    intro σ t u n pos base lt lu
+  newStorage := by
+    intro σ t u base lt lu
     dsimp only
     intro a b h f g j s
     exact app_eq (one _ (initializer_congr h) s) (j (fun _ => rfl) s.next)

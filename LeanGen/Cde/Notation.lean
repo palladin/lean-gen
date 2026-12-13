@@ -1,7 +1,7 @@
 import Lean.Parser.Do
 import Lean.Elab.SyntheticMVars
 import Lean.Meta.Transform
-import LeanGen.Cde
+import LeanGen.Cde.Record
 
 /-! Scoped notation for tagless-final kernels. Enable with `open scoped LeanGen.Cde`.
 The expected `C.Stm` selects the backend for a `cde { … }` block. -/
@@ -131,7 +131,7 @@ private partial def value (e : Term) : MacroM Term := withRef e do
       | `($n:num) => `(Cde.fin _ ⟨$n, by decide⟩)
       | _ => value i
     `(Cde.arrayGet' _ $(← value xs) $idx)
-  | `($x:ident) => `(read _ $x)
+  | `($x:ident) => `(read _ cdeRef%($x))
   | _ => arguments e
 
 open Elab Term in
@@ -140,7 +140,42 @@ open Elab Term in
   if let some ty := expectedType? then
     if (← Meta.withReducible <| Meta.whnfUntil ty ``Cde.Exp).isSome then
       return ← elabTerm (← liftMacroM <| value arg) expectedType?
+  if let `($x:ident) := arg then
+    return ← elabTerm (← `(cdeRef%($x))) expectedType?
   elabTerm arg expectedType?
+
+/-- Resolve names once and evaluate the initializers in declaration order. -/
+private partial def recordInit (ty : Expr) (e : Term) : Elab.Term.TermElabM Term := withRef e do
+  let fields ← recordFields ty
+  if fields.isEmpty then return ← `(Cde.Initializer.value $(← Elab.liftMacroM <| value e))
+  let `({ $items:structInstField,* }) := e
+    | throwErrorAt e "expected a record initializer for {ty}"
+  let mut given : Array (String × Term) := #[]
+  for item in items.getElems do
+    let `(structInstField| $id:ident := $v) := item
+      | throwErrorAt item "expected a field assignment"
+    let name := id.getId.eraseMacroScopes.toString
+    unless fields.any (·.1 == name) do throwErrorAt id "unknown field '{name}' in {ty}"
+    if given.any (·.1 == name) then throwErrorAt id "duplicate field '{name}'"
+    given := given.push (name, v)
+  let mut result := none
+  for (name, t) in fields.reverse do
+    let some (_, v) := given.find? (·.1 == name)
+      | throwErrorAt e "missing field '{name}' in {ty}"
+    let head ← recordInit t v
+    result ← match result with
+      | none => pure (some (← `(Cde.Initializer.last $head)))
+      | some rest => pure (some (← `(Cde.Initializer.cons $head $rest)))
+  return result.get!
+
+scoped syntax (name := blockRecord) "cdeRecord%(" term "," term ")" : term
+
+open Elab Term in
+@[term_elab blockRecord] private def elabRecord : TermElab := fun stx expectedType? => do
+  let ty : Term := ⟨stx[1]⟩
+  let obj ← elabTermEnsuringType ty (some (mkConst ``Ty))
+  let init ← recordInit obj ⟨stx[3]⟩
+  elabTerm (← `(($init : Cde.Initializer (Cde.Exp _ _) $ty))) expectedType?
 
 /-- Lower a sequence directly to final combinators. Only the enclosing kernel may return a value. -/
 private partial def sequence (statements : List DoElem) (mayReturn : Bool) : MacroM Term := do
@@ -157,6 +192,9 @@ private partial def sequence (statements : List DoElem) (mayReturn : Bool) : Mac
   withRef first do
     match first with
     | `(doElem| let mut $x:ident $[: $ty]? := $v) =>
+      if let some t := ty then
+        if v.raw.isOfKind ``Parser.Term.structInst then
+          return ← `(Cde.withRecord _ cdeRecord%($t, $v) fun $x => $(← sequence rest mayReturn))
       `(Cde.withLocal _ $(← initializer ty v) fun $x => $(← sequence rest mayReturn))
     | `(doElem| let $x:ident $[: $ty]? := $v) =>
       `(Cde.letL _ $(← initializer ty v) fun $x => $(← sequence rest mayReturn))
@@ -165,8 +203,8 @@ private partial def sequence (statements : List DoElem) (mayReturn : Bool) : Mac
         | `($n:num) => `(Cde.fin _ ⟨$n, by decide⟩)
         | _ => value i
       next (← `(Cde.arraySet _ (target _ $xs) $idx $(← value v)))
-    | `(doElem| $x:ident := $v) => next (← `(Cde.assign _ (target _ $x) $(← value v)))
-    | `(doElem| $x:ident += $v) => next (← `(Cde.addAssign _ (target _ $x) $(← value v)))
+    | `(doElem| $x:ident := $v) => next (← `(Cde.assign _ (target _ cdeRef%($x)) $(← value v)))
+    | `(doElem| $x:ident += $v) => next (← `(Cde.addAssign _ (target _ cdeRef%($x)) $(← value v)))
     | `(doElem| for $x in $input do $loopBody) =>
       let loopBody ← body loopBody
       match input with

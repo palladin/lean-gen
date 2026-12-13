@@ -34,7 +34,7 @@ theorem State.operand {st : σ.denoteIn env} {v : Slot} {raw : UInt64} {x : t.de
     Read g R s s σ t st w v x d := by
   refine ⟨w, h, fun _ _ => rfl, early, protect, raw, read, ?_⟩
   cases t with
-  | array => exact Or.inl val
+  | array | member | recordEnd => exact Or.inl val
   | _ => exact val
 
 theorem Expression.lit {k : Cde.Scalar} (x : k.denote) :

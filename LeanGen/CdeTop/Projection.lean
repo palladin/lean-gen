@@ -24,6 +24,8 @@ private theorem project_init {C : Cde} {vars : Variables C} {σ : Cde.Region} {t
     (h : Cde.Relation.Initializers (projections C vars) σ (t := t) a b) : Projects (initializer a) b := by
   induction h with
   | value hx => exact project1 _ hx
+  | last _ ih => exact project1 _ ih
+  | cons _ _ ih jh => exact project2 _ ih jh
   | array h ih =>
     intro s
     apply congrArg Cde.Initializer.array
@@ -66,6 +68,9 @@ private theorem projection_laws (C : Cde) (vars : Variables C) : (projections C 
   borrow := by project_op
   load := by project_op
   store := by project_op
+  fieldAddr := by
+    intro σ s t r f a b h
+    exact project1 (fun p => C.fieldAddr p f) h
   elementAddr := by project_op
   unit := by project_op
   seq := by project_op
@@ -82,13 +87,13 @@ private theorem projection_laws (C : Cde) (vars : Variables C) : (projections C 
     change C.newRef (a.lower s) _ = _
     rw [h s]
     exact congrArg (C.newRef b) (funext fun _ => j (fun _ => rfl) s.next)
-  newArray := by
-    intro σ t u n pos base lt lu
+  newStorage := by
+    intro σ t u base lt lu
     dsimp only
     intro a b h f g j s
-    change C.newArray ((initializer a).lower s) _ = _
+    change C.newStorage ((initializer a).lower s) _ = _
     rw [project_init h s]
-    exact congrArg (C.newArray b) (funext fun _ => j (fun _ => rfl) s.next)
+    exact congrArg (C.newStorage b) (funext fun _ => j (fun _ => rfl) s.next)
   weaken := by project_op
   for_ := by
     intro σ a b h x y j f g l s

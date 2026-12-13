@@ -7,6 +7,22 @@ two interpretations. The instruction type belongs to the selected target. -/
 
 set_option autoImplicit false
 
+namespace LeanGen.Cde
+
+/-- Each scalar or pointer leaf of a local record occupies an aligned 64-bit slot.
+Nested records occupy consecutive slots in declaration order. -/
+def Ty.recordWords : Ty → Nat
+  | .recordEnd => 0
+  | .member _ t u => t.recordWords + u.recordWords
+  | _ => 1
+
+/-- Displacement in words from the start of the parent record. -/
+def Field.wordOffset {s t : Ty} : Field s t → Nat
+  | .here => 0
+  | @Field.there _ head _ _ f => head.recordWords + f.wordOffset
+
+end LeanGen.Cde
+
 namespace LeanGen.Native
 
 inductive NativeType where
@@ -20,21 +36,31 @@ def NativeType.bytes : NativeType → Nat
   | .flag => 1
   | .unit => 0
 
+theorem NativeType.bytes_le_word (ty : NativeType) : ty.bytes ≤ 8 := by
+  cases ty with
+  | scalar k =>
+    cases k with
+    | int i => cases i <;> decide
+    | _ => decide
+  | _ => decide
+
 def nativeType : Cde.Ty → NativeType
   | .scalar k => .scalar k
-  | .ptr .. | .array .. => .ptr
+  | .ptr .. | .array .. | .member .. | .recordEnd => .ptr
   | .index | .fin _ => .size
   | .unit => .unit
   | .bool => .flag
 
-/-- Scalar or pointer storage at the leaves of a row-major array. -/
+/-- Unit of storage for a flattened initializer. Records use word slots. -/
 def leafType : Cde.Ty → NativeType
   | .array _ t => leafType t
   | t => nativeType t
 
-/-- Array extents in the order multiplied by the native subscript lowering. -/
+/-- Factors in the native array stride, including the number of slots per record. -/
 def arrayDimensions : Cde.Ty → List Cde.Dim
   | .array n t => n :: arrayDimensions t
+  | .member name t u => [.fixed (Cde.Ty.member name t u).recordWords]
+  | .recordEnd => [.fixed 0]
   | _ => []
 
 structure Signature where

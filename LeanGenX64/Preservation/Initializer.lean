@@ -45,6 +45,46 @@ theorem Initializer.value [Cde.ByValue t]
   rintro x d ⟨w',state,keep,early,_,raw,read,rep⟩
   exact ⟨w',state,keep,.value early read rep.raw⟩
 
+theorem Initializer.last {name : String} [Cde.FieldType t] {a : SourceInit env σ t} {b : TargetInit σ t}
+    (h : Initializer R a b) : Initializer R (.last (name := name) a) (.last b) := by
+  constructor
+  · intro g s ctx
+    rw [X64Cde.flatten, Native.Generator.flatten]
+    exact h.forward ctx
+  intro g s u vs ctx built pl lev st w
+  rw [X64Cde.flatten, Native.Generator.flatten] at built
+  rw [Semantics.evalInitializer]
+  intro d pre
+  refine (h.run ctx built pl lev st w d pre).bind ?_
+  rintro x q ⟨pc,w1,state,keep,ready⟩
+  exact Observes.pure ⟨pc,w1,state,keep,ready.last⟩
+
+theorem Initializer.cons {name next : String} {head rest : Ty} [Cde.FieldType t]
+    {a : SourceInit env σ t} {b : TargetInit σ t}
+    {x : SourceInit env σ (.member next head rest)} {y : TargetInit σ (.member next head rest)}
+    (l : Initializer R a b) (r : Initializer R x y) :
+    Initializer R (.cons (name := name) a x) (.cons b y) := by
+  constructor
+  · intro g s ctx
+    rw [X64Cde.flatten, Native.Generator.flatten]
+    exact (l.forward ctx).bind fun _ => (r.forward ctx).bind fun _ => Forward.pure _
+  intro g s u vs ctx built pl lev st w
+  rw [X64Cde.flatten, Native.Generator.flatten] at built
+  obtain ⟨left,m,run,tail⟩ := Build.bind_ok built
+  obtain ⟨right,z,run',eq⟩ := Build.bind_ok tail
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Except.ok.inj eq)
+  have e := l.forward ctx run
+  have f := r.forward ctx run'
+  rw [Semantics.evalInitializer]
+  intro d pre
+  refine (l.run ctx run (pl.before f) lev st w d pre).bind ?_
+  intro v q hit
+  apply At.cases hit
+  rintro data ⟨w1,state,keep,prior⟩
+  refine (r.run (ctx.advance e) run' pl lev st w1 data (state.change e.dims)).bind ?_
+  rintro vals out ⟨pc,w2,valid,k,ready⟩
+  exact Observes.pure ⟨pc,w2,valid.change e.dims.symm,keep.trans e.size k,(prior.keep f k).cons ready⟩
+
 theorem Initializer.vector {a : Fin n → SourceInit env σ t} {b : Fin n → TargetInit σ t}
     (each : ∀ i, Initializer R (a i) (b i)) {vs : Vector (Array Slot) n}
     (ctx : Scope g R s)

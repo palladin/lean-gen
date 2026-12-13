@@ -2,6 +2,16 @@ set_option autoImplicit false
 
 namespace LeanGen.Examples.Memory.Spec
 
+def pointNorm (x y : UInt32) : UInt32 :=
+  let x' := x + 1
+  x' * x' + y * y
+
+/-- Coordinates wrap as UInt32 before conversion to single precision. -/
+def particleMoment (x y : UInt32) (mass : Float32) : Float32 :=
+  let dx := (x + 1).toFloat32
+  let dy := (y + 2).toFloat32
+  mass * (dx * dx + dy * dy)
+
 def squareInPlace (xs : Array UInt32) : Nat × Array UInt32 :=
   (xs.size, xs.map fun x => x * x)
 

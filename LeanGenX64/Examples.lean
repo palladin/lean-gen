@@ -1,4 +1,5 @@
 import LeanGenX64.ExecutePreservation
+import LeanGen.Examples.Memory.Correctness
 import LeanGen.Examples.Procedures.Correctness
 
 /-! Compose the x86-64 compiler theorems with ordinary Lean specifications.
@@ -32,6 +33,16 @@ theorem sumOfSquares_machine_spec :
 end Strymonas.Benchmarks.X64Proof
 
 namespace Memory.X64Proof
+
+/-- Both nested points share one record allocation. A write through an alias updates position. -/
+theorem particleMoment_machine_spec :
+    ∃ program, X64Cde.kernelProgram "particle_moment" Kernel.particleMomentProc = .ok program ∧
+      Preservation.Agrees (ps := [.base .u32, .base .u32, .base .f32]) (r := .f32)
+        "particle_moment" program (fun args => .ok (Spec.particleMoment args.1 args.2.1 args.2.2)) := by
+  obtain ⟨program, compiled⟩ := succeeds
+    (result := X64Cde.kernelProgram "particle_moment" Kernel.particleMomentProc) (by rfl')
+  exact ⟨program, compiled, compileKernel_spec Kernel.particleMomentProc
+    (fun args => Spec.particleMoment args.1 args.2.1 args.2.2) compiled particleMoment_correct⟩
 
 /-- The caller gets the element count and the updated array in the original buffer. -/
 theorem squareInPlace_machine_spec :

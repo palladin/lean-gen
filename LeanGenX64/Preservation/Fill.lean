@@ -170,29 +170,34 @@ theorem initializer_positive {E : Ty → Type} (a : Cde.Initializer E t) :
     0 < cellCount env t := by
   induction a with
   | @value t v _ => cases v <;> exact Nat.zero_lt_one
+  | @last _ t h _ ih =>
+    rw [inline_count env h] at ih
+    exact Nat.add_pos_left ih _
+  | @cons _ _ t _ _ h _ _ ih _ =>
+    rw [inline_count env h] at ih
+    exact Nat.add_pos_left ih _
   | @array t n _ ih =>
     rw [cellCount]
     exact Nat.mul_pos (Nat.zero_lt_succ n) (ih 0)
 
 
-theorem Statement.newArray {ret : Ty} [NeZero n] [Cde.IsBase t] [Cde.Live σ t] [Cde.Live σ ret]
-    {a : SourceInit env σ (.array (.fixed n) t)} {b : TargetInit σ (.array (.fixed n) t)}
-    {f : (Semantics.kernelOperations env).Exp (.local (.array (.fixed n) t) σ)
-        (.ptr (.array (.fixed n) t) (.local (.array (.fixed n) t) σ)) →
-      (Semantics.kernelOperations env).Stm (.local (.array (.fixed n) t) σ) ret}
-    {k : kernelOperations.Exp (.local (.array (.fixed n) t) σ)
-        (.ptr (.array (.fixed n) t) (.local (.array (.fixed n) t) σ)) →
-      kernelOperations.Stm (.local (.array (.fixed n) t) σ) ret}
-    (df : ∀ {i l}, Derives (R.bind i l) (.stm (.local (.array (.fixed n) t) σ) ret) (f i) (k l))
+theorem Statement.newStorage {ret : Ty} [Cde.IsBase t] [Cde.Live σ t] [Cde.Live σ ret]
+    {a : SourceInit env σ t} {b : TargetInit σ t}
+    {f : (Semantics.kernelOperations env).Exp (.local t σ)
+        (.ptr t (.local t σ)) →
+      (Semantics.kernelOperations env).Stm (.local t σ) ret}
+    {k : kernelOperations.Exp (.local t σ)
+        (.ptr t (.local t σ)) →
+      kernelOperations.Stm (.local t σ) ret}
+    (df : ∀ {i l}, Derives (R.bind i l) (.stm (.local t σ) ret) (f i) (k l))
     (initial : Initializer R a b) (body : ∀ {i l}, Statement (R.bind i l) (f i) (k l)) :
-    Statement R ((Semantics.kernelOperations env).newArray a f) (kernelOperations.newArray b k) := by
+    Statement R ((Semantics.kernelOperations env).newStorage a f) (kernelOperations.newStorage b k) := by
   constructor
   intro g s z out ctx built placed lev st d hd
-  let cell := Ty.array (.fixed n) t
   change (do
       let slots ← X64Cde.flatten b
-      let p ← Build.alloc (leafType cell) slots.size
-      X64Cde.initializeCells (leafType cell) p slots
+      let p ← Build.alloc (leafType t) slots.size
+      X64Cde.initializeCells (leafType t) p slots
       statementAction (k (operand p)) : Build (Option Slot)).run s = _ at built
   obtain ⟨vs,m,run,rest⟩ := Build.bind_ok built
   obtain ⟨p,q,alloc,tail⟩ := Build.bind_ok rest
@@ -208,8 +213,8 @@ theorem Statement.newArray {ret : Ty} [NeZero n] [Cde.IsBase t] [Cde.Live σ t] 
   intro x r hit
   apply At.cases hit
   rintro data ⟨w1,state,_,flat⟩
-  have base : Cde.IsBase cell := .array inferInstance
-  have positive : 0 < extent env cell := Nat.mul_pos (initializer_positive a) (leaf_width base).pos
+  have base : Cde.IsBase t := inferInstance
+  have positive : 0 < extent env t := Nat.mul_pos (initializer_positive a) (leaf_width base).pos
   rw [flat.length] at size
   have fill := fill_exec scope flat base fwd size write pl (state.change e.dims)
   rw [show pos g.origin q = pos g.origin m by rw [pos, pos, code]] at fill

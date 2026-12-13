@@ -160,6 +160,9 @@ inductive Derives : (R : Relation A B) → (q : Form) → q.denote A → q.denot
       Derives R (.exp σ (.ptr t r)) a x →
       Derives R (.exp σ t) b y →
       Derives R (.stm σ .unit) (@A.store _ _ _ path _ a b) (@B.store _ _ _ path _ x y)
+  | fieldAddr {R : Relation A B} {σ r : Region} {s t : Ty} (f : Cde.Field s t) {a b} :
+      Derives R (.exp σ (.ptr s r)) a b →
+      Derives R (.exp σ (.ptr t r)) (A.fieldAddr a f) (B.fieldAddr b f)
   | elementAddr {R : Relation A B} {σ : Region} {r : Region} {n : Dim} {t : Ty} {a x b y} :
       Derives R (.exp σ (.ptr (.array n t) r)) a x →
       Derives R (.exp σ (.fin n)) b y →
@@ -199,17 +202,23 @@ inductive Derives : (R : Relation A B) → (q : Form) → q.denote A → q.denot
       Derives R (.exp σ t) a b →
       (∀ {x : A.Exp (.local t σ) (.ptr t (.local t σ))} {y}, Derives (R.bind x y) (.stm (.local t σ) u) (f x) (g y)) →
       Derives R (.stm σ u) (A.newRef a f) (B.newRef b g)
+  | initLast {R : Relation A B} {σ : Region} {name : String} {t : Ty} [Cde.FieldType t] {a b} :
+      Derives R (.init σ t) a b →
+      Derives R (.init σ (.member name t .recordEnd)) (.last a) (.last b)
+  | initCons {R : Relation A B} {σ : Region} {name next : String} {t u rest : Ty} [Cde.FieldType t] {a b x y} :
+      Derives R (.init σ t) a b → Derives R (.init σ (.member next u rest)) x y →
+      Derives R (.init σ (.member name t (.member next u rest))) (.cons a x) (.cons b y)
   | initValue {R : Relation A B} {σ : Region} {t : Ty} [ByValue t] {a b} :
       Derives R (.exp σ t) a b → Derives R (.init σ t) (.value a) (.value b)
   | initArray {R : Relation A B} {σ : Region} {t : Ty} {n : Nat} {a b} :
       (∀ i : Fin (n+1), Derives R (.init σ t) (a i) (b i)) →
       Derives R (.init σ (.array (.fixed (n+1)) t)) (.array a) (.array b)
-  | newArray {R : Relation A B} {σ : Region} {t u : Ty} {n : Nat} [NeZero n] [Cde.IsBase t]
+  | newStorage {R : Relation A B} {σ : Region} {t u : Ty} [Cde.IsBase t]
       [Live σ t] [Live σ u] {a b f g} :
-      Derives R (.init σ (.array (.fixed n) t)) a b →
-      (∀ {x : A.Exp (.local (.array (.fixed n) t) σ) (.ptr (.array (.fixed n) t) (.local (.array (.fixed n) t) σ))} {y},
-        Derives (R.bind x y) (.stm (.local (.array (.fixed n) t) σ) u) (f x) (g y)) →
-      Derives R (.stm σ u) (A.newArray a f) (B.newArray b g)
+      Derives R (.init σ t) a b →
+      (∀ {x : A.Exp (.local t σ) (.ptr t (.local t σ))} {y},
+        Derives (R.bind x y) (.stm (.local t σ) u) (f x) (g y)) →
+      Derives R (.stm σ u) (A.newStorage a f) (B.newStorage b g)
   | procBody {R : Relation A B} {r : Scalar} {a b} :
       Derives R (.stm .closed (.scalar r)) a b → Derives R (.proc [] r) (A.procBody a) (B.procBody b)
   | argBase {R : Relation A B} {k r : Scalar} {ps : List Param} {f g} (hint : String) :
@@ -285,6 +294,7 @@ theorem Derives.interpret {R S : Relation A B} (ops : S.Laws) {q : Form} {a b}
   | borrow _ ha => intro ctx; exact ops.borrow _ (ha ctx)
   | load _ ha => intro ctx; exact ops.load _ (ha ctx)
   | store _ _ ha hb => intro ctx; exact ops.store _ (ha ctx) (hb ctx)
+  | fieldAddr f _ ih => intro ctx; exact ops.fieldAddr f (ih ctx)
   | elementAddr _ _ ha hb => intro ctx; exact ops.elementAddr (ha ctx) (hb ctx)
   | seq _ _ ha hb => intro ctx; exact ops.seq (ha ctx) (hb ctx)
   | if_ _ _ _ ha hb hc => intro ctx; exact ops.if_ (ha ctx) (hb ctx) (hc ctx)
@@ -299,8 +309,10 @@ theorem Derives.interpret {R S : Relation A B} (ops : S.Laws) {q : Form} {a b}
   | letL _ _ ha ih => intro ctx; exact ops.letL (ha ctx) (fun related => ih (ctx.bind related))
   | newRef _ _ ha ih => intro ctx; exact ops.newRef (ha ctx) (fun related => ih (ctx.bind related))
   | initValue _ ih => intro ctx; exact .value (ih ctx)
+  | initLast _ ih => intro ctx; exact .last (ih ctx)
+  | initCons _ _ ih jh => intro ctx; exact .cons (ih ctx) (jh ctx)
   | initArray _ ih => intro ctx; exact .array (fun i => ih i ctx)
-  | newArray _ _ ha ih => intro ctx; exact ops.newArray (ha ctx) (fun related => ih (ctx.bind related))
+  | newStorage _ _ ha ih => intro ctx; exact ops.newStorage (ha ctx) (fun related => ih (ctx.bind related))
   | procBody _ ih => intro ctx; exact ops.procBody (ih ctx)
   | argBase hint _ ih => intro ctx; exact ops.argBase hint (fun related => ih (ctx.bind related))
   | argArray hint _ ih => intro ctx; exact ops.argArray hint (fun n {_ _} related => ih n (ctx.bind related))

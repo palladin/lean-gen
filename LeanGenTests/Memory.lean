@@ -1,5 +1,6 @@
 import LeanGen.Kraken.Execute
 import LeanGenTests.NativeCall
+import LeanGenTests.Records
 import LeanGen.Examples.Memory.Correctness
 import Plausible.DeriveShrinkable
 
@@ -282,7 +283,8 @@ example (value : UInt64) (dst src : Bool) :
   have initOk : Vector.ofFnM (fun _ : Fin 2 => Except.ok (ε := Semantics.Fault) (0 : UInt64)) =
       .ok (Vector.ofFn fun _ : Fin 2 => (0 : UInt64)) := Vector.ofFnM_pure
   cases dst <;> cases src <;>
-    simp [writeElement, Cde.withArray, Semantics.execute, Semantics.evalInitializer, Semantics.elementLocation,
+    simp [writeElement, Cde.withArray, Cde.newArray, Semantics.execute, Semantics.evalInitializer,
+      Semantics.elementLocation,
       Semantics.readElement, Cde.lit, initOk, writeSpec] <;> rfl
 
 private def checkMatrix (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
@@ -436,7 +438,8 @@ def check (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configu
   let matrix ← checkMatrix dir runner config
   let fixed ← checkInline dir runner config
   let ragged ← checkRagged dir runner config
+  let records ← Records.check dir runner config
   let inPlace ← checkSquareInPlace dir runner config
-  return root + rows + matrix + fixed + ragged + inPlace + (← checkRetarget dir runner config)
+  return root + rows + matrix + fixed + ragged + records + inPlace + (← checkRetarget dir runner config)
 
 end LeanGenTests.Memory

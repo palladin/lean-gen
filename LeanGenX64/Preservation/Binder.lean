@@ -86,7 +86,7 @@ theorem State.local_entry [live : Cde.Live σ t]
     intro slots same
     have eq := same (depth σ) (by rw [lev]; exact Nat.lt_succ_self _)
     rw [lev] at eq
-    simp only [LocationPath.address,eq, World.enter,lev, ↓reduceIte,Nat.zero_mul,
+    simp only [LocationPath.address,eq, World.enter,lev, ↓reduceIte,
       Activation.address,small, show Nat.toUInt64 0 = 0 by rfl, UInt64.add_zero]
   refine ⟨pre.1,w,pre.2.1,(pre.2.2.1.enter ctx).bind (v := .address s.size)
     trivial (.addr) addr,pre.2.2.2.1.enter ctx,?_⟩

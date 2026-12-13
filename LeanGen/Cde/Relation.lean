@@ -25,6 +25,11 @@ variable {A B : Cde}
 inductive Initializers (R : Relation A B) (σ : Region) : {t : Ty} →
     Initializer (A.Exp σ) t → Initializer (B.Exp σ) t → Prop
   | value {t : Ty} [ByValue t] {a b} : R.exp σ t a b → Initializers R σ (.value a) (.value b)
+  | last {name : String} {t : Ty} [FieldType t] {a b} :
+      Initializers R σ (t := t) a b → Initializers R σ (.last (name := name) a) (.last b)
+  | cons {name next : String} {t u rest : Ty} [FieldType t] {a b x y} :
+      Initializers R σ (t := t) a b → Initializers R σ (t := .member next u rest) x y →
+      Initializers R σ (.cons (name := name) a x) (.cons b y)
   | array {t : Ty} {n : Nat} {a : Fin (n+1) → Initializer (A.Exp σ) t}
       {b : Fin (n+1) → Initializer (B.Exp σ) t} :
       (∀ i, Initializers R σ (a i) (b i)) → Initializers R σ (.array a) (.array b)
@@ -88,6 +93,8 @@ structure Laws (R : Relation A B) : Prop where
     (R.exp σ (.ptr t r) ⇒ᵣ R.exp σ t) (@A.load _ _ _ path) (@B.load _ _ _ path)
   store {σ r : Region} {t : Ty} [ByValue t] (path : Suffix r σ) :
     (R.exp σ (.ptr t r) ⇒ᵣ R.exp σ t ⇒ᵣ R.stm σ .unit) (@A.store _ _ _ path _) (@B.store _ _ _ path _)
+  fieldAddr {σ : Region} {s t : Ty} {r : Region} (f : Field s t) :
+    (R.exp σ (.ptr s r) ⇒ᵣ R.exp σ (.ptr t r)) (fun p => A.fieldAddr p f) (fun p => B.fieldAddr p f)
   elementAddr {σ : Region} {n : Dim} {t : Ty} {r : Region} :
     (R.exp σ (.ptr (.array n t) r) ⇒ᵣ R.exp σ (.fin n) ⇒ᵣ R.exp σ (.ptr t r)) A.elementAddr B.elementAddr
   unit {σ : Region} : R.stm σ .unit A.unit B.unit
@@ -98,11 +105,10 @@ structure Laws (R : Relation A B) : Prop where
   newRef {σ : Region} {t u : Ty} [ByValue t] [Live σ t] [Live σ u] :
     let inner := Region.local t σ
     (R.exp σ t ⇒ᵣ (R.exp inner (.ptr t inner) ⇒ᵣ R.stm inner u) ⇒ᵣ R.stm σ u) A.newRef B.newRef
-  newArray {σ : Region} {t u : Ty} {n : Nat} [NeZero n] [IsBase t] [Live σ t] [Live σ u] :
-    let cell := Ty.array (.fixed n) t
-    let inner := Region.local cell σ
-    (Initializers R σ ⇒ᵣ (R.exp inner (.ptr cell inner) ⇒ᵣ R.stm inner u) ⇒ᵣ R.stm σ u)
-      (A.newArray (n := n) (t := t)) (B.newArray (n := n) (t := t))
+  newStorage {σ : Region} {t u : Ty} [IsBase t] [Live σ t] [Live σ u] :
+    let inner := Region.local t σ
+    (Initializers R σ ⇒ᵣ (R.exp inner (.ptr t inner) ⇒ᵣ R.stm inner u) ⇒ᵣ R.stm σ u)
+      (A.newStorage (t := t)) (B.newStorage (t := t))
   weaken {σ : Region} {cell t : Ty} : (R.exp σ t ⇒ᵣ R.exp (.local cell σ) t) A.weaken B.weaken
   for_ {σ : Region} : (R.exp σ .index ⇒ᵣ R.exp σ .index ⇒ᵣ
     (R.exp σ .index ⇒ᵣ R.stm σ .unit) ⇒ᵣ R.stm σ .unit) A.for_ B.for_

@@ -38,12 +38,13 @@ macro "cde_derivation" : tactic =>
       | apply Operations.Derives.for_
       | apply Operations.Derives.letL
       | apply Operations.Derives.newRef
-      | apply Operations.Derives.newArray
+      | apply Operations.Derives.newStorage
       | apply Operations.Derives.arraySet
       | apply Operations.Derives.store
       | apply Operations.Derives.load
       | apply Operations.Derives.borrow
       | apply Operations.Derives.weaken
+      | apply Operations.Derives.fieldAddr
       | apply Operations.Derives.elementAddr
       | apply Operations.Derives.arrayGet
       | apply Operations.Derives.dim
@@ -75,6 +76,8 @@ macro "cde_derivation" : tactic =>
       | apply Operations.Derives.indexEq
       | apply Operations.Derives.ofByte
       | apply Operations.Derives.toUInt64
+      | apply Operations.Derives.initLast
+      | apply Operations.Derives.initCons
       | apply Operations.Derives.initValue
       | apply Operations.Derives.initArray
       | exact Operations.Derives.invoke (by assumption)
