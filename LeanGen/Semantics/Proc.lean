@@ -213,12 +213,12 @@ def runMutArray {k r : Cde.Scalar} (p : CdeTop.MutArrayKernel k r) (xs : Array k
     Except Fault (r.denote × Array k.denote) :=
   let env : Cde.Dim.Env := fun i => if i = 0 then xs.size else 0
   let t := Cde.Ty.array (.param 0) (.scalar k)
-  let stmt := p.body (backendWith env) (n := .param 0) (σ := .local t .closed)
+  let stmt := p.body (backendWith env) (n := .param 0) (σ := .local t .empty)
     (.here (fun _ => .ok Cde.Location.fst))
   (stmt (xs.toVector, ())).map fun (v, ys, _) => (v, ys.toArray)
 
 theorem kernel_argArray {env : Cde.Dim.Env} {k r : Cde.Scalar} {ps : List CdeTop.Param}
-    (hint : String) (next : {n : Cde.Dim} → (kernelOperations env).Exp .closed (.array n (.scalar k)) →
+    (hint : String) (next : {n : Cde.Dim} → (kernelOperations env).Exp .empty (.array n (.scalar k)) →
       (kernelOperations env).Proc ps r) (slot : Nat) (xs : Array k.denote) (length : xs.size = env slot) :
     ((kernelOperations env).argArray hint @next) slot xs =
       next (n := .param slot) (fun _ => .ok (xs.toVector.cast length)) (slot+1) := by

@@ -29,8 +29,8 @@ private def checkEntry {ps : List CdeTop.Param} {Input : Type} [Repr Input]
   checkReport name compiled runner config test report
 
 -- A scalar callee cannot be applied to an array or used as a statement.
-example (C : CdeTop) (square : Unary C) (_xs : C.Exp .closed (.array 2 .u64))
-    (x : C.Exp .closed .u64) : C.Stm .closed .u64 := by
+example (C : CdeTop) (square : Unary C) (_xs : C.Exp .empty (.array 2 .u64))
+    (x : C.Exp .empty .u64) : C.Stm .empty .u64 := by
   fail_if_success exact C.ret (square _xs)
   fail_if_success exact square x
   exact C.ret (square x)
@@ -99,7 +99,7 @@ private def mixed (C : CdeTop) : C.Module (CdeTop.Ref C Mixed .u64) := do
     C.argBase "x" fun offset => C.argArray "n" fun left =>
       C.argBase "gain" fun gain => C.argArray "acc" fun right =>
         C.procBody <| cde {
-          return sum left - sum right + C.cast .u64 offset + C.cast .u64 gain + bias.invoke (σ := .closed)
+          return sum left - sum right + C.cast .u64 offset + C.cast .u64 gain + bias.invoke (σ := .empty)
         }
   C.define "forward" <|
     C.argBase "offset" fun offset => C.argArray "left" fun left =>
@@ -261,7 +261,7 @@ private def independentModule (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8]
 example : ((Semantics.runModule independentModule).map (·.symbol #[1, 2])) = .ok (.ok 7) := by rfl'
 
 -- A parameter extent is an object-language expression, including in a scalar return.
-example (C : Cde) (n : Cde.Dim) : C.Exp .closed .index := by
+example (C : Cde) (n : Cde.Dim) : C.Exp .empty .index := by
   fail_if_success have _ : Nat := n.eval C.sizes
   fail_if_success have _ : Cde.Dim.Types := C.dimTypes
   exact C.dim n
@@ -295,7 +295,7 @@ private def sharedLength (C : CdeTop) :
     C.newArray (.array fun _ : Fin 2 => .value (C.lit (k := .u8) 0)) fun p =>
       C.ret (copy (C.load p))
   C.define "shared_length" <| C.argArray "first" fun _ => C.argArray "second" fun ys =>
-    C.procBody (C.ret (C.add (localLength.invoke (σ := .closed)) (copy ys)))
+    C.procBody (C.ret (C.add (localLength.invoke (σ := .empty)) (copy ys)))
 
 example : ((Semantics.runModule sharedLength).map (fun f => f.symbol #[0] #[2, 4, 6])) =
     .ok (.ok 5) := by rfl'

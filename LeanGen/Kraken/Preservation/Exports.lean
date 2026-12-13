@@ -135,7 +135,7 @@ theorem regular_implements {body : kernelOperations.Proc ps r}
     simp only [SavedRegs,regs,and_self]
   obtain ⟨bindings,ds⟩ := formals.inputs (g := g) inputs (fun _ h => h) rfl size values
     ⟨fun h => False.elim h,prior.linked⟩ (by simp [Dims])
-  have pre : Invariant g R s.dimensions .closed () data' := ⟨inside,w,hw,bindings,ds,trivial⟩
+  have pre : Invariant g R s.dimensions .empty () data' := ⟨inside,w,hw,bindings,ds,trivial⟩
   unfold AArch64Cde.resultAction AArch64Cde.result Native.Generator.result at run
   obtain ⟨v,t,act,done⟩ := Build.bind_ok run
   cases v with

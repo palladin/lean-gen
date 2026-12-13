@@ -17,9 +17,9 @@ private abbrev here (home : Cde.Region) (t : Cde.Ty) : backend.Local (.local t h
 private abbrev outer {t : Cde.Ty} {σ : Cde.Region} {τ : Cde.Ty} (loc : backend.Local σ t) :
     backend.Local (.local τ σ) t := backend.weakenLocal loc
 
-private abbrev total := here .closed .u32
+private abbrev total := here .empty .u32
 private abbrev cursorRegion : Nat → Cde.Region
-  | 0 => .local .u32 .closed
+  | 0 => .local .u32 .empty
   | n + 1 => .local .index (cursorRegion n)
 private abbrev cursor (n : Nat) := here (cursorRegion n) .index
 

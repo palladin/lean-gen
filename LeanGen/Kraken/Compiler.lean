@@ -192,17 +192,17 @@ def variables (g : Generator) : CdeTop.Link.Variables g.emitter where
 abbrev backend (g : Generator) := CdeTop.Link.backend g.emitter g.variables
 abbrev Exp (g : Generator) := g.backend.Exp
 abbrev Stm (g : Generator) := g.backend.Stm
-abbrev ArrayArg (g : Generator) (slot : Nat) (t : Cde.Ty) := g.Exp .closed (.array (.param slot) t)
+abbrev ArrayArg (g : Generator) (slot : Nat) (t : Cde.Ty) := g.Exp .empty (.array (.param slot) t)
 
-private def external (g : Generator) {σ : Cde.Region} {t : Cde.Ty} (key : String) (value : Build g.D Slot) : g.Exp σ t :=
-  CdeTop.Link.external key (⟨value⟩ : g.Value σ t)
+private def external (g : Generator) {t : Cde.Ty} (key : String) (value : Build g.D Slot) : g.Exp .empty t :=
+  CdeTop.Link.external key (⟨value⟩ : g.Value .empty t)
 
 private def formal (g : Generator) (key : String) : Build g.D Slot := do
   let some v := (← get).formals[key]? | throw s!"Unbound kernel argument {key}"
   return v
 
-private def inputArg (g : Generator) {σ : Cde.Region} {t : Cde.Ty} (slot : Nat) (key : String) :
-    g.Exp σ (.array (.param slot) t) := g.external key (g.formal key)
+private def inputArg (g : Generator) {t : Cde.Ty} (slot : Nat) (key : String) :
+    g.ArrayArg slot t := g.external key (g.formal key)
 
 def result (g : Generator) (action : Build g.D (Option Slot)) : Build g.D Slot := do
   let some v ← action | throw "Missing scalar result"
@@ -234,8 +234,8 @@ private def capacityCheck (g : Generator) (capacity : Slot) (dims : List Slot) :
   let positive ← g.cmp .size .below zero available
   g.check (← g.bin .flag .or empty positive)
 
-private def rawFunction (g : Generator) {σ : Cde.Region} {t : Cde.Ty} (name : String) (buffers : List Buffer)
-    (indices : List String) (program : g.Stm σ t) (prepare : Build g.D Unit := pure ()) :
+private def rawFunction (g : Generator) {t : Cde.Ty} (name : String) (buffers : List Buffer)
+    (indices : List String) (program : g.Stm .empty t) (prepare : Build g.D Unit := pure ()) :
     Except String (Function g.D) := do
   NativeABI.validateProcedure name false
   let flat := buffers.filter (·.flat)
@@ -266,17 +266,18 @@ private def rawFunction (g : Generator) {σ : Cde.Region} {t : Cde.Ty} (name : S
 
 /-- Bind one read-only array and lower its body at the declared scalar result type. -/
 def compileArray (g : Generator) (element result : Cde.Scalar) (name : String)
-    (program : g.ArrayArg 0 (.scalar element) → g.Stm .closed (.scalar result)) : Except String (Function g.D) :=
+    (program : g.ArrayArg 0 (.scalar element) → g.Stm .empty (.scalar result)) : Except String (Function g.D) :=
   g.rawFunction name [⟨"input", "n", .scalar element, false⟩] [] (program (g.inputArg 0 "input"))
 
 private def indexNames (count : Nat) := Vector.ofFn fun i : Fin count => s!"arg{i.val}"
 
-private def indexArgs (g : Generator) {σ : Cde.Region} {count : Nat} (names : Vector String count) : Vector (g.Exp σ .index) count :=
+private def indexArgs (g : Generator) {count : Nat} (names : Vector String count) :
+    Vector (g.Exp .empty .index) count :=
   names.map fun key => g.external key (g.formal key)
 
 def compileIndexedArray (g : Generator) (element result : Cde.Scalar) {count : Nat} (name : String)
-    (program : g.ArrayArg 0 (.scalar element) → Vector (g.Exp .closed .index) count →
-      g.Stm .closed (.scalar result)) : Except String (Function g.D) :=
+    (program : g.ArrayArg 0 (.scalar element) → Vector (g.Exp .empty .index) count →
+      g.Stm .empty (.scalar result)) : Except String (Function g.D) :=
   let keys := indexNames count
   g.rawFunction name [⟨"input", "n", .scalar element, false⟩] keys.toList
     (program (g.inputArg 0 "input") (g.indexArgs keys))
@@ -295,8 +296,8 @@ def MatrixShape.indexCount : MatrixShape → Nat
   | .fixed .. => 2 | .dynamic => 4
 
 abbrev MatrixKernel (C : Cde) (shape : MatrixShape) (element result : Cde.Scalar) :=
-  C.Exp .closed (.array shape.rows (.array shape.cols (.scalar element))) →
-    C.Exp .closed (.fin shape.rows) → C.Exp .closed (.fin shape.cols) → C.Stm .closed (.scalar result)
+  C.Exp .empty (.array shape.rows (.array shape.cols (.scalar element))) →
+    C.Exp .empty (.fin shape.rows) → C.Exp .empty (.fin shape.cols) → C.Stm .empty (.scalar result)
 
 /-- Establish flat-buffer capacity and both coordinate bounds on entry. -/
 def compileMatrix (g : Generator) (element result : Cde.Scalar) (shape : MatrixShape) (name : String)
@@ -311,8 +312,8 @@ def compileMatrix (g : Generator) (element result : Cde.Scalar) (shape : MatrixS
     g.check (← g.cmp .size .below (← g.formal "row") rows)
     g.check (← g.cmp .size .below (← g.formal "col") cols)
 
-private def compileTwo (g : Generator) {σ : Cde.Region} {α β γ : Cde.Ty} (name : String)
-    (program : g.Exp σ (.array (.param 0) α) → g.Exp σ (.array (.param 1) β) → g.Stm σ γ)
+private def compileTwo (g : Generator) {α β γ : Cde.Ty} (name : String)
+    (program : g.ArrayArg 0 α → g.ArrayArg 1 β → g.Stm .empty γ)
     (indices : List String := []) : Except String (Function g.D) :=
   let needsFlat (slot : Nat) (t : Cde.Ty) := (arrayDimensions t).any fun
     | .fixed n => n == 0
@@ -323,17 +324,16 @@ private def compileTwo (g : Generator) {σ : Cde.Region} {α β γ : Cde.Ty} (na
   g.rawFunction name buffers indices (program (g.inputArg 0 "left") (g.inputArg 1 "right"))
 
 def compileArrays (g : Generator) (left right result : Cde.Scalar) (name : String)
-    (program : g.ArrayArg 0 (.scalar left) → g.ArrayArg 1 (.scalar right) → g.Stm .closed (.scalar result)) : Except String (Function g.D) :=
+    (program : g.ArrayArg 0 (.scalar left) → g.ArrayArg 1 (.scalar right) → g.Stm .empty (.scalar result)) : Except String (Function g.D) :=
   g.compileTwo name program
 
 /-- Two raw buffers and size arguments share the caller storage required by pointer elements. -/
-abbrev IndexedArraysKernel (g : Generator) (α β : Cde.Ty) (result : Cde.Scalar) (count : Nat)
-    (σ : Cde.Region := α.inputScope β.inputScope) :=
-  g.Exp σ (.array (.param 0) α) → g.Exp σ (.array (.param 1) β) →
-    Vector (g.Exp σ .index) count → g.Stm σ (.scalar result)
+abbrev IndexedArraysKernel (g : Generator) (α β : Cde.Ty) (result : Cde.Scalar) (count : Nat) :=
+  g.ArrayArg 0 α → g.ArrayArg 1 β →
+    Vector (g.Exp .empty .index) count → g.Stm .empty (.scalar result)
 
-def compileIndexedArrays (g : Generator) {σ : Cde.Region} {α β : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β] {result : Cde.Scalar}
-    {count : Nat} (name : String) (program : g.IndexedArraysKernel α β result count σ) : Except String (Function g.D) :=
+def compileIndexedArrays (g : Generator) {α β : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β] {result : Cde.Scalar}
+    {count : Nat} (name : String) (program : g.IndexedArraysKernel α β result count) : Except String (Function g.D) :=
   let keys := indexNames count
   g.compileTwo name (fun a b => program a b (g.indexArgs keys)) keys.toList
 
@@ -408,7 +408,7 @@ def compileMutArray (g : Generator) {k r : Cde.Scalar} (name : String) (p : CdeT
     let ptr ← g.parameter .ptr
     modify fun s => { s with dimensions := s.dimensions.push len }
     let t := Cde.Ty.array (.param 0) (.scalar k)
-    g.result (p.body g.emitter (n := .param 0) (σ := .local t .closed) (.here ⟨pure ptr⟩)).run
+    g.result (p.body g.emitter (n := .param 0) (σ := .local t .empty) (.here ⟨pure ptr⟩)).run
   g.verify (fun fn => #[fn]) f
 
 /-- The selected export and all linked definitions needed to execute it. -/

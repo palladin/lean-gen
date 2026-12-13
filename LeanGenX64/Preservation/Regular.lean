@@ -157,7 +157,7 @@ theorem regular {R : ∀ env, Relation env} (closed : Closed R)
   have inside : c.inside data' := ⟨⟨w,hw⟩,by rw [regs],by rw [regs],by rw [regs],df⟩
   obtain ⟨bindings,ds⟩ := formals.inputs (g := g) passed (fun _ h => h) rfl size values
     ⟨fun h => (closed h).elim,prior.linked⟩ (by simp [Dims])
-  have pre : Invariant g S s.dimensions .closed () data' := ⟨inside,w,hw,bindings,ds,trivial⟩
+  have pre : Invariant g S s.dimensions .empty () data' := ⟨inside,w,hw,bindings,ds,trivial⟩
   unfold X64Cde.resultAction X64Cde.result Native.Generator.result at run
   obtain ⟨slot,t,act,done⟩ := Build.bind_ok run
   cases slot with

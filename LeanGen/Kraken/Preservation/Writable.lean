@@ -16,7 +16,7 @@ variable {k r : Cde.Scalar} {name : String} {env : Dim.Env}
     {p : MutArrayKernel k r} {f : Function} {xs : Array k.denote}
 
 abbrev cell (k : Cde.Scalar) := Ty.array (.param 0) (.scalar k)
-abbrev region (k : Cde.Scalar) := Region.local (cell k) .closed
+abbrev region (k : Cde.Scalar) := Region.local (cell k) .empty
 
 def sizes (n : Nat) : Dim.Env := fun i => if i = 0 then n else 0
 

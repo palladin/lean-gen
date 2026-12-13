@@ -270,8 +270,7 @@ def getAtIndex (C : Cde) {n} (xs : C.Exp σ (.array n t)) (i : C.Exp σ .index) 
 
 /-- A word-returning kernel over two independently sized arguments. -/
 abbrev PairKernel (t : Ty) := (C : Cde) → {n m : Dim} →
-  C.Exp t.inputScope (.array n t) → C.Exp t.inputScope (.array m t) →
-    C.Stm t.inputScope .u32
+  C.Exp .empty (.array n t) → C.Exp .empty (.array m t) → C.Stm .empty .u32
 
 section
 variable (C : Cde) {k : Scalar}

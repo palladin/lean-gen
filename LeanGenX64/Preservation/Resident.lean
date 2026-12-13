@@ -121,9 +121,8 @@ theorem Fits.separated {c : Activation} {a b i j : Nat}
 theorem Active.above {pos len : Nat} (h : Active env g w σ st) (outside : Outside w w' pos len)
     (space : Fits g.c pos len) (above : highWater env g σ ≤ rank pos) : Active env g w' σ st := by
   induction σ using depth.induct with
-  | case1 => contradiction
-  | case2 => trivial
-  | case3 cell parent ih =>
+  | case1 => trivial
+  | case2 cell parent ih =>
     obtain ⟨prior, val, order, align, fits, owned, live, base, size⟩ := h
     rw [highWater] at above
     exact ⟨ih prior (by omega), val.disjoint base outside (fits.separated space above), order, align, fits, owned, live, base, size⟩
@@ -131,8 +130,7 @@ theorem Active.above {pos len : Nat} (h : Active env g w σ st) (outside : Outsi
 theorem Active.bound (h : Active env g w σ st) (ctx : Scope g R s) :
     highWater env g σ ≤ 2^64 + s.size := by
   cases σ with
-  | root => contradiction
-  | closed => exact Nat.zero_le _
+  | empty => exact Nat.zero_le _
   | «local» t r =>
     obtain ⟨_, _, _, _, fits, owned, _, _, positive⟩ := h
     have align := ctx.aligned

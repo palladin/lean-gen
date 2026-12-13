@@ -150,7 +150,7 @@ theorem body_of_statement (proved : StatementSound) : BodyCorrect := by
     have bound : s.size ≤ g.c.final.size := Nat.le_trans space.size fits
     obtain ⟨bindings, ds⟩ := formals.inputs (g := g) passed.conforms (fun _ h => h)
       rfl bound values ⟨fun h => False.elim h, fun h => False.elim h⟩ (by simp [Dims])
-    have pre : Invariant g R s.dimensions .closed () d := ⟨inside, w, hw, bindings, ds, trivial⟩
+    have pre : Invariant g R s.dimensions .empty () d := ⟨inside, w, hw, bindings, ds, trivial⟩
     have actual := run d pre
     change Observes m ((a ()).map Prod.fst) _ _
     cases eq : a () with

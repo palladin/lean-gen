@@ -20,20 +20,20 @@ example {n : Cde.Dim} {r : Cde.Region} : ¬ Cde.IsBase (.ptr (.array n .unit) r)
   exact fun h => nomatch h.pointee.element
 
 -- A freshly allocated cell's region cannot appear in the result of its binder.
-example (C : Cde) : C.Stm .closed .u32 := by
+example (C : Cde) : C.Stm .empty .u32 := by
   fail_if_success
-    have escaped : C.Stm .closed (.ptr .u32 (.local .u32 .closed)) :=
+    have escaped : C.Stm .empty (.ptr .u32 (.local .u32 .empty)) :=
       C.newRef (C.u32 0) fun p => C.ret p
   exact C.ret (C.u32 0)
 
 -- A pointer to an enclosing local survives a shorter-lived inner cell.
-example (C : Cde) (x : C.Local (.local .u32 .closed) .u32) :
-    C.Stm (.local .u32 .closed) (.ptr .u32 (.local .u32 .closed)) :=
+example (C : Cde) (x : C.Local (.local .u32 .empty) .u32) :
+    C.Stm (.local .u32 .empty) (.ptr .u32 (.local .u32 .empty)) :=
   let p := C.addr x
   C.newRef (C.u32 1) fun _ => C.ret (C.weaken p)
 
 -- The pointer cell p belongs to the outer scope. It can still hold x after weakening.
-example (C : Cde) : C.Stm .closed .unit :=
+example (C : Cde) : C.Stm .empty .unit :=
   C.withLocal (C.u32 0) fun x =>
     let original := C.addr x
     C.withLocal original fun p =>
@@ -77,14 +77,14 @@ example (C : Cde) {σ : Cde.Region} {n : Cde.Dim} (xs : C.MutArray σ n .u32)
     } : C.Stm σ .unit) =
       C.withLocal v (fun x => C.arraySet (C.weakenLocal xs) (C.weaken i) (C.dref x)) := rfl
 
-example : Semantics.backend.checkFin (σ := .closed) 3 (semIndex 3) () = .error .outOfBounds := rfl
-example : Semantics.backend.checkFin (σ := .closed) 0 (semIndex 0) () = .error .outOfBounds := rfl
-example : Semantics.backend.indexMulAdd (σ := .closed) (semIndex (2^64 - 1)) (semIndex 2) (semIndex 1)
+example : Semantics.backend.checkFin (σ := .empty) 3 (semIndex 3) () = .error .outOfBounds := rfl
+example : Semantics.backend.checkFin (σ := .empty) 0 (semIndex 0) () = .error .outOfBounds := rfl
+example : Semantics.backend.indexMulAdd (σ := .empty) (semIndex (2^64 - 1)) (semIndex 2) (semIndex 1)
     (semIndex (2^64 - 1)) () = .error .outOfBounds := rfl
 
-example (C : Cde) (empty : C.Exp .closed (.array 0 .u64)) : C.Stm .closed .unit := by
-  fail_if_success have _ : Cde.Initializer (C.Exp .closed) (.array 0 .u64) := .array fun _ => .value (C.lit 0)
-  fail_if_success have _ : C.Exp .closed (.array 3 .u64) → C.Stm .closed (.array 3 .u64) := C.ret
+example (C : Cde) (empty : C.Exp .empty (.array 0 .u64)) : C.Stm .empty .unit := by
+  fail_if_success have _ : Cde.Initializer (C.Exp .empty) (.array 0 .u64) := .array fun _ => .value (C.lit 0)
+  fail_if_success have _ : C.Exp .empty (.array 3 .u64) → C.Stm .empty (.array 3 .u64) := C.ret
   exact C.forFin 0 fun i => C.letL (C.arrayGet' empty i) fun _ => C.unit
 
 private def nestedLookup (C : Cde) {σ : Cde.Region}
@@ -105,19 +105,23 @@ example : Semantics.execute (Kernel.raggedAt Semantics.backend (Semantics.array 
 
 -- A runtime size parameter determines the bound in the semantic interpreter.
 example (env : Cde.Dim.Env) (k : Nat) :
-    (Semantics.backendWith env).checkFin (σ := .closed) (.param k) (fun _ => .ok (env k)) () =
+    (Semantics.backendWith env).checkFin (σ := .empty) (.param k) (fun _ => .ok (env k)) () =
       .error .outOfBounds := by simp
 
-private abbrev RowPtr (width : Cde.Dim) := Cde.Ty.ptr (.array width .u32) .root
+private abbrev RowPtr (width : Cde.Dim) := Cde.Ty.ptr (.array width .u32) .empty
 
-/-- Store through one input pointer and read the same cell through a fresh lookup. -/
-private def writeRoot : Cde.PairKernel (.ptr .u32 .root) := fun C {_ _} left right =>
-  C.letL (C.getAtIndex left (C.index 0)) fun dest =>
-    let value := C.add (C.load (C.getAtIndex right (C.index 0))) (C.u32 7)
-    C.seq (C.store dest value) (C.ret (C.load (C.getAtIndex left (C.index 0))))
+/-- A write to caller memory survives the temporary local, even when both inputs alias. -/
+private def writeCallerCell : Cde.PairKernel (.ptr .u32 .empty) := fun C {_ _} left right =>
+  cde {
+    let dest := C.getAtIndex left 0
+    let mut value : .u32 := C.load (C.getAtIndex right 0)
+    value += 7
+    C.store dest value
+    return C.load (C.getAtIndex left 0)
+  }
 
 example {memory : Type} (dest src : Cde.Location memory UInt32) (initial : memory) :
-    writeRoot (Semantics.backendWith (fun _ => 1) memory) (n := .param 0) (m := .param 1)
+    writeCallerCell (Semantics.backendWith (fun _ => 1) memory) (n := .param 0) (m := .param 1)
       (fun _ => .ok #v[dest]) (fun _ => .ok #v[src]) initial =
         .ok (src.get initial + 7, dest.set (src.get initial + 7) initial) := by
   let value := src.get initial + 7
@@ -128,28 +132,28 @@ example {memory : Type} (dest src : Cde.Location memory UInt32) (initial : memor
 example (x : UInt32) :
     let C := Semantics.checkedBackend 0 UInt32
     let cell : Cde.Location UInt32 UInt32 := { get := id, set := fun value _ => value }
-    Semantics.executeWith (fun _ => 0) (u := .u32) (writeRoot C (n := 1) (m := 1)
+    Semantics.executeWith (fun _ => 0) (u := .u32) (writeCallerCell C (n := 1) (m := 1)
       (fun _ => .ok #v[cell]) (fun _ => .ok #v[cell])) x = .ok (x + 7) := by rfl'
 
 -- Both native arguments point into the same allocation. Observe the caller's cell after return.
 #guard (do
-  let f ← (AArch64Cde.compilePair "write_root" writeRoot).toOption
+  let f ← (AArch64Cde.compilePair "write_caller_cell" writeCallerCell).toOption
   let cells := Mem.storeInt (Mem.storeInt (w := 64) ∅ 0x100 4 35) 0x200 8 0x100
   let data := AArch64.machine { X0 := 1, X1 := 0x200, X2 := 1, X3 := 0x200 } cells
-  let s ← (AArch64.Module.execute #[f] "write_root" data 256).toOption
+  let s ← (AArch64.Module.execute #[f] "write_caller_cell" data 256).toOption
   return (s.regs.X0, Mem.loadInt s.dmem 0x100 4)) == some (42, some 42)
 
-private def checkRoot (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
+private def checkCallerCell (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
   let word := NativeCall.InputElement.pointer .u32
   let c ← NativeCall.compileIndexedPairFunctions dir runner word word .u32 0
-    #[runner.compiler.compilePair "write_root" writeRoot]
+    #[runner.compiler.compilePair "write_caller_cell" writeCallerCell]
   let prop : Differential (UInt32 × UInt32) UInt32 (NativeCall.IndexedPairArgs UInt32 UInt32 0) UInt32 := {
     spec := fun (_, rhs) => rhs + 7
     adapter := ⟨fun (lhs, rhs) => ⟨⟨0, #[lhs], #[rhs]⟩, #v[]⟩, .ok⟩
     invokeMany := c.invokeMany }
   let report ← prop.run config #[(41, 0), (0, 0xffffffff), (7, 7)]
-  checkReport "write_root" c runner config prop report
+  checkReport "write_caller_cell" c runner config prop report
 
 /-- The row length is a procedure parameter throughout all three local declarations. -/
 private def rowPointerLocals (width : Cde.Dim) : Cde.PairKernel (RowPtr width) := fun C {_ _} xs _ =>
@@ -181,8 +185,8 @@ private def checkMemoryAssembly (runner : NativeCall.Runner) : IO Unit := do
     throw <| IO.userError s!"Memory kernels ({runner.name}) failed to compile\n{output.stderr}"
 
 /-- Exercise three subscripts through a stored pointer to an inline array. -/
-private def cubeEntry (C : Cde) {n} (input : C.Exp .closed (.array n .u64))
-    (_ : Vector (C.Exp .closed .index) 2) : C.Stm .closed .u64 :=
+private def cubeEntry (C : Cde) {n} (input : C.Exp .empty (.array n .u64))
+    (_ : Vector (C.Exp .empty .index) 2) : C.Stm .empty .u64 :=
   let init := Cde.Initializer.array fun i : Fin 2 =>
     .array fun j : Fin 2 => .array fun k : Fin 2 =>
       let offset := C.index (4 * i.val + 2 * j.val + k.val) (by have := USize.le_size; omega)
@@ -265,11 +269,11 @@ private def RaggedCase.lower (x : RaggedCase) : NativeCall.IndexedPairArgs UInt6
   ⟨⟨0, rows.flatten, offsets⟩, #v[x.beforeRows.length.toUSize, x.beforeCell.length.toUSize]⟩
 
 /-- Read through an element pointer after writing a possibly coincident index through the handle. -/
-private def writeElement (C : Cde) {n} (input : C.Exp .closed (.array n .u64)) (args : Vector (C.Exp .closed .index) 2) :
-    C.Stm .closed .u64 :=
+private def writeElement (C : Cde) {n} (input : C.Exp .empty (.array n .u64)) (args : Vector (C.Exp .empty .index) 2) :
+    C.Stm .empty .u64 :=
   let init := Cde.Initializer.array (n := 1) fun _ => .value (C.lit (k := .u64) 0)
   C.withArray init fun cells =>
-    let index (i : C.Exp .closed .index) := C.checkFin 2 (C.weaken i)
+    let index (i : C.Exp .empty .index) := C.checkFin 2 (C.weaken i)
     let value := C.getAtIndex (C.weaken input) (C.index 0)
     C.seq (C.arraySet cells (index args[0]) value)
       (C.ret (C.load (C.elementAddr (C.addr cells) (index args[1]))))
@@ -393,7 +397,7 @@ private def checkRows (dir : System.FilePath) (runner : NativeCall.Runner) (conf
   -- The raw caller normally names its left buffer length nl.
   let lengthRef ← IO.ofExcept ((C.define "nl" length).run)
   let dependencies ← IO.ofExcept (runner.compiler.compileModule (C.define "nl" length))
-  let forward (width : Cde.Dim) (name : String) := runner.compiler.compileIndexedArrays (σ := .closed)
+  let forward (width : Cde.Dim) (name : String) := runner.compiler.compileIndexedArrays
     (α := .array width .u32) (β := .array width .u32) (count := 0) name fun xs _ _ =>
       C.ret (lengthRef (C.getAtIndex xs (C.index 0)))
   let emptyShape : Cde.PairKernel (.array 0 .u32) := fun c {_ _} xs ys =>
@@ -433,13 +437,13 @@ private def checkRows (dir : System.FilePath) (runner : NativeCall.Runner) (conf
 
 def check (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) : IO Nat := do
   checkMemoryAssembly runner
-  let root ← checkRoot dir runner config
+  let caller ← checkCallerCell dir runner config
   let rows ← checkRows dir runner config
   let matrix ← checkMatrix dir runner config
   let fixed ← checkInline dir runner config
   let ragged ← checkRagged dir runner config
   let records ← Records.check dir runner config
   let inPlace ← checkSquareInPlace dir runner config
-  return root + rows + matrix + fixed + ragged + records + inPlace + (← checkRetarget dir runner config)
+  return caller + rows + matrix + fixed + ragged + records + inPlace + (← checkRetarget dir runner config)
 
 end LeanGenTests.Memory

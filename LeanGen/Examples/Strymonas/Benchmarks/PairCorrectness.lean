@@ -59,9 +59,9 @@ private theorem sumIndices_correct (values : List UInt32) (count : backend.Exp A
     (hlen : ∀ s, count s = .ok values.length)
     (hget : ∀ i x s, values[i]? = some x → value (fun _ => .ok i) s = .ok x) :
     Semantics.execute (Kernel.sumIndices backend count value) = .ok (Spec.sum values) := by
-  change Semantics.execute (backend.withAccumulator (σ := .closed) (backend.u32 0) _) = _
+  change Semantics.execute (backend.withAccumulator (σ := .empty) (backend.u32 0) _) = _
   unfold Semantics.execute
-  rw [Semantics.withAccumulator_eq_ok (Γ := .closed) (t := .u32) 0 _ () () (Spec.sum values) ?_]
+  rw [Semantics.withAccumulator_eq_ok (Γ := .empty) (t := .u32) 0 _ () () (Spec.sum values) ?_]
   · rfl
   let loc : backend.Local Acc .u32 := Semantics.localOf Cde.Location.fst
   let body := fun i => backend.addAssign loc (value (fun _ => .ok i))
@@ -81,9 +81,9 @@ private theorem sumRows_correct (xs ys : List UInt32) (f : UInt32 → UInt32 →
       (Semantics.array (t := .u32) xs.toArray) (Semantics.array (t := .u32) ys.toArray) op) =
       .ok (Spec.sum (rows f xs ys)) := by
   let row := fun a x => ys |>.foldl (fun z y => z + f x y) a
-  change Semantics.execute (backend.withAccumulator (σ := .closed) (backend.u32 0) _) = _
+  change Semantics.execute (backend.withAccumulator (σ := .empty) (backend.u32 0) _) = _
   unfold Semantics.execute
-  rw [Semantics.withAccumulator_eq_ok (Γ := .closed) (t := .u32) 0 _ () () (xs |>.foldl row 0) ?_]
+  rw [Semantics.withAccumulator_eq_ok (Γ := .empty) (t := .u32) 0 _ () () (xs |>.foldl row 0) ?_]
   · simp [row, rows, Spec.sum, List.foldl_flatMap, List.foldl_map]
   let update := fun (s : Acc.denote) x => (row s.1 x, s.2)
   let loc : backend.Local Acc .u32 := Semantics.localOf Cde.Location.fst

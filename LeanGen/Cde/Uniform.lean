@@ -7,17 +7,17 @@ set_option autoImplicit false
 
 namespace LeanGen.Cde
 
-abbrev WordExpression := (C : Cde) → C.Exp .closed .u64 → C.Exp .closed .u64
+abbrev WordExpression := (C : Cde) → C.Exp .empty .u64 → C.Exp .empty .u64
 
 /-- Two interpretations agree on how to build integer ring expressions with related operands. -/
-structure WordRingLaws (A B : Cde) (R : A.Exp .closed .u64 → B.Exp .closed .u64 → Prop) : Prop where
+structure WordRingLaws (A B : Cde) (R : A.Exp .empty .u64 → B.Exp .empty .u64 → Prop) : Prop where
   lit (v : UInt64) : R (A.lit v) (B.lit v)
   add {a b x y} : R a x → R b y → R (A.add a b) (B.add x y)
   sub {a b x y} : R a x → R b y → R (A.sub a b) (B.sub x y)
   mul {a b x y} : R a x → R b y → R (A.mul a b) (B.mul x y)
 
 theorem Relation.Laws.wordRing {A B : Cde} {R : Relation A B} (laws : R.Laws) :
-    WordRingLaws A B (R.exp .closed .u64) where
+    WordRingLaws A B (R.exp .empty .u64) where
   lit := (laws.num .u64).lit
   add ha hb := (laws.num .u64).add ha hb
   sub ha hb := (laws.num .u64).sub ha hb
@@ -26,7 +26,7 @@ theorem Relation.Laws.wordRing {A B : Cde} {R : Relation A B} (laws : R.Laws) :
 /-- A word generator is uniform for these operations if it respects *every* relation closed
 under them. This condition makes no reference to a compiler, evaluator, or return value. -/
 def UniformWordRing (e : WordExpression) : Prop :=
-  ∀ (A B : Cde) (R : A.Exp .closed .u64 → B.Exp .closed .u64 → Prop), WordRingLaws A B R →
+  ∀ (A B : Cde) (R : A.Exp .empty .u64 → B.Exp .empty .u64 → Prop), WordRingLaws A B R →
     ∀ a b, R a b → R (e A a) (e B b)
 
 theorem UniformWordRing.input : UniformWordRing (fun _ x => x) :=

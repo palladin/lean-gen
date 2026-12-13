@@ -9,7 +9,7 @@ namespace LeanGen.Examples.Strymonas.Benchmarks.Kernel
 
 open scoped LeanGen.Cde
 
-def sum (C : Cde) {n} (input : C.Exp .closed (.array n .u32)) : C.Stm .closed .u32 :=
+def sum (C : Cde) {n} (input : C.Exp .empty (.array n .u32)) : C.Stm .empty .u32 :=
   cde {
     let mut acc : .u32 := 0
     for x in input do
@@ -18,7 +18,7 @@ def sum (C : Cde) {n} (input : C.Exp .closed (.array n .u32)) : C.Stm .closed .u
   }
 
 def sumOfSquaresFrom {k : Cde.Scalar} (C : Cde) (initial : k.denote) {n}
-    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
+    (input : C.Exp .empty (.array n (.scalar k))) : C.Stm .empty (.scalar k) :=
   cde {
     let mut sum : .scalar k := C.lit initial
     for x in input do
@@ -26,15 +26,15 @@ def sumOfSquaresFrom {k : Cde.Scalar} (C : Cde) (initial : k.denote) {n}
     return sum
   }
 
-def sumOfSquares {k : Cde.Scalar} (C : Cde) {n} (input : C.Exp .closed (.array n (.scalar k))) :
-    C.Stm .closed (.scalar k) :=
+def sumOfSquares {k : Cde.Scalar} (C : Cde) {n} (input : C.Exp .empty (.array n (.scalar k))) :
+    C.Stm .empty (.scalar k) :=
   sumOfSquaresFrom C (k.ofNat 0) input
 
 /-- The benchmark as a standalone procedure over an array of 64-bit words. -/
 def sumOfSquaresProc (initial : UInt64) : CdeTop.Kernel [.array .u64] .u64 := .of fun C =>
   C.argArray "xs" fun xs => C.procBody (sumOfSquaresFrom C initial xs)
 
-def sumOfSquaresEven (C : Cde) {n} (input : C.Exp .closed (.array n .u32)) : C.Stm .closed .u32 :=
+def sumOfSquaresEven (C : Cde) {n} (input : C.Exp .empty (.array n .u32)) : C.Stm .empty .u32 :=
   cde {
     let mut sum : .u32 := 0
     for x in input do
@@ -44,12 +44,12 @@ def sumOfSquaresEven (C : Cde) {n} (input : C.Exp .closed (.array n .u32)) : C.S
   }
 
 /-- State while reducing into the kernel's single result word. -/
-abbrev Acc := Cde.Region.local .u32 .closed
+abbrev Acc := Cde.Region.local .u32 .empty
 
 /-- Nested loops visit the Cartesian product in row-major order. -/
 def sumRows (C : Cde) {n m}
-    (xs : C.Exp .closed (.array n .u32)) (ys : C.Exp .closed (.array m .u32))
-    (value : C.Exp Acc .u32 → C.Exp Acc .u32 → C.Exp Acc .u32) : C.Stm .closed .u32 :=
+    (xs : C.Exp .empty (.array n .u32)) (ys : C.Exp .empty (.array m .u32))
+    (value : C.Exp Acc .u32 → C.Exp Acc .u32 → C.Exp Acc .u32) : C.Stm .empty .u32 :=
   cde {
     let mut sum : .u32 := 0
     for x in xs do
@@ -59,16 +59,16 @@ def sumRows (C : Cde) {n m}
   }
 
 def cart (C : Cde) {n m}
-    (xs : C.Exp .closed (.array n .u32)) (ys : C.Exp .closed (.array m .u32)) : C.Stm .closed .u32 :=
+    (xs : C.Exp .empty (.array n .u32)) (ys : C.Exp .empty (.array m .u32)) : C.Stm .empty .u32 :=
   sumRows C xs ys (· * ·)
 
 def flatMapAfterZipWith (C : Cde) {n m}
-    (xs : C.Exp .closed (.array n .u32)) (ys : C.Exp .closed (.array m .u32)) : C.Stm .closed .u32 :=
+    (xs : C.Exp .empty (.array n .u32)) (ys : C.Exp .empty (.array m .u32)) : C.Stm .empty .u32 :=
   sumRows C xs ys fun x y => y + (x + x)
 
 /-- Sum exactly the values at indices below the bound. -/
 def sumIndices (C : Cde) (count : C.Exp Acc .index)
-    (value : C.Exp Acc .index → C.Exp Acc .u32) : C.Stm .closed .u32 :=
+    (value : C.Exp Acc .index → C.Exp Acc .u32) : C.Stm .empty .u32 :=
   cde {
     let mut sum : .u32 := 0
     for i in [:count] do
@@ -77,7 +77,7 @@ def sumIndices (C : Cde) (count : C.Exp Acc .index)
   }
 
 def dotProduct (C : Cde) {n m}
-    (xs : C.Exp .closed (.array n .u32)) (ys : C.Exp .closed (.array m .u32)) : C.Stm .closed .u32 :=
+    (xs : C.Exp .empty (.array n .u32)) (ys : C.Exp .empty (.array m .u32)) : C.Stm .empty .u32 :=
   cde {
     let mut sum : .u32 := 0
     for i in [:C.indexMin (C.dim n) (C.dim m)] do
@@ -87,31 +87,31 @@ def dotProduct (C : Cde) {n m}
 
 /-- Look up a pair in a virtual row-major matrix. No intermediate array is emitted. -/
 def atPair (C : Cde) {n m}
-    (xs : C.Exp .closed (.array n .u32)) (ys : C.Exp .closed (.array m .u32)) (i : C.Exp Acc .index)
+    (xs : C.Exp .empty (.array n .u32)) (ys : C.Exp .empty (.array m .u32)) (i : C.Exp Acc .index)
     (combine : C.Exp Acc .u32 → C.Exp Acc .u32 → C.Exp Acc .u32) : C.Exp Acc .u32 :=
   let width := C.dim m
   combine (C.getAtIndex (C.weaken xs) (C.indexDiv i width)) (C.getAtIndex (C.weaken ys) (C.indexMod i width))
 
 def zipWithAfterFlatMap (C : Cde) {n m}
-    (xs : C.Exp .closed (.array n .u32)) (ys : C.Exp .closed (.array m .u32)) : C.Stm .closed .u32 :=
+    (xs : C.Exp .empty (.array n .u32)) (ys : C.Exp .empty (.array m .u32)) : C.Stm .empty .u32 :=
   let limit := C.dim n
   sumIndices C (C.indexProductUpTo limit (C.dim m) limit) fun i =>
     C.getAtIndex (C.weaken xs) i + atPair C xs ys i (fun x y => y + x)
 
 def flatMapTakeUpTo (C : Cde) {n m} (limit : C.Exp Acc .index)
-    (xs : C.Exp .closed (.array n .u32)) (ys : C.Exp .closed (.array m .u32)) : C.Stm .closed .u32 :=
+    (xs : C.Exp .empty (.array n .u32)) (ys : C.Exp .empty (.array m .u32)) : C.Stm .empty .u32 :=
   sumIndices C (C.indexProductUpTo (C.dim n) (C.dim m) limit) fun i =>
     atPair C xs ys i (· * ·)
 
-def flatMapTake (C : Cde) {n m} : C.Exp .closed (.array n .u32) → C.Exp .closed (.array m .u32) → C.Stm .closed .u32 :=
+def flatMapTake (C : Cde) {n m} : C.Exp .empty (.array n .u32) → C.Exp .empty (.array m .u32) → C.Stm .empty .u32 :=
   flatMapTakeUpTo C (C.index 20_000_000)
 
 def zipFlatFlatUpTo (C : Cde) {n m} (limit : C.Exp Acc .index)
-    (xs : C.Exp .closed (.array n .u32)) (ys : C.Exp .closed (.array m .u32)) : C.Stm .closed .u32 :=
+    (xs : C.Exp .empty (.array n .u32)) (ys : C.Exp .empty (.array m .u32)) : C.Stm .empty .u32 :=
   sumIndices C (C.indexProductUpTo (C.dim n) (C.dim m) limit) fun i =>
     atPair C xs ys i (· * ·) + atPair C ys xs i (· - ·)
 
-def zipFlatFlat (C : Cde) {n m} : C.Exp .closed (.array n .u32) → C.Exp .closed (.array m .u32) → C.Stm .closed .u32 :=
+def zipFlatFlat (C : Cde) {n m} : C.Exp .empty (.array n .u32) → C.Exp .empty (.array m .u32) → C.Stm .empty .u32 :=
   zipFlatFlatUpTo C (C.index 200_000_000)
 
 def bothInBounds {σ : Cde.Region} (C : Cde) (n m : Cde.Dim) (i j : C.Local σ .index) :
@@ -156,7 +156,7 @@ def filterLoop {σ : Cde.Region} (C : Cde) {n m}
   }
 
 def zipFilterFilter (C : Cde) {n m}
-    (xs : C.Exp .closed (.array n .u32)) (ys : C.Exp .closed (.array m .u32)) : C.Stm .closed .u32 :=
+    (xs : C.Exp .empty (.array n .u32)) (ys : C.Exp .empty (.array m .u32)) : C.Stm .empty .u32 :=
   cde {
     let mut sum : .u32 := 0
     do
@@ -201,7 +201,7 @@ def decodeLoop {σ : Cde.Region} (C : Cde) {n m}
   }
 
 def decoding (C : Cde) {n m}
-    (xs : C.Exp .closed (.array n .u8)) (ys : C.Exp .closed (.array m .u8)) : C.Stm .closed .u32 :=
+    (xs : C.Exp .empty (.array n .u8)) (ys : C.Exp .empty (.array m .u8)) : C.Stm .empty .u32 :=
   cde {
     let mut sum : .u32 := 0
     do

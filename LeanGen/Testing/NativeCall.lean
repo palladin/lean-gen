@@ -70,7 +70,7 @@ inductive InputElement where
 
 abbrev InputElement.ty : InputElement → Cde.Ty
   | .scalar k => .scalar k
-  | .pointer k => .ptr (.scalar k) .root
+  | .pointer k => .ptr (.scalar k) .empty
   | .index => .index
 
 instance (e : InputElement) : Cde.IsBase e.ty := by
@@ -348,7 +348,7 @@ private def compileFunctions {Args : Type} (result : Cde.Scalar) (directory : Sy
 def compileArray (directory : System.FilePath) (runner : Runner)
     (input result : Cde.Scalar)
     (kernels : Array (String × (runner.compiler.ArrayArg 0 (.scalar input) →
-      runner.compiler.backend.Stm .closed (.scalar result)))) :
+      runner.compiler.backend.Stm .empty (.scalar result)))) :
     IO (Compiled (ArrayArgs input.denote) result.denote) :=
   let definitions := kernels |>.map fun (name, body) => runner.compiler.compileArray input result name body
   compileFunctions result directory runner definitions (bufferArguments [.scalar input] 0)
@@ -357,7 +357,7 @@ def compileArray (directory : System.FilePath) (runner : Runner)
 def compileIndexedArray (directory : System.FilePath) (runner : Runner)
     (input result : Cde.Scalar) (count : Nat)
     (kernels : Array (String × (runner.compiler.ArrayArg 0 (.scalar input) →
-      Vector (runner.compiler.backend.Exp .closed .index) count → runner.compiler.backend.Stm .closed (.scalar result)))) :
+      Vector (runner.compiler.backend.Exp .empty .index) count → runner.compiler.backend.Stm .empty (.scalar result)))) :
     IO (Compiled (IndexedArgs input.denote count) result.denote) := do
   let definitions := kernels |>.map fun (name, body) => runner.compiler.compileIndexedArray input result name body
   compileFunctions result directory runner definitions (bufferArguments [.scalar input] count)
@@ -376,7 +376,7 @@ def compileMatrix (directory : System.FilePath) (runner : Runner)
 def compileArrays (directory : System.FilePath) (runner : Runner)
     (l r result : Cde.Scalar)
     (kernels : Array (String × (runner.compiler.ArrayArg 0 (.scalar l) → runner.compiler.ArrayArg 1 (.scalar r) →
-      runner.compiler.backend.Stm .closed (.scalar result)))) :
+      runner.compiler.backend.Stm .empty (.scalar result)))) :
     IO (Compiled (PairArgs l.denote r.denote) result.denote) :=
   let definitions := kernels |>.map fun (name, body) => runner.compiler.compileArrays l r result name body
   compileFunctions result directory runner definitions (bufferArguments [.scalar l, .scalar r] 0)

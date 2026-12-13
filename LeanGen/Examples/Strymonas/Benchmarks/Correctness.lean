@@ -8,7 +8,7 @@ namespace LeanGen.Examples.Strymonas.Benchmarks
 
 open Semantics (backend)
 
-private abbrev Acc (k : Cde.Scalar) := Cde.Region.local (.scalar k) .closed
+private abbrev Acc (k : Cde.Scalar) := Cde.Region.local (.scalar k) .empty
 
 private abbrev acc {k : Cde.Scalar} : backend.Local (Acc k) (.scalar k) :=
   Semantics.localOf
@@ -20,7 +20,7 @@ private theorem fold_correct {k : Cde.Scalar} (xs : List k.denote) (initial : k.
     (step : backend.Local (Acc k) (.scalar k) → backend.Exp (Acc k) (.scalar k) →
       backend.Stm (Acc k) .unit)
     (hstep : ∀ a x, step acc (fun _ => .ok x) (a, ()) = .ok ((), (update a x, ()))) :
-    ((backend.withAccumulator (σ := .closed) (t := .scalar k) (fun _ => .ok initial) fun sum =>
+    ((backend.withAccumulator (σ := .empty) (t := .scalar k) (fun _ => .ok initial) fun sum =>
       backend.forArray (Semantics.array (t := .scalar k) xs.toArray) (step sum))
       |> Semantics.execute) = .ok (xs |>.foldl update initial) := by
   let updateState := fun (s : (Acc k).denote) x => (update s.1 x, s.2)
@@ -29,7 +29,7 @@ private theorem fold_correct {k : Cde.Scalar} (xs : List k.denote) (initial : k.
   have hfold := List.foldl_hom (fun a : k.denote => (a, ())) (g₁ := update)
     (g₂ := updateState) (l := xs) (init := initial) (by intros; rfl)
   unfold Semantics.execute
-  rw [Semantics.withAccumulator_eq_ok (Γ := .closed) (t := .scalar k) initial _ () () _ (by
+  rw [Semantics.withAccumulator_eq_ok (Γ := .empty) (t := .scalar k) initial _ () () _ (by
     simpa only [acc, List.foldl_toArray, hfold] using loop)]
   rfl
 

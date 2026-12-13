@@ -110,9 +110,8 @@ theorem highWater_enter (lev : depth σ ≤ g.level) :
 theorem Active.enter (h : Active env g w σ st) (lev : depth σ ≤ g.level) :
     Active env (g.enter off n) w σ st := by
   induction σ using depth.induct with
-  | case1 => contradiction
-  | case2 => trivial
-  | case3 t r ih =>
+  | case1 => trivial
+  | case2 t r ih =>
     rw [depth] at lev
     have outer := Nat.le_of_succ_le lev
     obtain ⟨prior,val,order,align,fits,owned,live,base,pos⟩ := h
@@ -123,9 +122,8 @@ theorem Active.enter (h : Active env g w σ st) (lev : depth σ ≤ g.level) :
 theorem Active.leave (h : Active env (g.enter off n) w σ st)
     (lev : depth σ ≤ g.level) (space : highWater env g σ ≤ 2^64 + off) (limit : off+n ≤ 32768) : Active env g w σ st := by
   induction σ using depth.induct with
-  | case1 => contradiction
-  | case2 => trivial
-  | case3 t r ih =>
+  | case1 => trivial
+  | case2 t r ih =>
     rw [depth] at lev
     have outer := Nat.le_of_succ_le lev
     rw [Active] at h

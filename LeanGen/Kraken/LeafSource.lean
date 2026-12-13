@@ -60,12 +60,12 @@ private abbrev target := g.top.toOperations
 private abbrev scope : Scope := { level := 1 }
 
 private def expression {σ : Cde.Region} {t : Cde.Ty} (a : source.Exp σ t)
-    (hs : σ = .closed) (ht : t = .scalar .u64) (v : UInt64) : Prop := by
+    (hs : σ = .empty) (ht : t = .scalar .u64) (v : UInt64) : Prop := by
   subst σ t
   exact a () = .ok v
 
 private def statement {σ : Cde.Region} {t : Cde.Ty} (a : source.Stm σ t)
-    (hs : σ = .closed) (ht : t = .scalar .u64) (v : UInt64) : Prop := by
+    (hs : σ = .empty) (ht : t = .scalar .u64) (v : UInt64) : Prop := by
   subst σ t
   exact a () = .ok (v, ())
 
@@ -89,9 +89,9 @@ def Inline {ps : List Param} {r : Cde.Scalar} (a : Semantics.Function ps r) (t :
 
 private def relation (x : UInt64) : Operations.Relation source (target g) where
   exp σ t a b := ∀ {v}, Evaluates (b.describe scope) x v →
-    ∀ (hs : σ = .closed) (ht : t = .scalar .u64), expression a hs ht v
+    ∀ (hs : σ = .empty) (ht : t = .scalar .u64), expression a hs ht v
   stm σ t a b := ∀ {e v}, b.describe scope = .app (.op "ret") e → Evaluates e x v →
-    ∀ (hs : σ = .closed) (ht : t = .scalar .u64), statement a hs ht v
+    ∀ (hs : σ = .empty) (ht : t = .scalar .u64), statement a hs ht v
   proc _ _ a b := ∀ pos, checkProc g x pos a b
   symbol ps r a b := b.definition.params = ps ∧ b.definition.result = r ∧ Inline a b.definition.body
 

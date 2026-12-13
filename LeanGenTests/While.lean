@@ -29,7 +29,7 @@ private theorem stays_in_loop : ∀ s : State, odd s.1 → Semantics.whileLoop b
     simp only [byteGuard, step, decide_eq_true (positive_of_odd _ hs)]
     exact ih _ (add_two_odd _ hs)
 
-private def kernel (C : Cde) (x : C.Exp .closed .u8) : C.Stm .closed .u32 :=
+private def kernel (C : Cde) (x : C.Exp .empty .u8) : C.Stm .empty .u32 :=
   C.withLocal x fun i => C.seq (C.while_ (C.gt (C.dref i) (C.lit 0)) (C.addAssign i (C.lit 2)))
     (C.ret (C.u32 7))
 
@@ -111,7 +111,7 @@ private def caller (C : CdeTop) : C.Module (CdeTop.Ref C [.base .u8] .u32) := do
 private def countedCaller (C : CdeTop) (useFin : Bool) : C.Module (CdeTop.Ref C [.array .u8] .u32) := do
   let cycle ← C.define "byte_cycle" (loopProc C)
   C.define "cycle_in_loop" <| C.argArray "xs" fun xs =>
-    let visit (x : C.Exp .closed .u8) := C.letL (cycle x) fun _ => C.unit
+    let visit (x : C.Exp .empty .u8) := C.letL (cycle x) fun _ => C.unit
     let loop := if useFin then C.forFin _ fun i => visit (C.arrayGet' xs i)
       else C.for_ (C.index 0) (C.arrayLen xs) fun i => visit (C.getAtIndex xs i)
     C.procBody (C.seq loop (C.ret (C.u32 17)))

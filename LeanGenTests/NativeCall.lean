@@ -55,20 +55,20 @@ def checkRejected {Args Result : Type} (compiled : Compiled Args Result)
     throw <| IO.userError s!"{name}: expected SIGABRT, received exit {rc}: {request}"
   IO.FS.removeFile request
 
-private def count (C : Cde) {size} (input : C.Exp .closed (.array size .u32)) : C.Stm .closed .u32 :=
+private def count (C : Cde) {size} (input : C.Exp .empty (.array size .u32)) : C.Stm .empty .u32 :=
   C.withAccumulator (C.u32 0) fun acc =>
     C.forArray (C.weaken input) fun _ => C.addAssign acc (C.u32 1)
 
-private def writeOnly (C : Cde) : C.Stm .closed .u32 :=
+private def writeOnly (C : Cde) : C.Stm .empty .u32 :=
   C.withLocal (C.u32 0) fun x => C.seq (C.assign x (C.u32 7)) (C.ret (C.u32 42))
 
-private def lastIteration (C : Cde) (hi : Nat) (fits : hi < USize.size) : C.Stm .closed .u32 :=
+private def lastIteration (C : Cde) (hi : Nat) (fits : hi < USize.size) : C.Stm .empty .u32 :=
   let lo := C.index (hi - 1) (Nat.lt_of_le_of_lt (Nat.sub_le hi 1) fits)
   C.withAccumulator (C.u32 0) fun acc =>
     C.for_ lo (C.index hi fits) fun _ => C.addAssign acc (C.u32 1)
 
 /-- Comparisons, remainder and bound locals must observe wrapped UInt32 values. -/
-private def wordArithmetic (C : Cde) : C.Stm .closed .u32 :=
+private def wordArithmetic (C : Cde) : C.Stm .empty .u32 :=
   cde {
     let mut x : .u32 := 0xffffffff
     let mut passed : .u32 := 0
@@ -84,7 +84,7 @@ private def wordArithmetic (C : Cde) : C.Stm .closed .u32 :=
   }
 
 /-- The loop keeps its original bound when its body changes the source local. -/
-private def boundSnapshot (C : Cde) {size} (input : C.Exp .closed (.array size .u32)) : C.Stm .closed .u32 :=
+private def boundSnapshot (C : Cde) {size} (input : C.Exp .empty (.array size .u32)) : C.Stm .empty .u32 :=
   cde {
     let mut upper : .index := C.arrayLen input
     let mut count : .u32 := 0
@@ -95,7 +95,7 @@ private def boundSnapshot (C : Cde) {size} (input : C.Exp .closed (.array size .
   }
 
 /-- Exercise index arithmetic at the target's largest index with a small input. -/
-private def indexBoundaries (C : Cde) (limit : Fin USize.size) {size} (input : C.Exp .closed (.array size .u32)) : C.Stm .closed .u32 :=
+private def indexBoundaries (C : Cde) (limit : Fin USize.size) {size} (input : C.Exp .empty (.array size .u32)) : C.Stm .empty .u32 :=
   C.withAccumulator (C.u32 0) fun passed =>
     let largest := C.index limit.val limit.isLt
     let n := C.arrayLen (C.weaken input)
@@ -111,13 +111,13 @@ private def indexBoundaries (C : Cde) (limit : Fin USize.size) {size} (input : C
     C.seq (check (C.indexDiv n zero) zero) (check (C.indexMod n zero) n)
 
 /-- Force each checked expression, including operands of zero quotients and products. -/
-private def rejectedSizes (C : Cde) (limit : Fin USize.size) : Array (String × C.Stm .closed .u32) :=
-  let zero := C.index (σ := .closed) 0
+private def rejectedSizes (C : Cde) (limit : Fin USize.size) : Array (String × C.Stm .empty .u32) :=
+  let zero := C.index (σ := .empty) 0
   let one := C.index 1
   let largest := C.index limit.val limit.isLt
   let invalid := C.indexBound zero zero
   let invalidWord := C.sizeOps.toUInt64 invalid
-  let force (e : C.Exp .closed .index) := C.letL e fun _ => C.ret (C.u32 7)
+  let force (e : C.Exp .empty .index) := C.letL e fun _ => C.ret (C.u32 7)
   #[("checked_dividend", force (C.indexDiv invalid zero)),
     ("checked_product_limit", force (C.indexProductUpTo zero zero invalid)),
     ("checked_self_comparison", force (C.cond (C.indexEq invalid invalid) zero zero)),
@@ -168,7 +168,7 @@ def checkNativeCall (directory : System.FilePath) (runner : NativeCall.Runner)
     have := USize.le_size
     omega)
   let last := lastIteration C limit.val limit.isLt
-  let cases : Array (String × (runner.compiler.ArrayArg 0 .u32 → C.Stm .closed .u32) × UInt32) := #[
+  let cases : Array (String × (runner.compiler.ArrayArg 0 .u32 → C.Stm .empty .u32) × UInt32) := #[
     ("sum", Examples.Strymonas.Benchmarks.Kernel.sum C, xs.sum),
     ("count", count C, UInt32.ofNat xs.length),
     ("constant", fun _ => C.ret (C.u32 42), 42), ("write_only", fun _ => writeOnly C, 42),

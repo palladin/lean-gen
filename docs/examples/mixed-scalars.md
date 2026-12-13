@@ -27,8 +27,8 @@ type. [Kernel](../../LeanGen/Examples/MixedScalars/Kernel.lean)
 
 ```lean
 def sumLevels (C : Cde) {n m}
-    (samples : C.Exp .closed (.array n .i16)) (gains : C.Exp .closed (.array m .f32)) :
-    C.Stm .closed .u64 :=
+    (samples : C.Exp .empty (.array n .i16)) (gains : C.Exp .empty (.array m .f32)) :
+    C.Stm .empty .u64 :=
   cde {
     let mut total : .u64 := 0
     for i in [:C.indexMin (C.dim n) (C.dim m)] do

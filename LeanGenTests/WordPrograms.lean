@@ -82,7 +82,7 @@ private instance : Plausible.Shrinkable Case := ⟨fun c =>
   c.bound.shrink.map (fun e => {c with bound := e}) ++ c.body.shrink.map (fun e => {c with body := e}) ++
   (Plausible.Shrinkable.shrink (c.x, c.y)).map (fun (x, y) => {c with x, y})⟩
 
-private def Case.kernel (c : Case) (C : Cde) (xs : C.Exp .closed (.array (.param 0) .u8)) : C.Stm .closed .u8 :=
+private def Case.kernel (c : Case) (C : Cde) (xs : C.Exp .empty (.array (.param 0) .u8)) : C.Stm .empty .u8 :=
   let x := C.getAtIndex xs (C.index 0)
   let y := C.getAtIndex xs (C.index 1)
   C.letL (c.bound.emit C x y) fun z => C.ret (c.body.emit C z y)
@@ -107,7 +107,7 @@ private def observations (dir : System.FilePath) (runner : NativeCall.Runner) (c
         return .ok result[0]!
       catch err => return .error (toString err)
 
-private def destinations (C : Cde) : Array (String × C.Stm .closed .u8) := Id.run do
+private def destinations (C : Cde) : Array (String × C.Stm .empty .u8) := Id.run do
   let negOne := C.neg (C.lit (k := .u8) 1)
   return #[("return_byte", C.ret negOne),
     ("let_byte", C.letL negOne C.ret),

@@ -34,14 +34,14 @@ def Spec.sumOfSquares (xs : List UInt64) : UInt64 :=
 Lean infers that `n` has type `Cde.Dim` from `.array n .u64`. At a call,
 Lean infers the value of `n` from the input array's type. The loop reads each
 element with an index of type `.fin n`. The backend argument `(C : Cde)`
-supplies the operations used by the `cde` block. In `C.Stm .closed .u64`,
-`.closed` means there are no enclosing local cells. The result type `.u64`
+supplies the operations used by the `cde` block. In `C.Stm .empty .u64`,
+`.empty` means there are no enclosing local cells. The result type `.u64`
 denotes Lean `UInt64` and occupies one AArch64 word.
 [Object types](../../LeanGen/Cde/Ty.lean) · [Benchmark kernels](../../LeanGen/Examples/Strymonas/Benchmarks/Kernel.lean)
 
 ```lean
-def Kernel.sumOfSquares (C : Cde) {n} (input : C.Exp .closed (.array n .u64)) :
-    C.Stm .closed .u64 :=
+def Kernel.sumOfSquares (C : Cde) {n} (input : C.Exp .empty (.array n .u64)) :
+    C.Stm .empty .u64 :=
   cde {
     let mut sum : .u64 := 0
     for x in input do
@@ -54,15 +54,15 @@ The block expands to calls on `C`. The two definitions are equal by `rfl` for
 every backend.
 
 ```lean
-def desugared (C : Cde) {n} (input : C.Exp .closed (.array n .u64)) :
-    C.Stm .closed .u64 :=
+def desugared (C : Cde) {n} (input : C.Exp .empty (.array n .u64)) :
+    C.Stm .empty .u64 :=
   C.withLocal (C.lit (k := .u64) 0) fun sum =>
     C.seq
       (C.forArray (C.weaken input) fun x =>
         C.addAssign sum (C.mul x x))
       (C.ret (C.dref sum))
 
-example (C : Cde) {n} (xs : C.Exp .closed (.array n .u64)) :
+example (C : Cde) {n} (xs : C.Exp .empty (.array n .u64)) :
     Kernel.sumOfSquares C xs = desugared C xs := rfl
 ```
 
@@ -70,8 +70,8 @@ example (C : Cde) {n} (xs : C.Exp .closed (.array n .u64)) :
 <summary>Expand the loop and assignment into primitive operations</summary>
 
 ```lean
-def primitives (C : Cde) {n} (input : C.Exp .closed (.array n .u64)) :
-    C.Stm .closed .u64 :=
+def primitives (C : Cde) {n} (input : C.Exp .empty (.array n .u64)) :
+    C.Stm .empty .u64 :=
   C.newRef (C.lit (k := .u64) 0) fun p =>
     C.seq
       (C.forFin n fun i =>
@@ -79,7 +79,7 @@ def primitives (C : Cde) {n} (input : C.Exp .closed (.array n .u64)) :
           C.store p (C.add (C.load p) (C.mul x x)))
       (C.ret (C.load p))
 
-example (C : Cde) {n} (xs : C.Exp .closed (.array n .u64)) :
+example (C : Cde) {n} (xs : C.Exp .empty (.array n .u64)) :
     desugared C xs = primitives C xs := rfl
 ```
 

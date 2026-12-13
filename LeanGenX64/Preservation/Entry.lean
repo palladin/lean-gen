@@ -102,13 +102,13 @@ inductive Formals (env : Cde.Dim.Env) :
   | nil {R s} : Formals env R s [] R s
   | scalar {R S : Relation env} {s u t : BuildState} {k : Cde.Scalar} {x : k.denote} {v rest} :
     (Build.parameter (.scalar k)).run s = .ok (v, u) →
-    Formals env (R.bind (σ := .closed) (t := .scalar k) (fun _ => .ok x) (operand v)) u rest S t →
+    Formals env (R.bind (σ := .empty) (t := .scalar k) (fun _ => .ok x) (operand v)) u rest S t →
     Formals env R s (.scalar k x :: rest) S t
   | array {R S : Relation env} {s u v t : BuildState} {k : Cde.Scalar} {xs : Array k.denote}
       {len ptr rest} (size : xs.size = env v.dimensions.size) :
     (Build.parameter .size).run s = .ok (len, u) →
     (Build.parameter .ptr).run u = .ok (ptr, v) →
-    Formals env (R.bind (σ := .closed) (t := .array (.param v.dimensions.size) (.scalar k))
+    Formals env (R.bind (σ := .empty) (t := .array (.param v.dimensions.size) (.scalar k))
       (fun _ => .ok (xs.toVector.cast size)) (operand ptr))
       {v with dimensions := v.dimensions.push len} rest S t →
     Formals env R s (.array k xs :: rest) S t
@@ -158,9 +158,9 @@ structure Entry (env : Cde.Dim.Env) (r : Cde.Scalar) (R : Relation env)
     (s : BuildState) (args : List Actual) (value : Except Semantics.Fault r.denote)
     (ret : Slot) (final : BuildState) : Prop where
   opened : ∃ (S : Relation env) (t : BuildState)
-    (a : (Semantics.kernelOperations env).Stm .closed (.scalar r))
-    (b : kernelOperations.Stm .closed (.scalar r)),
-    Formals env R s args S t ∧ Derives S (.stm .closed (.scalar r)) a b ∧
+    (a : (Semantics.kernelOperations env).Stm .empty (.scalar r))
+    (b : kernelOperations.Stm .empty (.scalar r)),
+    Formals env R s args S t ∧ Derives S (.stm .empty (.scalar r)) a b ∧
     value = Semantics.executeWith env a ∧ (resultAction b).run t = .ok (ret, final)
 
 private theorem keep_size {i n : Nat} (ps : List Param) (xs : ProcArgs ps)

@@ -58,7 +58,7 @@ def LocationPath.location {env : Dim.Env} {r : Region} {t : Ty} :
 
 /-- Stack slots are numbered from the outside so entering a nested local preserves outer addresses. -/
 def depth : Region → Nat
-  | .root | .closed => 0
+  | .empty => 0
   | .local _ parent => depth parent + 1
 
 def extent (env : Dim.Env) (t : Ty) := cellCount env t * (leafType t).bytes
@@ -186,14 +186,13 @@ def Contents (env : Dim.Env) (g : World) (w : Words) :
   | t, x, v => Raw env g t x v
 
 def highWater (env : Dim.Env) (g : World) : Region → Nat
-  | .closed | .root => 0
+  | .empty => 0
   | .local t parent => rank (g.slots (depth parent)) + extent env t
 
 /-- Each lexical scope owns a disjoint allocation above its parent. -/
 def Active (env : Dim.Env) (g : World) (w : Words) :
     (σ : Region) → σ.denoteIn env → Prop
-  | .closed, _ => True
-  | .root, _ => False
+  | .empty, _ => True
   | .local t parent, st =>
     let off := g.slots (depth parent)
     Active env g w parent st.2 ∧ Stored env g w t st.1 off ∧

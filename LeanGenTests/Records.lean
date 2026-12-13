@@ -28,7 +28,7 @@ example (C : Cde) {σ : Cde.Region} (p : C.Local σ Kernel.Point) :
       C.assign (C.field p Kernel.Point.xField) (C.add (C.dref (C.field p Kernel.Point.xField)) (C.u32 1)) :=
   rfl
 
-example (C : Cde) : C.Stm .closed .u32 := by
+example (C : Cde) : C.Stm .empty .u32 := by
   fail_if_success exact cde { let mut p : Kernel.Point := { x := 1 }; return p.x }
   fail_if_success exact cde { let mut p : Kernel.Point := { x := 1, x := 2, y := 3 }; return p.x }
   fail_if_success exact cde { let mut p : Kernel.Point := { x := 1, y := 2, z := 3 }; return p.x }
@@ -36,11 +36,11 @@ example (C : Cde) : C.Stm .closed .u32 := by
   fail_if_success exact cde { let mut p : Kernel.Point := { x := 1, y := 2 }; p.x := C.index 3; return p.x }
   exact cde { let mut p : Kernel.Point := { y := 4, x := 3 }; return p.x }
 
-example (C : Cde) (p : C.Local .closed Kernel.Point) : C.Stm .closed .u32 := by
+example (C : Cde) (p : C.Local .empty Kernel.Point) : C.Stm .empty .u32 := by
   fail_if_success exact C.ret (C.dref (C.field p Kernel.Particle.massField))
   fail_if_success exact C.assign p (C.load (C.addr p))
   fail_if_success
-    have escape : C.Stm .closed (.ptr .u32 (.local Kernel.Point .closed)) :=
+    have escape : C.Stm .empty (.ptr .u32 (.local Kernel.Point .empty)) :=
       cde { let mut q : Kernel.Point := { x := 3, y := 4 }; return C.addr q.x }
   exact C.ret (C.dref (C.field p Kernel.Point.xField))
 
@@ -48,7 +48,7 @@ example : Semantics.execute (Kernel.pointNorm Semantics.backend (fun _ => .ok 3)
     .ok 32 := rfl
 
 -- A failure in a later field prevents the body from running, even if it reads only x.
-private def failingInit (C : Cde) : C.Stm .closed .u32 :=
+private def failingInit (C : Cde) : C.Stm .empty .u32 :=
   cde {
     let mut p : Kernel.Point := { x := 3, y := C.check (C.lt (C.u32 1) (C.u32 0)) (C.u32 4) }
     return p.x
@@ -61,8 +61,8 @@ cde_struct Entry where
   value : .u32
   count : .u16
 
-private def recordArray (C : Cde) (x y : C.Exp .closed .u32) : C.Stm .closed .u32 :=
-  let init : Cde.Initializer (C.Exp .closed) (.array 2 Entry) := .array fun _ =>
+private def recordArray (C : Cde) (x y : C.Exp .empty .u32) : C.Stm .empty .u32 :=
+  let init : Cde.Initializer (C.Exp .empty) (.array 2 Entry) := .array fun _ =>
     .cons (.value (C.lit 3)) (.cons (.value x) (.last (.value (C.lit 500))))
   C.withArray init fun table =>
     let first := Cde.Place.here (C.elementAddr (C.addr table) (C.fin 0))
@@ -91,10 +91,10 @@ example (x y : UInt32) :
   rfl
 
 cde_struct RefCell where
-  link : .ptr .u32 (.local .u32 .closed)
+  link : .ptr .u32 (.local .u32 .empty)
   flag : .bool
 
-private def pointerField (C : Cde) : C.Stm .closed .u32 :=
+private def pointerField (C : Cde) : C.Stm .empty .u32 :=
   cde {
     let mut x : .u32 := 1
     let mut p : RefCell := { flag := x < 2, link := C.addr x }

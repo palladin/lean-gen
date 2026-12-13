@@ -81,7 +81,13 @@ kernel diverges, every finite budget gives `out of fuel`.
 | [Strymonas v2 examples](docs/examples/strymonas.md) | Explore 11 microbenchmarks, from dot products to decoding, plus introductory kernels and signal-processing specs. |
 | [Arrays and pointers](LeanGen/Examples/Memory/Kernel.lean) | Read a matrix with `a[i][j]` and update a caller-owned array with `xs[i] := x * x`. Each index carries its dimension’s bound. The examples also cover ragged rows, inline arrays, and pointer-to-pointer writes. [Lean proofs](LeanGen/Examples/Memory/Correctness.lean) · [AArch64 proof](LeanGen/Examples/Memory/Kraken.lean) · [x86-64 proof](LeanGenX64/Examples.lean) · [Native tests](LeanGenTests/Memory.lean) |
 
-### Local records
+### Regions and local records
+
+A [region](LeanGen/Cde/Ty.lean) tracks the stack of live local cells.
+`.empty` means the kernel has no locals. The evaluator starts with the
+caller's memory, which defaults to `Unit`. A mutable binding extends the
+stack to `.local t σ`. Its address can be used in that scope and nested
+scopes, and Lean rejects attempts to return it to the enclosing scope.
 
 With `open scoped LeanGen.Cde`, [`cde_struct`](LeanGen/Cde/Record.lean) declares
 a `Cde.Ty` and typed field paths. For example, `p.x` reads from the place
@@ -92,7 +98,7 @@ cde_struct Point where
   x : .u32
   y : .u32
 
-def pointNorm (C : Cde) (x y : C.Exp .closed .u32) : C.Stm .closed .u32 :=
+def pointNorm (C : Cde) (x y : C.Exp .empty .u32) : C.Stm .empty .u32 :=
   cde {
     let mut p : Point := { x := x, y := y }
     p.x := p.x + 1

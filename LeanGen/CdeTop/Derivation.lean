@@ -220,14 +220,14 @@ inductive Derives : (R : Relation A B) → (q : Form) → q.denote A → q.denot
         Derives (R.bind x y) (.stm (.local t σ) u) (f x) (g y)) →
       Derives R (.stm σ u) (A.newStorage a f) (B.newStorage b g)
   | procBody {R : Relation A B} {r : Scalar} {a b} :
-      Derives R (.stm .closed (.scalar r)) a b → Derives R (.proc [] r) (A.procBody a) (B.procBody b)
+      Derives R (.stm .empty (.scalar r)) a b → Derives R (.proc [] r) (A.procBody a) (B.procBody b)
   | argBase {R : Relation A B} {k r : Scalar} {ps : List Param} {f g} (hint : String) :
-      (∀ {x : A.Exp .closed (.scalar k)} {y}, Derives (R.bind x y) (.proc ps r) (f x) (g y)) →
+      (∀ {x : A.Exp .empty (.scalar k)} {y}, Derives (R.bind x y) (.proc ps r) (f x) (g y)) →
       Derives R (.proc (.base k :: ps) r) (A.argBase hint f) (B.argBase hint g)
   | argArray {R : Relation A B} {k r : Scalar} {ps : List Param} (hint : String)
-      {f : {n : Dim} → A.Exp .closed (.array n (.scalar k)) → A.Proc ps r}
-      {g : {n : Dim} → B.Exp .closed (.array n (.scalar k)) → B.Proc ps r} :
-      (∀ n {x : A.Exp .closed (.array n (.scalar k))} {y}, Derives (R.bind x y) (.proc ps r) (@f n x) (@g n y)) →
+      {f : {n : Dim} → A.Exp .empty (.array n (.scalar k)) → A.Proc ps r}
+      {g : {n : Dim} → B.Exp .empty (.array n (.scalar k)) → B.Proc ps r} :
+      (∀ n {x : A.Exp .empty (.array n (.scalar k))} {y}, Derives (R.bind x y) (.proc ps r) (@f n x) (@g n y)) →
       Derives R (.proc (.array k :: ps) r) (A.argArray hint @f) (B.argArray hint @g)
   | invoke {R : Relation A B} {σ : Region} {ps : List Param} {r : Scalar} {a b} :
       R.symbol ps r a b → Derives R (.call σ ps r) (A.call a) (B.call b)

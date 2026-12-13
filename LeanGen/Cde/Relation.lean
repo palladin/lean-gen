@@ -137,13 +137,13 @@ def calls (R : Relation A B) (σ : Cde.Region) (r : Cde.Scalar) :
       calls R σ r rest (a x) (b y)
 
 structure Laws (R : Relation A B) : Prop extends Cde.Relation.Laws R.toRelation where
-  procBody {r : Cde.Scalar} : (R.stm .closed (.scalar r) ⇒ᵣ R.proc [] r) A.procBody B.procBody
+  procBody {r : Cde.Scalar} : (R.stm .empty (.scalar r) ⇒ᵣ R.proc [] r) A.procBody B.procBody
   argBase {k r : Cde.Scalar} {ps : List Param} (hint : String) :
-    ((R.exp .closed (.scalar k) ⇒ᵣ R.proc ps r) ⇒ᵣ R.proc (.base k :: ps) r) (A.argBase hint) (B.argBase hint)
+    ((R.exp .empty (.scalar k) ⇒ᵣ R.proc ps r) ⇒ᵣ R.proc (.base k :: ps) r) (A.argBase hint) (B.argBase hint)
   argArray {k r : Cde.Scalar} {ps : List Param} (hint : String)
-      {a : {n : Cde.Dim} → A.Exp .closed (.array n (.scalar k)) → A.Proc ps r}
-      {b : {n : Cde.Dim} → B.Exp .closed (.array n (.scalar k)) → B.Proc ps r} :
-    (∀ n, (R.exp .closed (.array n (.scalar k)) ⇒ᵣ R.proc ps r) (@a n) (@b n)) →
+      {a : {n : Cde.Dim} → A.Exp .empty (.array n (.scalar k)) → A.Proc ps r}
+      {b : {n : Cde.Dim} → B.Exp .empty (.array n (.scalar k)) → B.Proc ps r} :
+    (∀ n, (R.exp .empty (.array n (.scalar k)) ⇒ᵣ R.proc ps r) (@a n) (@b n)) →
       R.proc (.array k :: ps) r (A.argArray hint @a) (B.argArray hint @b)
   call {σ : Cde.Region} {ps : List Param} {r : Cde.Scalar} {a b} : R.symbol ps r a b →
     R.calls σ r ps (A.call a) (B.call b)

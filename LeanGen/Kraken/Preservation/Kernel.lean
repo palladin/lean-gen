@@ -127,11 +127,11 @@ def Callee (m : Image) (bytes : Nat) (name : String) (ps : List Param) (k : Cde.
 
 def BodyCorrect : Prop :=
   ∀ {env : Cde.Dim.Env} {k : Cde.Scalar} {R : Relation env} {s t : BuildState}
-    {a : (Semantics.kernelOperations env).Stm .closed (.scalar k)}
-    {b : kernelOperations.Stm .closed (.scalar k)} {ret : Slot} {name : String}
+    {a : (Semantics.kernelOperations env).Stm .empty (.scalar k)}
+    {b : kernelOperations.Stm .empty (.scalar k)} {ret : Slot} {name : String}
     {args : List Actual} {m : Image} {o extra : Nat} {rest : DataMem} {c : Activation},
     Formals env (empty env) {name} args R s →
-    Derives R (.stm .closed (.scalar k)) a b →
+    Derives R (.stm .empty (.scalar k)) a b →
     (resultAction b).run s = .ok (ret, t) →
     Loaded m o t → t.size ≤ c.final.size → RuntimeLinked m extra →
     c.caller = outside c.initial (Build.frameBytes c.final + 16) extra rest args →

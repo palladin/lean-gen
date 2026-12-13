@@ -21,9 +21,9 @@ abbrev compileIndexedArray (element result : Cde.Scalar) {count : Nat} :=
   generator.compileIndexedArray element result (count := count)
 abbrev compileMatrix := generator.compileMatrix
 abbrev compileArrays := generator.compileArrays
-abbrev compileIndexedArrays {σ : Cde.Region} {α β : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β]
+abbrev compileIndexedArrays {α β : Cde.Ty} [Cde.IsBase α] [Cde.IsBase β]
     {result : Cde.Scalar} {count : Nat} :=
-  generator.compileIndexedArrays (σ := σ) (α := α) (β := β) (result := result) (count := count)
+  generator.compileIndexedArrays (α := α) (β := β) (result := result) (count := count)
 abbrev compilePair {α : Cde.Ty} [Cde.IsBase α] := generator.compilePair (α := α)
 abbrev compileKernel {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
     (p : CdeTop.Kernel ps r) : Except String X64.Module :=

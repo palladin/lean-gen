@@ -457,11 +457,11 @@ private def checkedWhile (condition : Exp σ .bool) (body : Stm σ .unit) : Nat 
 abbrev checkedBackend (fuel : Nat) (memory : Type := Unit) (env : Cde.Dim.Env := fun _ => 0) : Cde :=
   evaluator env memory (fun condition body => checkedWhile condition body fuel)
 
-/-- Run a closed statement and return its value or its first fault. -/
-def execute (program : backend.Stm .closed t) : Except Fault t.denote :=
+/-- Start with no local cells and the default caller store of type `Unit`. -/
+def execute (program : backend.Stm .empty t) : Except Fault t.denote :=
   program () |> Functor.map Prod.fst
 
-/-- Run with the supplied dimensions and caller store. Closed kernels start with the empty stack. -/
+/-- Start with no local cells and the supplied dimensions and caller store. -/
 def executeWith (env : Cde.Dim.Env) {u : Cde.Ty} {memory : Type}
     (program : StmWith env memory memory u) (initial : memory := by exact ()) :
     Except Fault (u.denoteWith (.ofEnv env memory)) := (program initial).map Prod.fst

@@ -19,7 +19,7 @@ structure Example (Input : Type) (Program : Type u) where
   spec : Input → UInt32
   program : Program
 
-def arrayExamples (g : Native.Generator) : Array (Example (List UInt32) (g.ArrayArg 0 .u32 → g.Stm .closed .u32)) :=
+def arrayExamples (g : Native.Generator) : Array (Example (List UInt32) (g.ArrayArg 0 .u32 → g.Stm .empty .u32)) :=
   let C := g.backend
   #[⟨"sum_squares", Benchmarks.Spec.sumOfSquares, Benchmarks.Kernel.sumOfSquares C⟩,
     ⟨"sum", Benchmarks.Spec.sum, Benchmarks.Kernel.sum C⟩,

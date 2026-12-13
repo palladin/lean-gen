@@ -151,7 +151,7 @@ private def bitwiseAndFixture : PairExample .u32 where
   program := fun C {_ _} xs ys => Benchmarks.Kernel.sumRows C xs ys C.logAnd
 
 example (x y : UInt32) :
-    (Semantics.backend.logAnd (σ := .closed) (Semantics.backend.u32 x) (Semantics.backend.u32 y)) () =
+    (Semantics.backend.logAnd (σ := .empty) (Semantics.backend.u32 x) (Semantics.backend.u32 y)) () =
       .ok (x &&& y) := rfl
 
 /-- An empty input makes its head read fail. Both orientations of `cond` must skip that read. -/

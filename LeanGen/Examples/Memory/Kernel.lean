@@ -16,7 +16,7 @@ cde_struct Particle where
   mass : .f32
 
 /-- Move a point one step along the x-axis and compute its squared norm. -/
-def pointNorm (C : Cde) (x y : C.Exp .closed .u32) : C.Stm .closed .u32 :=
+def pointNorm (C : Cde) (x y : C.Exp .empty .u32) : C.Stm .empty .u32 :=
   cde {
     let mut p : Point := { x := x, y := y }
     p.x := p.x + 1
@@ -24,8 +24,8 @@ def pointNorm (C : Cde) (x y : C.Exp .closed .u32) : C.Stm .closed .u32 :=
   }
 
 /-- Move a particle by (1, 2). The pointer to y aliases the nested field. -/
-def particleMoment (C : Cde) (x y : C.Exp .closed .u32) (mass : C.Exp .closed .f32) :
-    C.Stm .closed .f32 :=
+def particleMoment (C : Cde) (x y : C.Exp .empty .u32) (mass : C.Exp .empty .f32) :
+    C.Stm .empty .f32 :=
   cde {
     let mut p : Particle := {
       position := { x := x, y := y }
@@ -63,9 +63,9 @@ def matrixAt (C : Cde) {σ : Cde.Region} {m n}
   cde { return a[i][j] }
 
 /-- Offset tables describe ragged rows at the calling boundary. -/
-def raggedAt (C : Cde) {n m} (data : C.Exp .closed (.array n .u64))
-    (offsets : C.Exp .closed (.array m .index))
-    (i j : C.Exp .closed .index) : C.Stm .closed .u64 :=
+def raggedAt (C : Cde) {n m} (data : C.Exp .empty (.array n .u64))
+    (offsets : C.Exp .empty (.array m .index))
+    (i j : C.Exp .empty .index) : C.Stm .empty .u64 :=
   cde {
     let lo := C.getAtIndex offsets i
     let hi := C.getAtIndex offsets (C.indexNext i (C.dim m))
@@ -75,15 +75,15 @@ def raggedAt (C : Cde) {n m} (data : C.Exp .closed (.array n .u64))
   }
 
 /-- Read a cell of an initialized 2 × 3 inline array of UInt64 values. -/
-def inlineAt (C : Cde) (cell : Fin 2 → Fin 3 → C.Exp .closed .u64)
-    (i : C.Exp .closed (.fin 2)) (j : C.Exp .closed (.fin 3)) : C.Stm .closed .u64 :=
+def inlineAt (C : Cde) (cell : Fin 2 → Fin 3 → C.Exp .empty .u64)
+    (i : C.Exp .empty (.fin 2)) (j : C.Exp .empty (.fin 3)) : C.Stm .empty .u64 :=
   let init := Cde.Initializer.array fun r =>
     .array fun c => .value (cell r c)
   C.newArray init fun matrix =>
     matrixAt C (C.load matrix) (C.weaken i) (C.weaken j)
 
 /-- Follow a pointer to a pointer, retarget it, and observe both locals through a single scalar result. -/
-def retarget (C : Cde) (first second : C.Exp .closed .u32) : C.Stm .closed .u64 :=
+def retarget (C : Cde) (first second : C.Exp .empty .u32) : C.Stm .empty .u64 :=
   cde {
     let mut x : .u32 := 1
     let mut z : .u32 := 10
@@ -103,18 +103,18 @@ def retargetProc : CdeTop.Kernel [.base .u32, .base .u32] .u64 := .of fun C =>
       C.procBody (retarget C first second)
 
 /-- Supply six row-major values to the fixed-size initializer. -/
-def inlineEntry (C : Cde) {n} (data : C.Exp .closed (.array n .u64)) (args : Vector (C.Exp .closed .index) 2) :=
+def inlineEntry (C : Cde) {n} (data : C.Exp .empty (.array n .u64)) (args : Vector (C.Exp .empty .index) 2) :=
   inlineAt C (fun r c =>
     let i := C.index (r.val * 3 + c.val) (by have := USize.le_size; omega)
     C.getAtIndex data i) (C.checkFin 2 args[0]) (C.checkFin 3 args[1])
 
-def raggedEntry (C : Cde) {n m} (data : C.Exp .closed (.array n .u64))
-    (offsets : C.Exp .closed (.array m .index))
-    (args : Vector (C.Exp .closed .index) 2) :=
+def raggedEntry (C : Cde) {n m} (data : C.Exp .empty (.array n .u64))
+    (offsets : C.Exp .empty (.array m .index))
+    (args : Vector (C.Exp .empty .index) 2) :=
   raggedAt C data offsets args[0] args[1]
 
-def retargetEntry (C : Cde) {n} (data : C.Exp .closed (.array n .u32)) :=
-  let word (i : C.Exp .closed .index) := C.getAtIndex data i
+def retargetEntry (C : Cde) {n} (data : C.Exp .empty (.array n .u32)) :=
+  let word (i : C.Exp .empty .index) := C.getAtIndex data i
   retarget C (word (C.index 0)) (word (C.index 1))
 
 end LeanGen.Examples.Memory.Kernel

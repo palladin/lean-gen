@@ -83,9 +83,8 @@ theorem Holds.kept (h : Holds g.c w v raw) (early : Earlier s v) (keep : Kept s 
 theorem Active.kept (h : Active env g w σ st) (ctx : Scope g R s) (keep : Kept s w w') :
     Active env g w' σ st := by
   induction σ using depth.induct with
-  | case1 => contradiction
-  | case2 => trivial
-  | case3 cell parent ih =>
+  | case1 => trivial
+  | case2 cell parent ih =>
     obtain ⟨prior, val, order, align, fits, owned, live, base⟩ := h
     exact ⟨ih prior, val.stable base.1 (fun i hi => keep _ (ctx.allocated (owned i hi))),
       order, align, fits, owned, live, base⟩

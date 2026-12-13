@@ -41,7 +41,7 @@ private def observe (k : Cde.Scalar) : k.denote → Nat :=
   | .f64 => fun x => if x.isNaN then 0x7ff8000000000000 else x.toBits.toNat
 
 private def lastValue {k : Cde.Scalar} (C : Cde) {n}
-    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
+    (input : C.Exp .empty (.array n (.scalar k))) : C.Stm .empty (.scalar k) :=
   cde {
     let mut last : .scalar k := 0
     for x in input do last := x
@@ -49,7 +49,7 @@ private def lastValue {k : Cde.Scalar} (C : Cde) {n}
   }
 
 private def selfCompare {k : Cde.Scalar} (C : Cde) {n}
-    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
+    (input : C.Exp .empty (.array n (.scalar k))) : C.Stm .empty (.scalar k) :=
   cde {
     let mut result : .scalar k := 0
     for x in input do
@@ -61,7 +61,7 @@ private def selfCompare {k : Cde.Scalar} (C : Cde) {n}
   }
 
 private def arithmetic {k : Cde.Scalar} (C : Cde) {n}
-    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
+    (input : C.Exp .empty (.array n (.scalar k))) : C.Stm .empty (.scalar k) :=
   cde {
     let mut acc : .scalar k := 0
     for x in input do
@@ -72,7 +72,7 @@ private def arithmetic {k : Cde.Scalar} (C : Cde) {n}
   }
 
 private def divide {k : Cde.Scalar} (C : Cde) {n}
-    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
+    (input : C.Exp .empty (.array n (.scalar k))) : C.Stm .empty (.scalar k) :=
   cde {
     let mut acc : .scalar k := 0
     for i in [:C.arrayLen input] do
@@ -84,7 +84,7 @@ private def divide {k : Cde.Scalar} (C : Cde) {n}
 /-- With x equal to one ulp at 1, the product rounds to 1. Contracting the
 multiplication and subtraction would give a nonzero result. -/
 private def rounding {k : Cde.Scalar} (C : Cde) {n}
-    (input : C.Exp .closed (.array n (.scalar k))) : C.Stm .closed (.scalar k) :=
+    (input : C.Exp .empty (.array n (.scalar k))) : C.Stm .empty (.scalar k) :=
   cde {
     let mut result : .scalar k := 0
     for x in input do result := (1 + x) * (1 - x) - 1
@@ -92,7 +92,7 @@ private def rounding {k : Cde.Scalar} (C : Cde) {n}
   }
 
 private def convertLast (src dst : Cde.Scalar)
-    (C : Cde) {n} (input : C.Exp .closed (.array n (.scalar src))) : C.Stm .closed (.scalar dst) :=
+    (C : Cde) {n} (input : C.Exp .empty (.array n (.scalar src))) : C.Stm .empty (.scalar dst) :=
   cde {
     let mut last : .scalar dst := C.lit (dst.ofBits 0)
     for x in input do last := C.cast dst x
@@ -122,7 +122,7 @@ private def targets : List Cde.Scalar :=
 
 private structure Case (g : Native.Generator) (k : Cde.Scalar) where
   name : String
-  kernel : g.ArrayArg 0 (.scalar k) → g.backend.Stm .closed (.scalar k)
+  kernel : g.ArrayArg 0 (.scalar k) → g.backend.Stm .empty (.scalar k)
   spec : List k.denote → k.denote
   bits : k.denote → Nat
 

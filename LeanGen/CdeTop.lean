@@ -82,13 +82,13 @@ structure CdeTop.Operations extends Cde where
   /-- The result of interpreting a completed, named definition. -/
   Symbol : List CdeTop.Param → Cde.Scalar → Type
   /-- Finish binding the parameters and use the statement as the function body. -/
-  procBody : {r : Cde.Scalar} → Stm .closed (.scalar r) → Proc [] r
+  procBody : {r : Cde.Scalar} → Stm .empty (.scalar r) → Proc [] r
   /-- Bind a scalar parameter for use in subsequent binders and the body. -/
   argBase : {k r : Cde.Scalar} → {ps : List CdeTop.Param} → String →
-    (Exp .closed (.scalar k) → Proc ps r) → Proc (.base k :: ps) r
+    (Exp .empty (.scalar k) → Proc ps r) → Proc (.base k :: ps) r
   /-- Bind a read-only array together with the dimension of this particular argument. -/
   argArray : {k r : Cde.Scalar} → {ps : List CdeTop.Param} → String →
-    ({n : Cde.Dim} → Exp .closed (.array n (.scalar k)) → Proc ps r) → Proc (.array k :: ps) r
+    ({n : Cde.Dim} → Exp .empty (.array n (.scalar k)) → Proc ps r) → Proc (.array k :: ps) r
   /-- Apply a supplied procedure in the caller's local scope. -/
   call : {ps : List CdeTop.Param} → {r : Cde.Scalar} → {σ : Cde.Region} →
     Symbol ps r → CdeTop.Call (Exp σ) r ps

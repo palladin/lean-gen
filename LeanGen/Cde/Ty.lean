@@ -65,12 +65,11 @@ mutual
     | member (name : String) (field rest : Ty)
     deriving DecidableEq
 
-  /-- The object locals available when taking an address. Regions erase on emission. -/
+  /-- The lexical stack of addressable cells. Regions erase on emission. -/
   inductive Region where
-    /-- The caller's writable storage. -/
-    | root
-    /-- The empty local stack of a kernel with value-only inputs. -/
-    | closed
+    /-- No local cells. The evaluator supplies the caller store, which defaults to `Unit`. -/
+    | empty
+    /-- One live cell above the enclosing region. -/
     | local (cell : Ty) (parent : Region)
     deriving DecidableEq
 end
@@ -88,8 +87,7 @@ mutual
     | .member _ t rest => t.denoteWith types × rest.denoteWith types
 
   abbrev Region.denoteWith (types : Dim.Types) : Region → Type
-    | .root => types.Memory
-    | .closed => Unit
+    | .empty => types.Memory
     | .local t r => t.denoteWith types × r.denoteWith types
 end
 
@@ -100,14 +98,6 @@ abbrev Ty.denote := Ty.denoteIn (fun _ => 0)
 abbrev Region.denote := Region.denoteIn (fun _ => 0)
 
 namespace Ty
-
-/-- Pointer-bearing inputs require the pointee's home region. A value buffer adds no
-storage requirement to the rest of the arguments. -/
-abbrev inputScope (t : Ty) (outer : Region := .closed) : Region := match t with
-  | .ptr _ r => r
-  | .array _ element => inputScope element outer
-  | .member _ t u => inputScope t (inputScope u outer)
-  | _ => outer
 
 @[match_pattern] abbrev u8 := scalar .u8
 @[match_pattern] abbrev u16 := scalar .u16
