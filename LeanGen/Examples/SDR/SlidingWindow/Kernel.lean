@@ -24,7 +24,7 @@ def averages (C : Cde) (width : USize) (_ : 0 < width.toNat := by first | assump
     C.div (C.cast .f64 (windowSum C xs width.toNat i)) (C.lit width.toNat.toFloat)
 
 def isOdd (C : Cde) (x : C.Exp σ .i32) : C.Exp σ .bool :=
-  C.and (C.gt x (C.lit 0)) (C.equal (C.modConst (C.cast .u32 x) 2 (by decide)) (C.lit 1))
+  C.equal (C.mod x (C.lit 2)) (C.lit 1)
 
 def mean3 (C : Cde) (a b x : C.Exp σ .i32) : C.Exp σ .f64 :=
   let total := C.add (C.cast .i64 a) (C.add (C.cast .i64 b) (C.cast .i64 x))

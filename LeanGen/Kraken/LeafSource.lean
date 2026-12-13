@@ -207,8 +207,9 @@ private theorem laws (x : UInt64) : (relation g x).Laws where
   num := numeric g x _
   sizeOps := by intro σ; constructor <;> unselected
   convert := by unselected
-  modConst := by unselected
-  logAnd := by unselected
+  mod := by unselected
+  math := by unselected
+  bitwise := by unselected
   and := by unselected
   or := by unselected
   cond := by unselected

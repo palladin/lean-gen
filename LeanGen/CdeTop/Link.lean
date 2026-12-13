@@ -149,8 +149,16 @@ abbrev backend (C : Cde) (vars : Variables C) : Cde where
   sizeOps {σ} := sizes (C.sizeOps (σ := σ))
   convert src dst := unary (((.op "convert" : Term).app (.ty (.scalar src))).app (.ty (.scalar dst)))
     (C.convert src dst)
-  modConst x n h := unary ((.op "modConst" : Term).app (.number n.toNat)) (fun v => C.modConst v n h) x
-  logAnd := binary (.op "logAnd") C.logAnd
+  mod {_ k} := binary ((.op "mod" : Term).app (.ty (.scalar (.int k)))) C.mod
+  math {_ k} _ op :=
+    let name := match op with
+      | .sin => "sin" | .cos => "cos" | .atan => "atan" | .atan2 => "atan2" | .rem => "rem"
+    binary (((.op "math" : Term).app (.ty (.scalar k))).app (.op name)) (C.math op)
+  bitwise {_ k} op :=
+    let name := match op with
+      | .and => "logAnd" | .or => "logOr" | .xor => "logXor"
+      | .shl => "shl" | .shr => "shr" | .sar => "sar"
+    binary (((.op "bitwise" : Term).app (.ty (.scalar (.int k)))).app (.op name)) (C.bitwise op)
   and := binary (.op "and") C.and
   or := binary (.op "or") C.or
   cond := ternary (.op "cond") C.cond

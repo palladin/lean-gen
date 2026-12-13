@@ -23,10 +23,6 @@ set_option autoImplicit false
 
 namespace LeanGen.Examples.SDR
 
-def F32Math.native (g : Native.Generator) : F32Math g.top.toCde where
-  atan := CdeTop.Link.unary (.op "atan") fun x => ⟨do g.fp .f32 .atan (← x.run) (.literal 0)⟩
-  atan2 := CdeTop.Link.binary (.op "atan2") fun y x => ⟨do g.fp .f32 .atan2 (← y.run) (← x.run)⟩
-
 /-- A finite-sample example module. The rate ratio, window widths, filter weights
 and gains are fixed here when generating code. Input lengths are runtime arguments. -/
 def compileModule (g : Native.Generator) : Except String (Native.Module g.D) := do
@@ -41,7 +37,7 @@ def compileModule (g : Native.Generator) : Except String (Native.Module g.D) := 
     ← g.compileProc "indexed_odd" (SlidingWindow.Kernel.indexedOddProc C),
     ← g.compileProc "fir_2_1" (StreamItFm.Kernel.firFilterProc C #[2,1] 1),
     ← g.compileProc "fm_mono" (StreamItFm.Kernel.monauralizeProc C),
-    ← g.compileProc "fm_demod" (StreamItFm.Kernel.fmDemodulatorProc C (F32Math.native g) 2),
-    ← g.compileProc "fm_quadrature" (GnuRadioFm.Kernel.demodQuadFmProc C (F32Math.native g) 1.5)]
+    ← g.compileProc "fm_demod" (StreamItFm.Kernel.fmDemodulatorProc C 2),
+    ← g.compileProc "fm_quadrature" (GnuRadioFm.Kernel.demodQuadFmProc C 1.5)]
 
 end LeanGen.Examples.SDR

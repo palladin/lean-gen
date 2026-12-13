@@ -142,8 +142,10 @@ abbrev emitter (g : Generator) : Cde where
   num k {_} := g.numeric k
   sizeOps {_} := g.sizes
   convert src dst x := ⟨do g.convert src dst (← x.run)⟩
-  modConst x n _ := ⟨do g.bin (.scalar .u32) .urem (← x.run) (← g.literal (.scalar .u32) n.toNat)⟩
-  logAnd x y := ⟨do g.bin (.scalar .u32) .and (← x.run) (← y.run)⟩
+  mod {_ k} x y := ⟨do
+    g.bin (.scalar (.int k)) (if k.isSigned then .srem else .urem) (← x.run) (← y.run)⟩
+  math {_ k} _ op x y := ⟨do g.fp k (.math op) (← x.run) (← y.run)⟩
+  bitwise {_ k} op x y := ⟨do g.bin (.scalar (.int k)) (.ofBitOp op) (← x.run) (← y.run)⟩
   and x y := ⟨do g.choose (← x.run) y.run (g.literal .flag 0)⟩
   or x y := ⟨do g.choose (← x.run) (g.literal .flag 1) y.run⟩
   cond {_ _} _ p x y := ⟨do g.choose (← p.run) x.run y.run⟩

@@ -10,7 +10,7 @@ namespace LeanGenTests.WordPrograms
 open LeanGen LeanGen.Testing
 
 private inductive Op where
-  | add | sub | mul | div | lt
+  | add | sub | mul | div | mod | lt | and | or | xor | shl | shr
   deriving Repr
 
 private inductive Expr where
@@ -29,7 +29,9 @@ private def Expr.eval (x y : UInt8) : Expr → UInt8
     let r := b.eval x y
     match op with
     | .add => l + r | .sub => l - r | .mul => l * r | .div => l / r
-    | .lt => if l < r then 251 else x
+    | .mod => l % r | .lt => if l < r then 251 else x
+    | .and => l &&& r | .or => l ||| r | .xor => l ^^^ r
+    | .shl => l <<< r | .shr => l >>> r
 
 private def Expr.emit (C : Cde) {σ : Cde.Region} (x y : C.Exp σ .u8) : Expr → C.Exp σ .u8
   | .x => x
@@ -41,7 +43,9 @@ private def Expr.emit (C : Cde) {σ : Cde.Region} (x y : C.Exp σ .u8) : Expr �
     let r := b.emit C x y
     match op with
     | .add => C.add l r | .sub => C.sub l r | .mul => C.mul l r | .div => C.div l r
-    | .lt => C.cond (C.lt l r) (C.lit 251) x
+    | .mod => C.mod l r | .lt => C.cond (C.lt l r) (C.lit 251) x
+    | .and => C.logAnd l r | .or => C.logOr l r | .xor => C.logXor l r
+    | .shl => C.shiftLeft l r | .shr => C.shiftRight l r
 
 private def draw (n : Nat) : Plausible.Gen Nat := do
   return (← Plausible.Gen.choose Nat 0 n (Nat.zero_le _)).val
@@ -55,11 +59,13 @@ private def leaf : Plausible.Gen Expr := do
 private def generate : Nat → Plausible.Gen Expr
   | 0 => leaf
   | d + 1 => do
-    match ← draw 6 with
+    match ← draw 12 with
     | 0 => leaf
     | 1 => return .neg (← generate d)
     | n =>
-      let op := match n with | 2 => Op.add | 3 => .sub | 4 => .mul | 5 => .div | _ => .lt
+      let op := match n with
+        | 2 => Op.add | 3 => .sub | 4 => .mul | 5 => .div | 6 => .lt | 7 => .mod
+        | 8 => .and | 9 => .or | 10 => .xor | 11 => .shl | _ => .shr
       return .binary op (← generate d) (← generate d)
 
 private def Expr.shrink : Expr → List Expr

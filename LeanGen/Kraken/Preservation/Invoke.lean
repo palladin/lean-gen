@@ -87,7 +87,10 @@ theorem produces_invoke {name : String} {fn : UInt64 → UInt64 → UInt64 → U
     refine eventually_weaken _ _ _ _ ?_ final
     exact fun q hq => ⟨hq.1, hq.2.before before⟩
 
-theorem float_tag (op : Runtime.FloatOp) : op.tag < 2 ^ 64 := by cases op <;> decide
+theorem float_tag (op : Runtime.FloatOp) : op.tag < 2 ^ 64 := by
+  cases op
+  case math f => cases f <;> decide
+  all_goals decide
 
 theorem f32_exec {i j : Slot} {x y : UInt64}
     (ctx : Scope g R s) (a : Holds g.c w i x) (b : Holds g.c w j y) (op : Runtime.FloatOp) :
@@ -105,6 +108,7 @@ theorem f32_range (op : Runtime.FloatOp) (x y : UInt64) :
     rw [UInt32.toNat_toUInt64]; exact x.toNat_lt_size
   refine ⟨by decide, ?_⟩
   cases op
+  case math f => cases f <;> exact fits _
   all_goals first | exact fits _ | (simp [Runtime.f32, Runtime.FloatOp.tag]; split <;> decide)
 
 theorem f64_range (z : UInt64) : Admissible (.scalar .f64) z :=

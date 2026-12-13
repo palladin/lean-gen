@@ -118,14 +118,18 @@ theorem fundamental {q : Form} {a b} (d : Derives R q a b) :
     intro S h
     exact ⟨.convert (a h).1,
       Expression.convert (a h).1 (a h).2⟩
-  | modConst _ a =>
+  | mod _ _ a b =>
     intro S h
-    exact ⟨.modConst (a h).1,
-      Expression.modConst (a h).1 (a h).2⟩
-  | logAnd _ _ a b =>
+    exact ⟨.mod (a h).1 (b h).1,
+      Expression.mod (a h).1 (b h).1 (a h).2 (b h).2⟩
+  | math _ _ a b =>
     intro S h
-    exact ⟨.logAnd (a h).1 (b h).1,
-      Expression.logAnd (a h).1 (b h).1 (a h).2 (b h).2⟩
+    exact ⟨.math (a h).1 (b h).1,
+      Expression.math (a h).1 (b h).1 (a h).2 (b h).2⟩
+  | bitwise _ _ a b =>
+    intro S h
+    exact ⟨.bitwise (a h).1 (b h).1,
+      Expression.bitwise (a h).1 (b h).1 (a h).2 (b h).2⟩
   | and _ _ a b =>
     intro S h
     exact ⟨.and (a h).1 (b h).1,

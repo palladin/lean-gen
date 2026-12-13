@@ -25,11 +25,13 @@ def cast (src dst x : UInt64) : UInt64 :=
   (b.toBits (a.convert b (a.ofBits x.toNat))).toUInt64
 
 inductive FloatOp where
-  | add | sub | mul | div | eq | lt | gt | atan | atan2
+  | add | sub | mul | div | eq | lt | gt | math (op : Cde.MathOp)
 
 def FloatOp.tag : FloatOp → Nat
   | .add => 0 | .sub => 1 | .mul => 2 | .div => 3
-  | .eq => 4 | .lt => 5 | .gt => 6 | .atan => 7 | .atan2 => 8
+  | .eq => 4 | .lt => 5 | .gt => 6
+  | .math .atan => 7 | .math .atan2 => 8
+  | .math .sin => 9 | .math .cos => 10 | .math .rem => 11
 
 @[export lean_gen_f32]
 def f32 (op x y : UInt64) : UInt64 :=
@@ -42,6 +44,9 @@ def f32 (op x y : UInt64) : UInt64 :=
   | 3 => (a / b).toBits.toUInt64
   | 7 => a.atan.toBits.toUInt64
   | 8 => (a.atan2 b).toBits.toUInt64
+  | 9 => a.sin.toBits.toUInt64
+  | 10 => a.cos.toBits.toUInt64
+  | 11 => (Cde.floatRem a.toFloat b.toFloat).toFloat32.toBits.toUInt64
   | 4 => if a == b then 1 else 0
   | 5 => if a < b then 1 else 0
   | _ => if a > b then 1 else 0
@@ -57,6 +62,9 @@ def f64 (op x y : UInt64) : UInt64 :=
   | 3 => (a / b).toBits
   | 7 => a.atan.toBits
   | 8 => (a.atan2 b).toBits
+  | 9 => a.sin.toBits
+  | 10 => a.cos.toBits
+  | 11 => (Cde.floatRem a b).toBits
   | 4 => if a == b then 1 else 0
   | 5 => if a < b then 1 else 0
   | _ => if a > b then 1 else 0

@@ -128,6 +128,59 @@ private structure Case (g : Native.Generator) (k : Cde.Scalar) where
   spec : List k.denote → k.denote
   bits : k.denote → Nat
 
+/-- Use the first two cells, padding short inputs with zero. Bind each source
+value once so the cases exercise register and stack operands as well as literals. -/
+private def binaryCase (g : Native.Generator) (k : Cde.Scalar) (name : String)
+    (op : g.backend.Exp .empty (.scalar k) → g.backend.Exp .empty (.scalar k) →
+      g.backend.Exp .empty (.scalar k))
+    (spec : k.denote → k.denote → k.denote) : Case g k :=
+  let C := g.backend
+  { name
+    kernel := fun xs =>
+      let get := fun i => C.cond (C.indexLt i (C.arrayLen xs)) (C.getAtIndex xs i) (C.tbaseZero k)
+      C.letL (get (C.index 0)) fun x =>
+        C.letL (get (C.index 1)) fun y => C.ret (op x y)
+    spec := fun xs => spec (xs[0]?.getD (k.ofNat 0)) (xs[1]?.getD (k.ofNat 0))
+    bits := observe k }
+
+private def integerCases (g : Native.Generator) (k : Cde.IntType)
+    [Mod k.denote] [AndOp k.denote] [OrOp k.denote] [XorOp k.denote] [Complement k.denote]
+    [ShiftLeft k.denote] [ShiftRight k.denote] [Min k.denote] [Max k.denote] :
+    Array (Case g (.int k)) :=
+  let C := g.backend
+  let test := binaryCase g (.int k)
+  #[test "integer_remainder" C.mod (· % ·),
+    test "bit_and" C.logAnd (· &&& ·),
+    test "bit_or" C.logOr (· ||| ·),
+    test "bit_xor" C.logXor (· ^^^ ·),
+    test "bit_not" (fun x _ => C.logNot x) (fun x _ => ~~~x),
+    test "shift_left" C.shiftLeft (· <<< ·),
+    test "shift_right" C.shiftRight (· >>> ·),
+    test "minimum" C.imin min,
+    test "maximum" C.imax max]
+
+-- Independent platform oracles for the exact Lean significand calculation.
+@[extern "fmodf"] private opaque fmod32 : Float32 → Float32 → Float32
+@[extern "fmod"] private opaque fmod64 : Float → Float → Float
+
+private def mathCases (g : Native.Generator) (k : Cde.Scalar) [Cde.IsFloat k]
+    (sin cos atan : k.denote → k.denote) (atan2 rem : k.denote → k.denote → k.denote) :
+    Array (Case g k) :=
+  let C := g.backend
+  let test := binaryCase g k
+  #[test "sine" (fun x _ => C.sin x) (fun x _ => sin x),
+    test "cosine" (fun x _ => C.cos x) (fun x _ => cos x),
+    test "arctangent" (fun x _ => C.atan x) (fun x _ => atan x),
+    test "angle" C.atan2 atan2,
+    test "float_remainder" C.rem rem]
+
+private def operationCases (g : Native.Generator) (k : Cde.Scalar) : Array (Case g k) :=
+  match k with
+  | .int .u8 | .int .u16 | .int .u32 | .int .u64
+  | .int .i8 | .int .i16 | .int .i32 | .int .i64 => integerCases g _
+  | .f32 => mathCases g .f32 Float32.sin Float32.cos Float32.atan Float32.atan2 fmod32
+  | .f64 => mathCases g .f64 Float.sin Float.cos Float.atan Float.atan2 fmod64
+
 private def checkFamily (directory : System.FilePath) (runner : NativeCall.Runner)
     (config : Configuration) (k : Cde.Scalar) [OfNat k.denote 0] [OfNat k.denote 1]
     [Neg k.denote] [Add k.denote] [Sub k.denote] [Mul k.denote] [Div k.denote]
@@ -147,6 +200,13 @@ private def checkFamily (directory : System.FilePath) (runner : NativeCall.Runne
   let cases := if k.intType?.isSome then cases else cases.push
     ⟨"rounded_product", rounding C,
       fun xs => xs.getLast? |>.map (fun x => (1 + x) * (1 - x) - 1) |>.getD 0, observe k⟩
+  let test := binaryCase runner.compiler k
+  let firstBinary := cases.size
+  let cases := cases ++ operationCases runner.compiler k ++ #[
+    test "at_most" (fun x y => C.cond (C.le x y) (C.lit 1) (C.lit 0))
+      (fun x y => if x < y || x == y then 1 else 0),
+    test "at_least" (fun x y => C.cond (C.ge x y) (C.lit 1) (C.lit 0))
+      (fun x y => if y < x || x == y then 1 else 0)]
   let sample := edges k
   let constants := sample.toArray.zipIdx |>.map fun (x, i) =>
     (s!"literal_{i}", fun _ : runner.compiler.ArrayArg 0 (.scalar k) => C.ret (C.lit x))
@@ -162,11 +222,18 @@ private def checkFamily (directory : System.FilePath) (runner : NativeCall.Runne
   let ones := k.ofBits (2 ^ k.width - 1)
   let fixed := #[[], sample, [min, ones], [min, k.ofBits 0]] ++
     (sample |>.map (fun x => [x]) |>.toArray)
+  let counts := [0, 1, k.width - 1, k.width, k.width + 1, 63, 64, 65, 255]
+  let pairs := if k.intType?.isSome then
+      [min, ones, k.ofBits 1, k.ofBits 5, k.ofBits (2 ^ k.width - 7)] |>.flatMap fun x =>
+        (counts.map fun n => [x, k.ofBits n]) ++ [[x, ones], [x, k.ofBits 3]]
+    else
+      sample.flatMap fun x => sample.map fun y => [x, y]
+  let binaryInputs := fixed ++ pairs.toArray
   let mut count := constants.size
   for (c, i) in cases.zipIdx do
     let test : Differential (List k.denote) Nat (NativeCall.ArrayArgs k.denote) k.denote :=
       ⟨c.bits ∘ c.spec, ⟨NativeCall.ArrayArgs.ofList i, .ok ∘ c.bits⟩, compiled.invokeMany⟩
-    let report ← test.run config fixed
+    let report ← test.run config (if i < firstBinary then fixed else binaryInputs)
     count := count + (← checkReport c.name compiled runner config test report)
   for dst in targets do
     count := count + (← checkConversion directory runner config k dst fixed)

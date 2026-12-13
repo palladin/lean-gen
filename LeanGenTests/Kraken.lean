@@ -367,11 +367,57 @@ private def add4096 : CdeTop.Kernel [.base .u64] .u64 := .of fun C =>
 #guard (AArch64.leaf? ⟨"inc4096", [.base .u64], .u64, (add4096 AArch64Cde.top).describe {}⟩).isNone
 #guard !(X64.Build.function "too_large" .ptr (X64.Build.alloc .flag 32769)).isOk
 
+open scoped LeanGen.Cde in
+-- Count in CL and signed IDIV both borrow argument registers. Use the original
+-- third and fourth arguments after the operations to test their restoration.
+private def words : CdeTop.Kernel [.base .i64, .base .i64, .base .i64, .base .i64] .i64 :=
+  .of fun C => C.argBase "x" fun x => C.argBase "n" fun n =>
+    C.argBase "mask" fun mask => C.argBase "offset" fun offset => C.procBody <| cde {
+      let unsigned := C.cast .u64 x >>> C.cast .u64 n
+      let shifted := (x <<< n) ^^^ (x >>> n) ^^^ C.cast .i64 unsigned
+      let rest := x % n
+      return ((shifted &&& mask) ||| (rest &&& ~~~mask)) + offset
+    }
+
+private def wordsSpec (x n mask offset : Int64) : Int64 :=
+  let shifted := (x <<< n) ^^^ (x >>> n) ^^^ (x.toUInt64 >>> n.toUInt64).toInt64
+  ((shifted &&& mask) ||| ((x % n) &&& ~~~mask)) + offset
+
+private def trig : CdeTop.Kernel [.base .f64, .base .f64] .f64 := .of fun C =>
+  C.argBase "x" fun x => C.argBase "y" fun y =>
+    C.procBody <| C.ret <| C.add (C.atan2 (C.sin x) (C.cos y)) (C.atan (C.rem x y))
+
 private def checkX64 (fs : X64.Module) (input : X64.Call) (expected : X64.Outcome) :
     IO Unit := do
   let actual ← X64.execute fs input
   unless actual == expected do
     throw <| IO.userError s!"Kraken x86-64 {input.entry} returned {repr actual}, expected {repr expected}"
+
+/-- Compare both Kraken models with the same Lean functions on every host. -/
+private def checkOperations : IO Unit := do
+  let a ← IO.ofExcept (AArch64Cde.compileKernel "word_ops" words)
+  let b ← IO.ofExcept (X64Cde.compileKernel "word_ops" words)
+  for (x, n) in ([(-7, 2), (7, -2), (-10, 64), (5, 65), (Int64.minValue, -1), (-5, 0)] :
+      List (Int64 × Int64)) do
+    let mask : Int64 := 0x5555555555555555
+    let expected := wordsSpec x n mask 123
+    unless (Semantics.evalKernel words (x, n, mask, 123)).toOption == some expected do
+      throw <| IO.userError "Cde integer operations disagree with Lean"
+    let regs := machine { X0 := x.toUInt64, X1 := n.toUInt64, X2 := mask.toUInt64, X3 := 123 }
+    let final ← IO.ofExcept (a.execute "word_ops" regs 500)
+    unless final.regs.X0 == expected.toUInt64 do throw <| IO.userError "AArch64 integer operations"
+    checkX64 b { entry := "word_ops", args := #[x.toUInt64, n.toUInt64, mask.toUInt64, 123] }
+      (.returned expected.toUInt64 #[])
+  let x : Float := -7.5
+  let y : Float := 2
+  let expected := (Float.atan2 x.sin y.cos + Float.atan (-1.5)).toBits
+  unless ((Semantics.evalKernel trig (x, y)).toOption.map Float.toBits) == some expected do
+    throw <| IO.userError "Cde floating-point functions disagree with Lean"
+  let a ← IO.ofExcept (AArch64Cde.compileKernel "trig" trig)
+  let b ← IO.ofExcept (X64Cde.compileKernel "trig" trig)
+  let final ← IO.ofExcept (a.execute "trig" (machine { X0 := x.toBits, X1 := y.toBits }) 500)
+  unless final.regs.X0 == expected do throw <| IO.userError "AArch64 floating-point functions"
+  checkX64 b { entry := "trig", args := #[x.toBits, y.toBits] } (.returned expected #[])
 
 /-- Exercise the x86-64 model on every host, including the numeric call boundary
 and both non-returning outcomes. The runner checks the saved registers and stack. -/
@@ -429,6 +475,7 @@ private def malformed (d : X64.Step) : X64.Module :=
 /-- Verify a Kraken printer/parser round trip and link an example
 whose hosted entry point is supplied by the kernel itself. -/
 def checkExecutable : IO Unit := do
+  checkOperations
   checkX64Model
   let fixtures ← IO.ofExcept (Fixtures.compileModule AArch64.generator)
   let examples ← IO.ofExcept (Examples.compileModule AArch64.generator)

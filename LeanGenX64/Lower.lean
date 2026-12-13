@@ -71,7 +71,8 @@ preserves argument three without an extra stack slot. -/
      op (.jmp (rel done)), .label nonzero]
   let div := if signed then
     [op (.cmp (.reg .r12) (.imm (.int64 (-1)))), op (.jcc .nz run),
-     op (.neg (.reg .rax)), op (.jmp (rel done)), .label run,
+     (if remainder then op (.xor (.reg .rax) (.reg .rax)) else op (.neg (.reg .rax))),
+     op (.jmp (rel done)), .label run,
      op (.mov (.reg .r13) (.reg .rdx)), op (.mov (.reg .rdx) (.reg .rax)),
      op (.sar (.reg .rdx) (.imm8 (.int64 63))), op (.idiv (.reg .r12))]
     else [op (.mov (.reg .r13) (.reg .rdx)), op (.xor (.reg .rdx) (.reg .rdx)), op (.div (.reg .r12))]
@@ -86,6 +87,11 @@ preserves argument three without an extra stack slot. -/
     | .W32, x => .instr (.regular .W64 .W32 (.mov (.reg (.low dst.reg .W32)) (.regOrMem x)))
     | .W64, x => op (.mov (.reg (reg dst)) (.regOrMem x))
     | _, x => op (.movzx (.reg (reg dst)) x)
+
+-- Variable shifts take the count in CL. Preserve the fourth System V argument.
+@[expose] public def shift (inst : Operation .W64) : Program :=
+  [op (.mov (.reg .r13) (.reg .rcx)), op (.mov (.reg .rcx) (.reg .r12)),
+   op inst, op (.mov (.reg .rcx) (.reg .r13))]
 
 /-- The index makes labels in division sequences unique across a whole module. -/
 public def lowerStep (id : Nat) : Step → Program
@@ -129,9 +135,13 @@ public def lowerStep (id : Nat) : Step → Program
   | .bitAnd => [op (.and (.reg .rax) (.reg .r12))]
   | .bitOr => [op (.or (.reg .rax) (.reg .r12))]
   | .bitXor => [op (.xor (.reg .rax) (.reg .r12))]
+  | .shl => shift (.shl (.reg .rax) .cl)
+  | .shr => shift (.shr (.reg .rax) .cl)
+  | .sar => shift (.sar (.reg .rax) .cl)
   | .udiv => divide id false false
   | .sdiv => divide id true false
   | .urem => divide id false true
+  | .srem => divide id true true
 
 /-- Produce the same typed Kraken program for semantic execution and printing. -/
 public def lower (plan : Plan) : Program :=

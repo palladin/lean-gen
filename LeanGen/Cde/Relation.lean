@@ -68,9 +68,14 @@ structure Laws (R : Relation A B) : Prop where
   sizeOps {σ : Region} : SizeLaws R σ
   convert {σ : Region} (s d : Scalar) :
     (R.exp σ (.scalar s) ⇒ᵣ R.exp σ (.scalar d)) (A.convert s d) (B.convert s d)
-  modConst {σ : Region} (d : UInt32) (hd : d ≠ 0) : (R.exp σ .u32 ⇒ᵣ R.exp σ .u32)
-    (fun x => A.modConst x d hd) (fun x => B.modConst x d hd)
-  logAnd {σ : Region} : (R.exp σ .u32 ⇒ᵣ R.exp σ .u32 ⇒ᵣ R.exp σ .u32) A.logAnd B.logAnd
+  mod {σ : Region} {k : IntType} :
+    (R.exp σ (.scalar (.int k)) ⇒ᵣ R.exp σ (.scalar (.int k)) ⇒ᵣ R.exp σ (.scalar (.int k)))
+      A.mod B.mod
+  math {σ : Region} {k : Scalar} [IsFloat k] (op : MathOp) :
+    (R.exp σ (.scalar k) ⇒ᵣ R.exp σ (.scalar k) ⇒ᵣ R.exp σ (.scalar k)) (A.math op) (B.math op)
+  bitwise {σ : Region} {k : IntType} (op : BitOp k) :
+    (R.exp σ (.scalar (.int k)) ⇒ᵣ R.exp σ (.scalar (.int k)) ⇒ᵣ R.exp σ (.scalar (.int k)))
+      (A.bitwise op) (B.bitwise op)
   and {σ : Region} : (R.exp σ .bool ⇒ᵣ R.exp σ .bool ⇒ᵣ R.exp σ .bool) A.and B.and
   or {σ : Region} : (R.exp σ .bool ⇒ᵣ R.exp σ .bool ⇒ᵣ R.exp σ .bool) A.or B.or
   cond {σ : Region} {t : Ty} [ByValue t] :

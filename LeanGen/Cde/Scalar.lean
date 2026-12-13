@@ -160,4 +160,45 @@ def convert (src dst : Scalar) (x : src.denote) : dst.denote :=
 
 end Scalar
 
+/-- Only IEEE binary32 and binary64 admit the floating-point math operations. -/
+class inductive IsFloat : Scalar → Prop where
+  | f32 : IsFloat .f32
+  | f64 : IsFloat .f64
+
+attribute [instance] IsFloat.f32 IsFloat.f64
+
+/-- The non-arithmetic functions supported by the floating-point runtime. -/
+inductive MathOp where
+  | sin | cos | atan | atan2 | rem
+
+/-- Truncating remainder, including the sign of a zero result. Scaling the binary
+significands to integers avoids rounding or overflowing the quotient. A finite
+binary32 remainder is exactly representable in binary32, so widening is safe. -/
+def floatRem (x y : Float) : Float :=
+  if !x.isFinite || y.isNaN || y == 0 then 0 / 0
+  else if x.abs < y.abs then x
+  else
+    let (a, e) := x.abs.frExp
+    let (b, f) := y.abs.frExp
+    let dividend := (a.scaleB 53).toUInt64.toNat <<< (e - f).toNat
+    let divisor := (b.scaleB 53).toUInt64.toNat
+    let result := (dividend % divisor).toUInt64.toFloat.scaleB (f - 53)
+    if x < 0 then -result else result
+
+/-- The second operand is zero for unary calls. The arguments to atan2 are y, x. -/
+def MathOp.eval (op : MathOp) (k : Scalar) [h : IsFloat k] : k.denote → k.denote → k.denote :=
+  match k, h with
+  | .f32, _ => fun x y => match op with
+    | .sin => x.sin
+    | .cos => x.cos
+    | .atan => x.atan
+    | .atan2 => x.atan2 y
+    | .rem => (floatRem x.toFloat y.toFloat).toFloat32
+  | .f64, _ => fun x y => match op with
+    | .sin => x.sin
+    | .cos => x.cos
+    | .atan => x.atan
+    | .atan2 => x.atan2 y
+    | .rem => floatRem x y
+
 end LeanGen.Cde

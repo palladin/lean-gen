@@ -73,8 +73,9 @@ private theorem descriptions_laws {A B : Cde} (va : Variables A) (vb : Variables
   num := by intro σ k; constructor <;> recorded_op
   sizeOps := by intro σ; constructor <;> recorded_op
   convert := by recorded_op
-  modConst := by recorded_op
-  logAnd := by recorded_op
+  mod := by recorded_op
+  math := by recorded_op
+  bitwise := by recorded_op
   and := by recorded_op
   or := by recorded_op
   cond := by recorded_op

@@ -1,6 +1,5 @@
 import LeanGen.CdeTop
 import LeanGen.Examples.Array
-import LeanGen.Examples.SDR.Math
 
 set_option autoImplicit false
 
@@ -35,13 +34,13 @@ def monauralize (C : Cde)
   writeArray C out (C.indexMin (C.dim n) (C.dim m)) fun i =>
     C.mul (C.lit 0.5) (C.add (C.getAtIndex left i) (C.getAtIndex right i))
 
-def fmDemodulator (C : Cde) (math : F32Math C) (gain : Float32)
+def fmDemodulator (C : Cde) (gain : Float32)
     {σ : Cde.Region} {n cap : Cde.Dim} (xs : C.Exp σ (.array n .f32))
     (out : C.Local σ (.array cap .f32)) : C.Stm σ .u64 :=
   let count := C.sizeOps.distance (C.indexMin (C.index 1) (C.dim n)) (C.dim n)
   writeArray C out count fun i =>
     let current := C.getAtIndex xs (C.indexNext i (C.dim n))
-    C.mul (C.lit gain) (math.atan (C.mul current (C.getAtIndex xs i)))
+    C.mul (C.lit gain) (C.atan (C.mul current (C.getAtIndex xs i)))
 
 def firFilterProc (C : CdeTop) (weights : Array Float32) (decimation : Nat := 0) :
     C.Proc [.array .f32] .u64 (some .f32) :=
@@ -55,10 +54,10 @@ def monauralizeProc (C : CdeTop) :
     C.argArray .write "out" fun out =>
       monauralize C (C.weaken left) (C.weaken right) out
 
-def fmDemodulatorProc (C : CdeTop) (math : F32Math C.toCde) (gain : Float32) :
+def fmDemodulatorProc (C : CdeTop) (gain : Float32) :
     C.Proc [.array .f32] .u64 (some .f32) :=
   C.argArray .read "xs" fun xs =>
     C.argArray .write "out" fun out =>
-      fmDemodulator C math gain (C.weaken xs) out
+      fmDemodulator C gain (C.weaken xs) out
 
 end LeanGen.Examples.SDR.StreamItFm.Kernel

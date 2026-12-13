@@ -336,8 +336,9 @@ theorem laws : (stable env).Laws := by
              intro σ ps r a b _
              exact arguments (X64Cde.callee b) ps _ _ (pure #[])
            convert := ?_
-           modConst := ?_
-           logAnd := ?_
+           mod := ?_
+           math := ?_
+           bitwise := ?_
            and := ?_
            or := ?_
            cond := ?_

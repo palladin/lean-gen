@@ -144,7 +144,7 @@
       "signature": "bool -> bool exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L46",
       "lean_name": "bool",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -154,7 +154,7 @@
       "signature": "bool exp -> bool exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L47",
       "lean_name": "not",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -184,7 +184,7 @@
       "signature": "int -> int exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L52",
       "lean_name": "int",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -214,7 +214,7 @@
       "signature": "int exp -> int exp -> int exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L55",
       "lean_name": "mod",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -254,7 +254,7 @@
       "signature": "int exp -> int exp -> bool exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L59",
       "lean_name": "le",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -264,7 +264,7 @@
       "signature": "int exp -> int exp -> bool exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L60",
       "lean_name": "ge",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -274,7 +274,7 @@
       "signature": "int exp -> int exp -> int exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L66",
       "lean_name": "imin",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -304,7 +304,7 @@
       "signature": "bool exp -> unit stm -> unit stm",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L73",
       "lean_name": "if1",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -334,7 +334,7 @@
       "signature": " ('a -> unit stm) -> bool exp option -> (('a -> unit stm) -> unit stm) -> unit stm",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L86",
       "lean_name": "cloop",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -384,7 +384,7 @@
       "signature": "int mut -> unit stm",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L110",
       "lean_name": "incr",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -394,7 +394,7 @@
       "signature": "int mut -> unit stm",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde.mli#L111",
       "lean_name": "decr",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde.mli",
@@ -504,7 +504,7 @@
       "signature": "unit stm list -> unit stm",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L9",
       "lean_name": "seqs",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -514,7 +514,7 @@
       "signature": "'a tbase -> 'a exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L12",
       "lean_name": "tbaseZero",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -524,7 +524,7 @@
       "signature": "int exp -> int exp -> int exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L15",
       "lean_name": "imax",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -564,7 +564,7 @@
       "signature": "int exp -> int exp -> int exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L19",
       "lean_name": "logAnd",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -714,7 +714,7 @@
       "signature": "t exp -> t exp -> t exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L51",
       "lean_name": "rem",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -724,7 +724,7 @@
       "signature": "t exp -> int exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L52",
       "lean_name": "truncate",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -734,7 +734,7 @@
       "signature": "int exp -> t exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L53",
       "lean_name": "ofInt",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -744,7 +744,7 @@
       "signature": "(t exp -> t exp) ff",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L54",
       "lean_name": "sin",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -754,7 +754,7 @@
       "signature": "(t exp -> t exp) ff",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L55",
       "lean_name": "cos",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -764,7 +764,7 @@
       "signature": "(t exp -> t exp) ff",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L56",
       "lean_name": "atan",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_ex.mli",
@@ -844,7 +844,7 @@
       "signature": "int exp -> t exp",
       "url": "https://github.com/strymonas/strymonas-ocaml/blob/3e33fcbc01f91cec58edb3c5f7db1bde3683255c/lib/cde_ex.mli#L78",
       "lean_name": "ofInt",
-      "port_status": "not_implemented"
+      "port_status": "implemented_fragment"
     },
     {
       "file": "lib/cde_top.mli",
@@ -945,6 +945,11 @@
     "Trx_code.make_ff1",
     "Backends.MetaOCamlExt"
   ],
+  "lean_extensions": {
+    "C_cde.logor": "logOr",
+    "integer": ["logXor", "logNot", "shiftLeft", "shiftRight"],
+    "floating_point": ["atan2"]
+  },
   "lean_module_map": {
     "Cde": "Cde",
     "Cde_ex": "Cde",
@@ -961,5 +966,5 @@
     "proc_t": "Proc",
     "ff": "FF"
   },
-  "naming_note": "Lean names record the port targets. implemented_fragment covers the stated Lean object types. Cde.Num supplies arithmetic and ordered comparisons for fixed-width integers, binary32 and binary64. The complete upstream integer, complex, printing and partial-evaluation contracts remain open."
+  "naming_note": "Lean names record the port targets. implemented_fragment covers the stated Lean object types. Cde.Num supplies arithmetic and ordered comparisons for fixed-width integers, binary32 and binary64. Cde.forInt supports signed 32-bit bounds, an optional guard and a positive step. Cde.for_ uses target-width indices and a unit step. Cde.tbaseZero covers numeric scalars. The floating-point functions are typed operations on binary32 and binary64. Complex arithmetic, printing and partial evaluation remain open."
 }

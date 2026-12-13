@@ -123,7 +123,6 @@ private def planes (xs : List (Float32 × Float32)) (out : Array Float32) :=
 private def radio (dir : System.FilePath) (runner : NativeCall.Runner) (cfg : Configuration) :
     IO Nat := do
   let C := runner.compiler.top
-  let math := F32Math.native runner.compiler
   let _ : Plausible.Arbitrary Float32 := ⟨scalarGen .f32⟩
   let _ : Plausible.Shrinkable Float32 := shrinkScalar .f32
   let _ : BEq Float32 := ⟨fun x y => observe .f32 x == observe .f32 y⟩
@@ -150,11 +149,11 @@ private def radio (dir : System.FilePath) (runner : NativeCall.Runner) (cfg : Co
   checked := checked + (← checkBuffer runner cfg "fm_mono" .f32 mono
     StreamItFm.Spec.monauralize List.length planes .ok channels)
   let fm ← NativeCall.compileProc dir runner "fm_demod"
-    (StreamItFm.Kernel.fmDemodulatorProc C math 2)
+    (StreamItFm.Kernel.fmDemodulatorProc C 2)
   checked := checked + (← checkBuffer runner cfg "fm_demod" .f32 fm
     (StreamItFm.Spec.fmDemodulator 2) List.length args .ok signals)
   let quad ← NativeCall.compileProc dir runner "fm_quadrature"
-    (GnuRadioFm.Kernel.demodQuadFmProc C math 1.5)
+    (GnuRadioFm.Kernel.demodQuadFmProc C 1.5)
   checked := checked + (← checkBuffer runner cfg "fm_quadrature" .f32 quad
     (GnuRadioFm.Spec.demodQuadFm Float32.atan2 1.5) List.length planes .ok channels)
   let filters : List (Array Float32 × Nat) := [(#[2,1],1), (#[0.25,-1,0.5],0), (#[],0), (#[1],0)]

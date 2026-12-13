@@ -75,12 +75,20 @@ def binaryCore (width : Nat) (op : Binary) : Build Unit := do
     signExtend .X9 width
     signExtend .X10 width
     emit (.SDIV .X9 .X9 .X10)
+  | .srem =>
+    signExtend .X9 width
+    signExtend .X10 width
+    emit (.SDIV .X11 .X9 .X10)
+    emit (.MSUB .X9 .X11 .X10 .X9)
   | .urem =>
     emit (.UDIV .X11 .X9 .X10)
     emit (.MSUB .X9 .X11 .X10 .X9)
   | .and => emit (.AND_s .X9 .X9 (shift .X10))
   | .or => emit (.ORR_s .X9 .X9 (shift .X10))
   | .xor => emit (.EOR_s .X9 .X9 (shift .X10))
+  | .shl => emit (.LSLV .X9 .X9 .X10)
+  | .shr => emit (.LSRV .X9 .X9 .X10)
+  | .sar => emit (.ASRV .X9 .X9 .X10)
 
 def wideBin (ty : NativeType) (op : Binary) (a b : Slot) : Build Slot := do
   load .X9 a

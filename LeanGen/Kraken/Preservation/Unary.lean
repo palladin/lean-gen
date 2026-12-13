@@ -1,6 +1,7 @@
 import LeanGen.Kraken.Preservation.Order
+import LeanGen.Kraken.Remainder
 
-/-! Bit operations, negation, and remainder by a constant. -/
+/-! Negation, bitwise operations, integer remainder, and floating-point math. -/
 
 set_option autoImplicit false
 namespace LeanGen.AArch64
@@ -71,44 +72,81 @@ theorem Expression.neg {k : Cde.Scalar}
       exact ⟨_, float64_neg z, produces_bin (.scalar .f64) .xor ctx input.2.2
         (.lit (n := 2 ^ 63) (by decide))⟩
 
-theorem Expression.logAnd {a x : (Semantics.kernelOperations env).Exp σ .u32}
-    {b y : kernelOperations.Exp σ .u32}
-    (da : Derives R (.exp σ .u32) a b) (dx : Derives R (.exp σ .u32) x y)
+private theorem int_bitwise {k : Cde.IntType} (op : Cde.BitOp k) :
+    Arithmetic k (.ofBitOp op) (Semantics.bitwise op) := by
+  intro env g x y a b hx hy
+  have le : k.width ≤ 64 := (scalarWidth (.int k)).2
+  rw [result_iff, int_iff.mp hx, int_iff.mp hy]
+  cases op with
+  | and | or | xor =>
+    simp only [Native.Binary.ofBitOp, binary, BitVec.setWidth_and, BitVec.setWidth_or,
+      BitVec.setWidth_xor, BitVec.setWidth_setWidth_of_le _ le, BitVec.setWidth_eq]
+    cases k <;> rfl
+  | shl | shr | sar =>
+    simp only [Native.Binary.ofBitOp, binary, Cde.IntType.width, BitVec.setWidth_eq]
+    rfl
+
+theorem Expression.bitwise {k : Cde.IntType} {op : Cde.BitOp k}
+    {a x : (Semantics.kernelOperations env).Exp σ (.scalar (.int k))}
+    {b y : kernelOperations.Exp σ (.scalar (.int k))}
+    (da : Derives R (.exp σ (.scalar (.int k))) a b) (dx : Derives R (.exp σ (.scalar (.int k))) x y)
     (left : Expression R a b) (right : Expression R x y) :
-    Expression R ((Semantics.kernelOperations env).logAnd a x) (kernelOperations.logAnd b y) := by
-  refine Expression.binary da dx left right (· &&& ·) (Build.bin (.scalar .u32) .and)
+    Expression R ((Semantics.kernelOperations env).bitwise op a x) (kernelOperations.bitwise op b y) := by
+  refine Expression.binary da dx left right (Semantics.bitwise op)
+    (Build.bin (.scalar (.int k)) (.ofBitOp op)) (fun _ => rfl) rfl (fun _ _ => Forward.bin ..) ?_
+  intro g s w i j l r d t ctx va vb a' b'
+  exact ⟨_, int_bitwise op a' b', produces_bin _ _ ctx va.2.2 vb.2.2⟩
+
+private theorem srem_eq (x y : BitVec 64) : x - divS x y * y = x.srem y := by
+  have q : divS x y = BitVec.ofInt 64 (x.toInt.tdiv y.toInt) := by
+    apply BitVec.eq_of_toInt_eq
+    rw [divS_eq, BitVec.toInt_sdiv, BitVec.toInt_ofInt]
+  rw [← BitVec.ofInt_toInt (x := x.srem y), BitVec.toInt_srem, Int.tmod_def, Int.mul_comm,
+    Int.sub_eq_add_neg, BitVec.ofInt_add, BitVec.ofInt_neg, BitVec.ofInt_mul,
+    BitVec.ofInt_toInt, BitVec.ofInt_toInt, q, BitVec.sub_eq_add_neg]
+
+private theorem int_mod (k : Cde.IntType) :
+    Arithmetic k (if k.isSigned then .srem else .urem) (Semantics.intMod k) := by
+  intro env g x y a b hx hy
+  have pos : 0 < k.width := (scalarWidth (.int k)).1
+  have le : k.width ≤ 64 := (scalarWidth (.int k)).2
+  rw [result_iff, int_iff.mp hx, int_iff.mp hy]
+  split
+  · rw [binary, srem_eq, extend_eq pos le, extend_eq pos le,
+      BitVec.setWidth_setWidth_of_le _ le, BitVec.setWidth_setWidth_of_le _ le,
+      BitVec.setWidth_eq, BitVec.setWidth_eq, Native.signed_rem le]
+    cases k <;> first | rfl | contradiction
+  · rw [binary, urem_eq, Native.unsigned_rem le]
+    cases k <;> first | rfl | contradiction
+
+theorem Expression.mod {k : Cde.IntType}
+    {a x : (Semantics.kernelOperations env).Exp σ (.scalar (.int k))}
+    {b y : kernelOperations.Exp σ (.scalar (.int k))}
+    (da : Derives R (.exp σ (.scalar (.int k))) a b) (dx : Derives R (.exp σ (.scalar (.int k))) x y)
+    (left : Expression R a b) (right : Expression R x y) :
+    Expression R ((Semantics.kernelOperations env).mod a x) (kernelOperations.mod b y) := by
+  refine Expression.binary da dx left right (Semantics.intMod k)
+    (Build.bin (.scalar (.int k)) (if k.isSigned then .srem else .urem))
     (fun _ => rfl) rfl (fun _ _ => Forward.bin ..) ?_
   intro g s w i j l r d t ctx va vb a' b'
-  refine ⟨_, ?_, produces_bin _ _ ctx va.2.2 vb.2.2⟩
-  have le : Cde.IntType.u32.width ≤ 64 := by decide
-  rw [result_iff, Preservation.binary, BitVec.setWidth_and, int_iff.mp a', int_iff.mp b',
-    BitVec.setWidth_setWidth_of_le _ le, BitVec.setWidth_setWidth_of_le _ le,
-    BitVec.setWidth_eq, BitVec.setWidth_eq]
-  rfl
+  exact ⟨_, int_mod k a' b', produces_bin _ _ ctx va.2.2 vb.2.2⟩
 
-
-theorem Expression.modConst {a : (Semantics.kernelOperations env).Exp σ .u32}
-    {b : kernelOperations.Exp σ .u32} {d : UInt32} {hd : d ≠ 0}
-    (da : Derives R (.exp σ .u32) a b) (e : Expression R a b) :
-    Expression R ((Semantics.kernelOperations env).modConst a d hd)
-      (kernelOperations.modConst b d hd) := by
-  let act := fun i => Build.bin (.scalar .u32) .urem i (.literal d.toNat)
-  have code : expressionAction (kernelOperations.modConst b d hd) = expressionAction b >>= act := by
-    change (do
-      Build.bin (.scalar .u32) .urem (← expressionAction b) (← Build.literal (.scalar .u32) d.toNat) : Build Slot) = _
-    have fit : d.toNat < 2 ^ ((LeanGen.Native.NativeType.scalar .u32).bytes * 8) := d.toNat_lt_size
-    simp [Build.literal, fit, act]
-  refine Expression.unary da e (· % d) act (fun _ => rfl) code (fun _ => Forward.bin ..) ?_
-  intro g s w i z x ctx input val
-  have fit : d.toNat < 2 ^ 64 := Nat.lt_trans d.toNat_lt_size (by decide)
-  refine ⟨_, ?_, produces_bin _ _ ctx input.2.2 (.lit fit)⟩
-  have le : Cde.IntType.u32.width ≤ 64 := by decide
-  rw [result_iff, Preservation.binary, urem_eq, BitVec.umod_def, int_iff.mp val,
-    BitVec.toNat_setWidth, Nat.mod_eq_of_lt (BitVec.toNat_lt_twoPow_of_le le),
-    Nat.toUInt64, UInt64.toBitVec_ofNat', BitVec.toNat_ofNat, Nat.mod_eq_of_lt fit,
-    BitVec.setWidth_ofNat_of_le le]
-  change BitVec.ofNat 32 (x.toBitVec.toNat % d.toBitVec.toNat) = x.toBitVec % d.toBitVec
-  exact BitVec.umod_def.symm
+theorem Expression.math {k : Cde.Scalar} [h : Cde.IsFloat k] {op : Cde.MathOp}
+    {a x : (Semantics.kernelOperations env).Exp σ (.scalar k)}
+    {b y : kernelOperations.Exp σ (.scalar k)}
+    (da : Derives R (.exp σ (.scalar k)) a b) (dx : Derives R (.exp σ (.scalar k)) x y)
+    (left : Expression R a b) (right : Expression R x y) :
+    Expression R ((Semantics.kernelOperations env).math op a x) (kernelOperations.math op b y) := by
+  refine Expression.binary da dx left right (op.eval k) (Build.fp k (.math op))
+    (fun _ => rfl) rfl (fun _ _ => Forward.fp ..) ?_
+  intro g s w i j l r d t ctx va vb a' b'
+  obtain ⟨_, rfl⟩ := a'
+  obtain ⟨_, rfl⟩ := b'
+  cases h with
+  | f32 => exact ⟨_, ⟨f32_range (.math op) l r, Runtime.f32_correct (.math op) l r⟩,
+      f32_exec ctx va.2.2 vb.2.2 (.math op)⟩
+  | f64 => exact ⟨_, ⟨f64_range _, Runtime.f64_correct (.math op) l r⟩,
+      f64_exec ctx va.2.2 vb.2.2 (.math op)⟩
 
 end Preservation
 end LeanGen.AArch64

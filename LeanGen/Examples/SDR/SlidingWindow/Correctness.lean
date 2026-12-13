@@ -60,22 +60,10 @@ private def odd (x : Int32) := x.toInt.tmod 2 == 1
 
 private theorem odd_ok {σ : Cde.Region} (x : Int32) (s : σ.denote) :
     Kernel.isOdd backend (σ := σ) (fun _ => .ok x) s = .ok (odd x) := by
-  change (if decide (0 < x) then Except.ok (x.toInt64.toUInt64.toUInt32 % 2 == 1)
-    else .ok false) = Except.ok (odd x)
-  by_cases h : 0 < x
-  · rw [decide_eq_true h, ite_eq_left rfl, Except.ok.injEq, Bool.eq_iff_iff, beq_iff_eq,
-      ← UInt32.toNat_inj, UInt32.toNat_mod, UInt64.toNat_toUInt32]
-    have pos : 0 < x.toInt := by simpa [Int32.lt_iff_toInt_lt] using h
-    unfold odd
-    rw [beq_iff_eq, Int.tmod_eq_emod_of_nonneg (by omega)]
-    have he := BitVec.toInt_emod_two_pow x.toInt64.toBitVec
-    rw [Int64.toInt_toBitVec, Int64.toNat_toBitVec, Int32.toInt_toInt64] at he
-    change x.toInt64.toUInt64.toNat % 2^32 % 2 = 1 ↔ x.toInt % 2 = 1
-    omega
-  · have neg : ¬ 0 < x.toInt := by simpa [Int32.lt_iff_toInt_lt] using h
-    have le := Int.tmod_nonneg 2 (show 0 ≤ -x.toInt by omega)
-    rw [Int.neg_tmod] at le
-    simp [h, odd, show x.toInt.tmod 2 ≠ 1 by omega]
+  change Except.ok (x % 2 == 1) = Except.ok (odd x)
+  rw [Except.ok.injEq, Bool.eq_iff_iff, beq_iff_eq, ← Int32.toInt_inj, Int32.toInt_mod,
+    odd, beq_iff_eq]
+  rfl
 
 private def mean (a b x : Int32) : Float :=
   (a.toInt64 + (b.toInt64 + x.toInt64)).toFloat / 3

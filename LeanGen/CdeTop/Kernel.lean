@@ -50,9 +50,12 @@ macro "cde_derivation" : tactic =>
       | apply Operations.Derives.fin
       | apply Operations.Derives.checkFin
       | apply Operations.Derives.unit
+      | apply Operations.Derives.shift_left
+      | apply Operations.Derives.shift_right
       | apply Operations.Derives.convert
-      | apply Operations.Derives.modConst
-      | apply Operations.Derives.logAnd
+      | apply Operations.Derives.mod
+      | apply Operations.Derives.math
+      | apply Operations.Derives.bitwise
       | apply Operations.Derives.and
       | apply Operations.Derives.or
       | apply Operations.Derives.cond

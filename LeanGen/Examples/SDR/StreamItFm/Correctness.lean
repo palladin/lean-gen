@@ -29,7 +29,7 @@ theorem monauralize_correct (samples : List (Float32 × Float32))
 
 theorem fmDemodulator_correct (gain : Float32) (samples : List Float32)
     (fits : (Spec.fmDemodulator gain samples).length ≤ cap) :
-    Writes (Kernel.fmDemodulator backend F32Math.eval gain (array (t := .f32) samples.toArray)
+    Writes (Kernel.fmDemodulator backend gain (array (t := .f32) samples.toArray)
       (buffer .f32 cap)) (Spec.fmDemodulator gain samples) := by
   apply writeArray_correct _ fits
   · intro s
@@ -44,7 +44,8 @@ theorem fmDemodulator_correct (gain : Float32) (samples : List Float32)
     simp only [List.length_zipWith, List.length_drop] at hi
     have prev : i < samples.length := by omega
     have curr : i+1 < samples.length := by omega
-    simp only [mul_apply, lit_apply, F32Math.eval, getAtIndex_array,
+    simp only [mul_apply, lit_apply, Cde.atan, Cde.tbaseZero,
+      Cde.MathOp.eval, getAtIndex_array,
       indexNext_apply, Cde.Dim.eval, bind_ok, pure_eq_ok, List.size_toArray,
       Nat.min_eq_left (Nat.le_of_lt curr), List.getElem?_toArray,
       List.getElem?_eq_getElem prev, List.getElem?_eq_getElem curr,

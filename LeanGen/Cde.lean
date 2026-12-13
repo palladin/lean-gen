@@ -37,6 +37,16 @@ structure Cde.Num (Exp : Cde.Ty → Type) (k : Cde.Scalar) where
   /-- Strict greater-than, with the same truth value as reversing the operands of `lt`. -/
   gt (x y : Exp (.scalar k)) : Exp .bool := lt y x
 
+/-- Boolean word operations preserve the operand width. Shifts use a full word.
+The public shift helpers normalize narrower counts and choose the extension. -/
+inductive Cde.BitOp : Cde.IntType → Type where
+  | and {k} : BitOp k
+  | or {k} : BitOp k
+  | xor {k} : BitOp k
+  | shl : BitOp .u64
+  | shr : BitOp .u64
+  | sar : BitOp .i64
+
 /-- What to do when a size calculation exceeds its inclusive limit. -/
 inductive Cde.SizeOverflow where
   | reject
@@ -87,11 +97,16 @@ structure Cde where
   sizeOps : ⦃σ : Cde.Region⦄ → Cde.SizeOps (Exp σ)
   /-- Convert between scalar types with the rounding and range rules of `Cde.Scalar.convert`. -/
   convert : {σ : Cde.Region} → (src dst : Cde.Scalar) → Exp σ (.scalar src) → Exp σ (.scalar dst)
-  /-- Unsigned 32-bit remainder by a nonzero literal chosen by the generator. -/
-  modConst : {σ : Cde.Region} → Exp σ .u32 → (divisor : UInt32) →
-    (nonzero : divisor ≠ 0 := by decide) → Exp σ .u32
-  /-- Bitwise AND of two unsigned 32-bit words. -/
-  logAnd : {σ : Cde.Region} → Exp σ .u32 → Exp σ .u32 → Exp σ .u32
+  /-- Integer remainder truncates the quotient toward zero. At divisor zero it
+  returns the dividend. Signed minimum modulo -1 is zero. -/
+  mod : {σ : Cde.Region} → {k : Cde.IntType} →
+    Exp σ (.scalar (.int k)) → Exp σ (.scalar (.int k)) → Exp σ (.scalar (.int k))
+  /-- A typed floating-point math call. Unary functions use a zero second operand. -/
+  math : {σ : Cde.Region} → {k : Cde.Scalar} → [Cde.IsFloat k] → Cde.MathOp →
+    Exp σ (.scalar k) → Exp σ (.scalar k) → Exp σ (.scalar k)
+  /-- Strict bitwise operations are only available on integers. -/
+  bitwise : {σ : Cde.Region} → {k : Cde.IntType} → Cde.BitOp k →
+    Exp σ (.scalar (.int k)) → Exp σ (.scalar (.int k)) → Exp σ (.scalar (.int k))
 
   /-- Boolean conjunction. Evaluate the right operand only when the left is true. -/
   and : {σ : Cde.Region} → Exp σ .bool → Exp σ .bool → Exp σ .bool
@@ -286,12 +301,94 @@ def gt (x y : C.Exp σ (.scalar k)) : C.Exp σ .bool := (C.num k).gt x y
 
 end
 
+/-- The upstream signed integer literal has 32 bits. -/
+abbrev int (C : Cde) (x : Int32) : C.Exp σ .i32 := C.lit x
+
 abbrev u32 (C : Cde) (x : UInt32) : C.Exp σ .u32 := (C.num .u32).lit x
+
+/-- Remainder with the original generator-side nonzero check. -/
+def modConst (C : Cde) (x : C.Exp σ .u32) (divisor : UInt32)
+    (nonzero : divisor ≠ 0 := by decide) : C.Exp σ .u32 :=
+  let _ := nonzero
+  C.mod x (C.u32 divisor)
 
 /-- Convert between two numeric object types, inferring the source from the expression. -/
 def cast (C : Cde) (dst : Scalar) {src : Scalar} (x : C.Exp σ (.scalar src)) :
     C.Exp σ (.scalar dst) :=
   C.convert src dst x
+
+section
+variable (C : Cde) {k : IntType}
+
+/-- Bitwise intersection, with both operands evaluated. -/
+def logAnd (x y : C.Exp σ (.scalar (.int k))) := C.bitwise .and x y
+
+/-- Bitwise union, with both operands evaluated. -/
+def logOr (x y : C.Exp σ (.scalar (.int k))) := C.bitwise .or x y
+
+/-- Bitwise exclusive or. -/
+def logXor (x y : C.Exp σ (.scalar (.int k))) := C.bitwise .xor x y
+
+/-- Complement exactly the bits of the operand. -/
+def logNot (x : C.Exp σ (.scalar (.int k))) := C.logXor x (C.lit (k.ofInt (-1)))
+
+-- The 64-bit shift instructions mask their own counts. For narrower words,
+-- take the count modulo the source width before extending either operand.
+private def shiftCount (n : C.Exp σ (.scalar (.int k))) :=
+  if k.width = 64 then n else C.logAnd n (C.lit (k.ofInt (k.width - 1 : Nat)))
+
+/-- Shift left, discarding high bits. Counts are reduced modulo the operand width. -/
+def shiftLeft (x n : C.Exp σ (.scalar (.int k))) : C.Exp σ (.scalar (.int k)) :=
+  C.cast (.int k) (C.bitwise .shl (C.cast .u64 x) (C.cast .u64 (C.shiftCount n)))
+
+/-- Shift right, replicating the sign bit for signed integers and inserting zeros
+for unsigned integers. Counts are reduced modulo the operand width. -/
+def shiftRight (x n : C.Exp σ (.scalar (.int k))) : C.Exp σ (.scalar (.int k)) :=
+  if k.isSigned then
+    C.cast (.int k) (C.bitwise .sar (C.cast .i64 x) (C.cast .i64 (C.shiftCount n)))
+  else
+    C.cast (.int k) (C.bitwise .shr (C.cast .u64 x) (C.cast .u64 (C.shiftCount n)))
+
+end
+
+section
+variable (C : Cde) {k : Scalar}
+
+/-- Embed a Lean Boolean as an object-language condition. -/
+def bool (x : Bool) : C.Exp σ .bool := C.equal (C.u32 1) (C.u32 x.toUInt32)
+
+/-- Negate a Boolean expression, evaluating it once. -/
+def not (p : C.Exp σ .bool) : C.Exp σ .bool := C.cond p (C.bool false) (C.bool true)
+
+/-- Ordered less-than-or-equal is false if either operand is NaN. -/
+def le (x y : C.Exp σ (.scalar k)) := C.or (C.lt x y) (C.equal x y)
+/-- Ordered greater-than-or-equal is false if either operand is NaN. -/
+def ge (x y : C.Exp σ (.scalar k)) := C.or (C.gt x y) (C.equal x y)
+
+/-- The zero value at the chosen numeric precision. -/
+def tbaseZero (k : Scalar) : C.Exp σ (.scalar k) := C.lit (k.ofNat 0)
+
+/-- Convert the upstream signed 32-bit integer to a chosen scalar type. -/
+def ofInt (k : Scalar) (x : C.Exp σ .i32) := C.cast k x
+
+/-- Truncate toward zero, saturating to Int32 and mapping NaN to zero. -/
+def truncate [IsFloat k] (x : C.Exp σ (.scalar k)) := C.cast .i32 x
+
+variable [IsFloat k]
+
+/-- Floating-point remainder with the sign of the dividend. -/
+def rem (x y : C.Exp σ (.scalar k)) := C.math .rem x y
+
+/-- Sine of an angle in radians. -/
+def sin (x : C.Exp σ (.scalar k)) := C.math .sin x (C.tbaseZero k)
+/-- Cosine of an angle in radians. -/
+def cos (x : C.Exp σ (.scalar k)) := C.math .cos x (C.tbaseZero k)
+/-- Principal arctangent in radians. -/
+def atan (x : C.Exp σ (.scalar k)) := C.math .atan x (C.tbaseZero k)
+/-- Angle of the vector (x, y) in radians. -/
+def atan2 (y x : C.Exp σ (.scalar k)) := C.math .atan2 y x
+
+end
 
 /-- Check a host-computed index before constructing the object expression. -/
 def index? (C : Cde) (n : Nat) : Option (C.Exp σ .index) :=
@@ -314,6 +411,57 @@ def addAssign (C : Cde) {k : Scalar} (target : Local C σ (.scalar k))
     |> C.dref
     |> (C.add · value)
     |> C.assign target
+
+section
+variable (C : Cde) {k : IntType}
+
+/-- Integer minimum. Use `letL` to share an expensive operand. -/
+def imin (x y : C.Exp σ (.scalar (.int k))) := C.cond (C.lt x y) x y
+/-- Integer maximum in the signed or unsigned order of the operands. -/
+def imax (x y : C.Exp σ (.scalar (.int k))) := C.cond (C.lt x y) y x
+
+/-- Increment a live integer cell with wrapping arithmetic. -/
+def incr (x : C.Local σ (.scalar (.int k))) := C.addAssign x (C.lit (k.ofInt 1))
+
+/-- Decrement a live integer cell with wrapping arithmetic. -/
+def decr (x : C.Local σ (.scalar (.int k))) :=
+  C.assign x (C.sub (C.dref x) (C.lit (k.ofInt 1)))
+
+/-- Execute the statement only if its condition holds. -/
+def if1 (p : C.Exp σ .bool) (body : C.Stm σ .unit) := C.if_ p body C.unit
+
+/-- Sequence statements in list order. -/
+def seqs (statements : List (C.Stm σ .unit)) : C.Stm σ .unit :=
+  statements.foldr C.seq C.unit
+
+/-- An ascending signed loop. Snapshot the bounds and step once, reject a
+nonpositive step, and test the optional guard before each iteration. Stop on
+overshoot even when the next mathematical index would overflow Int32. -/
+def forInt (lo hi : C.Exp σ .i32)
+    (body : C.Exp (.local .i32 σ) .i32 → C.Stm (.local .i32 σ) .unit)
+    (guard : Option (C.Exp σ .bool) := none) (step : C.Exp σ .i32 := C.int 1) : C.Stm σ .unit :=
+  C.letL lo fun start => C.letL hi fun stop => C.letL step fun stride =>
+    C.withLocal (C.check (C.gt stride (C.int 0)) start) fun i =>
+      let limit := C.weaken stop
+      let delta := C.weaken stride
+      let below := C.lt (C.dref i) limit
+      let test := guard.elim below fun p => C.and below (C.weaken p)
+      let overflow := C.gt (C.dref i) (C.sub (C.int Int32.maxValue) delta)
+      C.while_ test (C.seq (body (C.dref i))
+        (C.assign i (C.cond overflow limit (C.add (C.dref i) delta))))
+
+/-- Retry while the guard holds until the body calls its continuation in tail
+position. The continuation runs before exit, without another guard evaluation.
+The extra region holds the private retry flag. -/
+def cloop {α : Type} (finish : α → C.Stm (.local .bool σ) .unit)
+    (guard : Option (C.Exp σ .bool))
+    (body : (α → C.Stm (.local .bool σ) .unit) → C.Stm (.local .bool σ) .unit) :
+    C.Stm σ .unit :=
+  C.withLocal (C.bool true) fun again =>
+    let test := guard.elim (C.dref again) fun p => C.and (C.dref again) (C.weaken p)
+    C.while_ test (body fun value => C.seq (finish value) (C.assign again (C.bool false)))
+
+end
 
 /-- Initialize a local accumulator, execute its body, and return its final value. -/
 def withAccumulator (C : Cde) [ByValue t] [Live σ t] (initial : C.Exp σ t)

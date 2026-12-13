@@ -219,7 +219,7 @@ def prepare (ty : NativeType) (signed : Bool) : Build Unit := do
     extend .rhs ty.bytes true
 
 def binaryCore (ty : NativeType) (op : Binary) : Build Unit := do
-  prepare ty (op matches .sdiv)
+  prepare ty (op matches .sdiv | .srem)
   emit <| match op with
     | .add => .index .lhs .lhs .rhs .byte
     | .sub => .sub .lhs .rhs
@@ -227,9 +227,13 @@ def binaryCore (ty : NativeType) (op : Binary) : Build Unit := do
     | .udiv => .udiv
     | .sdiv => .sdiv
     | .urem => .urem
+    | .srem => .srem
     | .and => .bitAnd
     | .or => .bitOr
     | .xor => .bitXor
+    | .shl => .shl
+    | .shr => .shr
+    | .sar => .sar
   extend .lhs ty.bytes
 
 def wideBin (ty : NativeType) (op : Binary) (a b : Slot) : Build Slot := do

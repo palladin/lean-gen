@@ -46,8 +46,8 @@ inductive Step where
   | add32 | sub32 | mul32 | and32 | or32 | xor32
   | sub (dst src : Word)
   | mul (dst src : Word)
-  | bitAnd | bitOr | bitXor
-  | udiv | sdiv | urem
+  | bitAnd | bitOr | bitXor | shl | shr | sar
+  | udiv | sdiv | urem | srem
   deriving Lean.ToJson, Lean.FromJson
 
 abbrev Plan := Array Step

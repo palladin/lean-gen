@@ -119,7 +119,11 @@ structure BuildState (D : Type) where
 abbrev Build (D : Type) := StateT (BuildState D) (Except String)
 
 inductive Binary where
-  | add | sub | mul | udiv | sdiv | urem | and | or | xor
+  | add | sub | mul | udiv | sdiv | urem | srem | and | or | xor | shl | shr | sar
+
+def Binary.ofBitOp {k : Cde.IntType} : Cde.BitOp k → Binary
+  | .and => .and | .or => .or | .xor => .xor
+  | .shl => .shl | .shr => .shr | .sar => .sar
 
 inductive Comparison where
   | eq | below | above | atMost | lt | gt

@@ -12,7 +12,7 @@ variable {cap : Nat}
 
 theorem demodQuadFm_correct (gain : Float32) (samples : List (Float32 × Float32))
     (fits : (Spec.demodQuadFm Float32.atan2 gain samples).length ≤ cap) :
-    Writes (Kernel.demodQuadFm backend F32Math.eval gain (array (t := .f32) (samples.map Prod.fst).toArray)
+    Writes (Kernel.demodQuadFm backend gain (array (t := .f32) (samples.map Prod.fst).toArray)
       (array (t := .f32) (samples.map Prod.snd).toArray) (buffer .f32 cap))
       (Spec.demodQuadFm Float32.atan2 gain samples) := by
   apply writeArray_correct _ fits
@@ -28,7 +28,8 @@ theorem demodQuadFm_correct (gain : Float32) (samples : List (Float32 × Float32
     simp only [List.length_zipWith, List.length_drop] at hi
     have prev : i < samples.length := by omega
     have curr : i+1 < samples.length := by omega
-    simp only [mul_apply, add_apply, sub_apply, lit_apply, F32Math.eval, getAtIndex_array,
+    simp only [mul_apply, add_apply, sub_apply, lit_apply, Cde.atan2,
+      Cde.MathOp.eval, getAtIndex_array,
       indexNext_apply, indexMin_apply, Cde.Dim.eval, bind_ok, pure_eq_ok, List.size_toArray,
       List.length_map, Nat.min_self, Nat.min_eq_left (Nat.le_of_lt curr), List.getElem?_toArray,
       List.getElem?_map, List.getElem?_eq_getElem prev, List.getElem?_eq_getElem curr,

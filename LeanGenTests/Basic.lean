@@ -149,6 +149,39 @@ open Semantics (backend execute)
 example : (backend.index 0 |> backend.getAtIndex (Semantics.array (t := .u32) #[]) |> backend.ret |> execute) =
     .error .outOfBounds := rfl
 
+-- Automatic construction also works before the signedness and width are known.
+example (k : Cde.IntType) : CdeTop.Kernel [.base (.int k), .base (.int k)] (.int k) :=
+  .of fun C => C.argBase "x" fun x => C.argBase "y" fun y =>
+    C.procBody <| cde { return (x <<< y) ||| (x >>> y) }
+
+-- Object operators stay typed even when nested inside short-circuiting expressions.
+private def conditions (C : Cde) (x y : C.Exp .empty .i32) : C.Stm .empty .bool :=
+  cde { return !false && x <= y && y ≥ x && (x != y || true) }
+
+example : execute (conditions backend (backend.int 3) (backend.int 3)) = .ok true := rfl
+example : execute (conditions backend (backend.int 3) (backend.int 2)) = .ok false := rfl
+
+example (C : Cde) (_f : C.Exp .empty .f32) (_i : C.Exp .empty .i32) : True := by
+  fail_if_success have _ := C.logAnd _f _f
+  fail_if_success have _ := C.shiftLeft _f _f
+  fail_if_success have _ := C.mod _f _f
+  fail_if_success have _ := C.sin _i
+  fail_if_success have _ := C.truncate _i
+  trivial
+
+example : execute (backend.withAccumulator (backend.int Int32.minValue) fun x =>
+    backend.decr x) = .ok Int32.maxValue := rfl
+
+example (x : Int32) :
+    execute (backend.ret (backend.ofInt .i64 (backend.int x))) = .ok x.toInt64 := rfl
+
+example (x : Float32) :
+    execute (backend.ret (backend.truncate (backend.lit (k := .f32) x))) = .ok x.toInt32 := rfl
+
+-- Bitwise AND is strict even when its left operand is zero.
+example : execute (backend.ret (backend.logAnd (backend.int 0)
+    (backend.check (backend.bool false) (backend.int 7)))) = .error .outOfBounds := rfl
+
 -- Binding a load evaluates it even when the continuation ignores its value.
 example : (backend.arrayGet (Semantics.array (t := .u32) #[]) (backend.checkFin 0 (backend.index 0)) (fun _ => backend.u32 42 |> backend.ret)
     |> execute) = .error .outOfBounds := rfl
@@ -161,6 +194,17 @@ example :
       (backend.u32 42 |> backend.ret) |> execute) = .ok 42 := rfl
 
 private abbrev checked : Cde := Semantics.checkedBackend 3
+
+-- There is exactly one iteration. Letting the index wrap would exhaust the fuel.
+#guard execute (checked.withAccumulator (checked.int 0) fun count =>
+  checked.forInt (checked.int (Int32.maxValue - 1)) (checked.int Int32.maxValue)
+    (fun _ => checked.incr (checked.weakenLocal count)) (step := checked.int 3)) matches .ok 1
+
+-- The continuation makes the next guard invalid. It must exit without reading it.
+#guard execute (checked.withAccumulator (checked.int 0) fun count =>
+  checked.cloop (fun (_ : Unit) => checked.incr (checked.weakenLocal count))
+    (some (checked.check (checked.equal (checked.dref count) (checked.int 0)) (checked.bool true)))
+    (fun finish => finish ())) matches .ok 1
 
 -- An invalid guard or body propagates its read fault through an unbounded while loop.
 example : (backend.while_ (backend.getAtIndex (Semantics.array (t := .bool) #[]) (backend.index 0)) backend.unit

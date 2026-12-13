@@ -47,13 +47,9 @@ def FloatOp.matches (op : FloatOp) (k : Cde.Scalar) (x y out : UInt64) : Prop :=
   | .eq => out = if num.equal a b then 1 else 0
   | .lt => out = if num.lt a b then 1 else 0
   | .gt => out = if num.gt a b then 1 else 0
-  | .atan => match k with
-    | .f32 => decode .f32 out = Float32.atan (decode .f32 x)
-    | .f64 => decode .f64 out = Float.atan (decode .f64 x)
-    | .int _ => False
-  | .atan2 => match k with
-    | .f32 => decode .f32 out = Float32.atan2 (decode .f32 x) (decode .f32 y)
-    | .f64 => decode .f64 out = Float.atan2 (decode .f64 x) (decode .f64 y)
+  | .math f => match k with
+    | .f32 => decode .f32 out = f.eval .f32 (decode .f32 x) (decode .f32 y)
+    | .f64 => decode .f64 out = f.eval .f64 (decode .f64 x) (decode .f64 y)
     | .int _ => False
 
 private theorem decoded32 (x : Float32) : decode .f32 x.toBits.toUInt64 = x := by
@@ -64,11 +60,17 @@ private theorem decoded64 (x : Float) : decode .f64 x.toBits = x := by
 
 theorem f32_correct (op : FloatOp) (x y : UInt64) :
     op.matches .f32 x y (f32 op.tag.toUInt64 x y) := by
-  cases op <;> first | apply decoded32 | rfl | simp [FloatOp.matches, FloatOp.tag, f32]
+  cases op
+  case math f => cases f <;> apply decoded32
+  all_goals first | apply decoded32 | rfl | simp [FloatOp.matches, FloatOp.tag, f32]
 
 theorem f64_correct (op : FloatOp) (x y : UInt64) :
     op.matches .f64 x y (f64 op.tag.toUInt64 x y) := by
-  cases op <;> simp [FloatOp.matches, FloatOp.tag, f64, decoded64] <;>
+  cases op
+  case math f =>
+    cases f <;> simp [FloatOp.matches, FloatOp.tag, f64, decoded64, Cde.MathOp.eval] <;>
+      simp [decode, Cde.Scalar.ofBits]
+  all_goals simp [FloatOp.matches, FloatOp.tag, f64, decoded64] <;>
     simp [decode, Cde.Scalar.ofBits]
 
 end LeanGen.Runtime

@@ -11,9 +11,18 @@ def arithmeticStep : Build.Binary → Step
   | .udiv => .udiv
   | .sdiv => .sdiv
   | .urem => .urem
+  | .srem => .srem
   | .and => .bitAnd
   | .or => .bitOr
   | .xor => .bitXor
+  | .shl => .shl
+  | .shr => .shr
+  | .sar => .sar
+
+private theorem shift_count (x : BitVec 64) :
+    (x.take 8).toNat &&& 63 = x.toNat % 64 := by
+  rw [take_width, BitVec.toNat_setWidth, show 63 = 2^6 - 1 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod, Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 (by decide))]
 
 theorem arithmetic_exec (r : Reg64s) (op : Build.Binary) :
     ∃ c, ExecutesStep (arithmeticStep op) r
@@ -21,6 +30,9 @@ theorem arithmetic_exec (r : Reg64s) (op : Build.Binary) :
   cases op with
   | udiv => exact ⟨_, @Division.udiv r⟩
   | urem => exact ⟨_, @Division.urem r⟩
+  | srem =>
+    simp only [binary, extend, BitVec.setWidth_eq, BitVec.signExtend_eq]
+    exact ⟨_, @Division.srem r⟩
   | sdiv =>
     simp only [binary,extend,BitVec.setWidth_eq,BitVec.signExtend_eq]
     exact ⟨_, @Division.sdiv r⟩
@@ -56,7 +68,31 @@ theorem arithmetic_exec (r : Reg64s) (op : Build.Binary) :
     simp [BitVec.extractLsb']
     apply cont
 
-
+  | shl | shr | sar =>
+    refine ⟨r.rcx.toBitVec, ?_⟩
+    intro m k i tail post z a data h cont
+    simp only [arithmeticStep, lowerStep, shift, List.cons_append, List.nil_append] at h
+    apply step_at (Frame.head h)
+    apply step_at (Frame.head (Frame.next h))
+    apply step_at (Frame.head (Frame.next (Frame.next h)))
+    have below : r.r12.toBitVec.toNat % 64 < 64 := Nat.mod_lt _ (by decide)
+    simp only [op, Directive.interp, Instr.interp, Operation.interp, RegOrMem.interp,
+      Reg.rax, Reg.rcx, Reg.r12, get64_low, Reg64s.get64, MachineData.set,
+      MachineData.setReg, Reg64s.set, Reg64s.set64, ShiftCountExpr.interpMasked,
+      ShiftCountExpr.interp, Width.bits, shift_count, below, ↓reduceIte, Kraken.Effects.All]
+    simp only [binary] at cont
+    split
+    case' isTrue hz =>
+      simp only [beq_iff_eq.mp hz, BitVec.shiftLeft_zero, BitVec.sshiftRight_zero] at cont
+    case' isFalse =>
+      intro af
+      split <;> try intro ov
+    all_goals
+      apply step_at (Frame.head (Frame.next (Frame.next (Frame.next h))))
+      simp only [op, Directive.interp, Instr.interp, Operation.interp, Operand.interp,
+        RegOrMem.interp, Reg.rcx, Reg.r13, get64_low, Reg64s.get64, MachineData.set,
+        MachineData.setReg, Reg64s.set, Reg64s.set64, Kraken.Effects.All]
+      apply cont
   | and | or | xor =>
     refine ⟨r.r13.toBitVec, ?_⟩
     intro m k i tail post z a data placed cont
@@ -80,7 +116,7 @@ theorem produces_wideBin {env : Cde.Dim.Env} {R : Relation env} {g : World} {s :
     · intro; exact (Forward.emit _).bind fun _ => Forward.extend ..
   refine produces_two (out := (binResult ty op x y).toBitVec) ctx l h _ fw ?_ built placed
   intro r
-  let signed := (op matches .sdiv)
+  let signed := (op matches .sdiv | .srem)
   let a := prepared ty signed x.toBitVec
   let b := prepared ty signed y.toBitVec
   obtain ⟨c, core⟩ := arithmetic_exec {r with rax := .ofBitVec a, r12 := .ofBitVec b} op

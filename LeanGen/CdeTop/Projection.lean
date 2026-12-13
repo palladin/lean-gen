@@ -47,8 +47,9 @@ private theorem projection_laws (C : Cde) (vars : Variables C) : (projections C 
       | (intro policy a b h x y j u v l s
          exact project3 (fun a b c => C.sizeOps.mul a b c policy) h j l s)
   convert := by project_op
-  modConst := by intro σ d hd a b h s; exact project1 (fun x => C.modConst x d hd) h s
-  logAnd := by project_op
+  mod := by project_op
+  math := by project_op
+  bitwise := by project_op
   and := by project_op
   or := by project_op
   cond := by project_op

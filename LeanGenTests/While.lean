@@ -186,6 +186,40 @@ private def checkCycle {α : Type} (compiled : NativeCall.Compiled α UInt32)
   IO.FS.removeFile request
   return even.size + 1
 
+-- The guard observes the accumulated value. At 1, 4, 7 the sum reaches 12
+-- and stops before the next in-range index, 10.
+private def stepped : CdeTop.Kernel [.base .i32, .base .i32, .base .i32] .i32 := .of fun C =>
+  C.argBase "lo" fun lo => C.argBase "hi" fun hi => C.argBase "step" fun step =>
+    C.procBody <| C.withAccumulator (C.int 0) fun sum =>
+      C.forInt (C.weaken lo) (C.weaken hi) (fun i => C.addAssign (C.weakenLocal sum) i)
+        (guard := some (C.lt (C.dref sum) (C.int 10))) (step := C.weaken step)
+
+private def retry : CdeTop.Kernel [.base .i32] .i32 := .of fun C =>
+  C.argBase "limit" fun limit => C.procBody <|
+    C.withAccumulator (C.int 0) fun count =>
+      let cell := C.weakenLocal (τ := .bool) count
+      C.cloop (fun value => C.assign cell value) (some (C.lt (C.dref count) (C.weaken limit)))
+        fun finish => C.seqs [
+          C.incr cell,
+          C.if1 (C.ge (C.dref cell) (C.int 3)) (finish (C.int 99))]
+
+#guard Semantics.evalKernel stepped (1, 12, 3) matches .ok 12
+#guard Semantics.evalKernel stepped (0, 3, 0) matches .error .outOfBounds
+#guard Semantics.evalKernel retry 2 matches .ok 2
+#guard Semantics.evalKernel retry 4 matches .ok 99
+
+private def checkControl (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
+  let loop ← NativeCall.compileProc dir runner "stepped" (stepped runner.compiler.top)
+  let inputs := #[(1, 12, 3), (-4, 3, 2), (7, 7, 1), (Int32.maxValue - 1, Int32.maxValue, 3)]
+  unless (← loop.invokeMany inputs) == #[12, -4, 0, Int32.maxValue - 1] do
+    throw <| IO.userError "Incorrect guarded, signed loop"
+  checkRejected loop "zero-step" (0, 3, 0)
+  checkRejected loop "negative-step" (0, 3, -1)
+  let again ← NativeCall.compileProc dir runner "retry" (retry runner.compiler.top)
+  unless (← again.invokeMany #[0, 1, 2, 3, 4]) == #[0, 1, 2, 99, 99] do
+    throw <| IO.userError "Incorrect continuation or retry"
+  return inputs.size + 2 + 5
+
 def check (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
   -- A timeout and a bounds failure are distinct observations of the same code.
   let cycle ← IO.ofExcept (X64Cde.compileKernel "checked_cycle" checkedCycle)
@@ -196,7 +230,7 @@ def check (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
   let direct ← NativeCall.compileProc dir runner "byte_cycle" (loopProc runner.compiler.top)
   let indirect ← NativeCall.compileModule dir runner (caller runner.compiler.top)
   let scalar c := checkCycle c #[0, 2, 254] 1
-  let mut count := (← scalar direct 7) + (← scalar indirect 17)
+  let mut count := (← scalar direct 7) + (← scalar indirect 17) + (← checkControl dir runner)
   for comparison in [false, true] do
     let target ← NativeCall.compileModule dir runner (ordered runner.compiler.top comparison)
     unless (← target.invokeMany #[0]) == #[10] do throw (IO.userError "Incorrect ordered call result")

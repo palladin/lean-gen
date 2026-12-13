@@ -6,6 +6,23 @@ namespace LeanGen.Semantics
 
 variable {σ α : Type} {Γ : Cde.Region} {t : Cde.Ty}
 
+/-- Remainder follows Lean's fixed-width signed and unsigned integers. -/
+def intMod : (k : Cde.IntType) → k.denote → k.denote → k.denote
+  | .u8 | .u16 | .u32 | .u64 | .i8 | .i16 | .i32 | .i64 => (· % ·)
+
+/-- Fixed-width bit operations. Only the low six bits of a word shift count matter. -/
+def bitwise {k : Cde.IntType} (op : Cde.BitOp k) : k.denote → k.denote → k.denote :=
+  match k, op with
+  | .u8, .and | .u16, .and | .u32, .and | .u64, .and
+  | .i8, .and | .i16, .and | .i32, .and | .i64, .and => (· &&& ·)
+  | .u8, .or | .u16, .or | .u32, .or | .u64, .or
+  | .i8, .or | .i16, .or | .i32, .or | .i64, .or => (· ||| ·)
+  | .u8, .xor | .u16, .xor | .u32, .xor | .u64, .xor
+  | .i8, .xor | .i16, .xor | .i32, .xor | .i64, .xor => (· ^^^ ·)
+  | .u64, .shl => (· <<< ·)
+  | .u64, .shr => (· >>> ·)
+  | .i64, .sar => fun x y => Int64.ofBitVec (x.toBitVec.sshiftRight (y.toBitVec.toNat % 64))
+
 /-- A location is a state projection and update, not an object expression. -/
 abbrev Location := Cde.Location
 
@@ -254,8 +271,9 @@ private abbrev evaluator (env : Cde.Dim.Env) (memory : Type)
   num k {_} := evalNum env memory k
   sizeOps {_} := evalSizes env memory
   convert src dst x s := x s |> Functor.map (src.convert dst)
-  modConst x n _ := fun s => do return (← x s) % n
-  logAnd x y := fun s => do return (← x s) &&& (← y s)
+  mod {_ k} x y := fun s => do return intMod k (← x s) (← y s)
+  math {_ k} _ op x y := fun s => do return op.eval k (← x s) (← y s)
+  bitwise op x y := fun s => do return bitwise op (← x s) (← y s)
   and x y := fun s => do if ← x s then y s else return false
   or x y := fun s => do if ← x s then return true else y s
   cond p yes no s := do if ← p s then yes s else no s
@@ -425,6 +443,17 @@ variable {k : Cde.Scalar}
 
 @[simp] theorem div_apply (x y : backend.Exp Γ (.scalar k)) (s : Γ.denote) :
     backend.div (k := k) x y s = (do return (scalarNum k).div (← x s) (← y s)) := rfl
+
+theorem math_apply [Cde.IsFloat k] (op : Cde.MathOp)
+    (x y : backend.Exp Γ (.scalar k)) (s : Γ.denote) :
+    backend.math op x y s = (do return op.eval k (← x s) (← y s)) := rfl
+
+theorem mod_apply {i : Cde.IntType} (x y : backend.Exp Γ (.scalar (.int i))) (s : Γ.denote) :
+    backend.mod x y s = (do return intMod i (← x s) (← y s)) := rfl
+
+theorem bitwise_apply {i : Cde.IntType} (op : Cde.BitOp i)
+    (x y : backend.Exp Γ (.scalar (.int i))) (s : Γ.denote) :
+    backend.bitwise op x y s = (do return bitwise op (← x s) (← y s)) := rfl
 
 @[simp] theorem equal_apply (x y : backend.Exp Γ (.scalar k)) (s : Γ.denote) :
     backend.equal (k := k) x y s = (do return (scalarNum k).equal (← x s) (← y s)) := rfl

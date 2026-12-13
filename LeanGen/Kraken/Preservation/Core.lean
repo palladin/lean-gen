@@ -91,9 +91,13 @@ def binary (n : Nat) (op : Build.Binary) (x y : BitVec 64) : BitVec 64 :=
   | .udiv => divU x y
   | .sdiv => divS (extend n x) (extend n y)
   | .urem => x - divU x y * y
+  | .srem => extend n x - divS (extend n x) (extend n y) * extend n y
   | .and => x &&& y
   | .or => x ||| y
   | .xor => x ^^^ y
+  | .shl => x <<< (y.toNat % 64)
+  | .shr => x.ushiftRight (y.toNat % 64)
+  | .sar => x.sshiftRight (y.toNat % 64)
 
 def workRegs (r : Reg64s) (x y z : BitVec 64) : Reg64s :=
   {r with X9 := .ofBitVec x, X10 := .ofBitVec y, X11 := .ofBitVec z}
@@ -113,7 +117,7 @@ theorem binary_registers (n : Nat) (op : Build.Binary) (r : Reg64s) (flags : Sta
       shift, ShiftRegExpr.interp, show (Int64.toInt 0).toNat = 0 from rfl, BitVec.shiftLeft_zero,
       MachineData.setRegOrZr, Kraken.Effects.All]
     exact next mem hm
-  | udiv =>
+  | udiv | shl | shr | sar =>
     refine ⟨r.X10.toBitVec, r.X11.toBitVec, Registers.emit ?_⟩
     intro m k f w post h next mem hm
     apply step_at h
@@ -124,6 +128,21 @@ theorem binary_registers (n : Nat) (op : Build.Binary) (r : Reg64s) (flags : Sta
     refine ⟨r.X10.toBitVec, divU r.X9.toBitVec r.X10.toBitVec,
       Registers.bind (r' := {r with X11 := .ofBitVec (divU r.X9.toBitVec r.X10.toBitVec)})
         (b := flags) (Registers.emit ?_) (Registers.emit ?_) (Forward.emit _)⟩
+    all_goals
+      intro m k f w post h next mem hm
+      apply step_at h
+      simp only [instr, Directive.interp, Instr.interp, Operation.interp, Reaches.regZr,
+        MachineData.setRegOrZr, Kraken.Effects.All]
+      exact next mem hm
+  | srem =>
+    let x := extend n r.X9.toBitVec
+    let y := extend n r.X10.toBitVec
+    refine ⟨y, divS x y, Registers.bind (Registers.extend .X9 n)
+      (Registers.bind (Registers.extend .X10 n)
+        (Registers.bind (r' := workRegs r x y (divS x y)) (b := flags)
+          (Registers.emit ?_) (Registers.emit ?_) (Forward.emit _))
+        ((Forward.emit _).bind fun _ => Forward.emit _))
+      ((Forward.signExtend ..).bind fun _ => (Forward.emit _).bind fun _ => Forward.emit _)⟩
     all_goals
       intro m k f w post h next mem hm
       apply step_at h
@@ -146,6 +165,8 @@ theorem Forward.binaryCore (n : Nat) (op : Build.Binary) :
   cases op with
   | sdiv => exact (Forward.signExtend ..).bind fun _ =>
       (Forward.signExtend ..).bind fun _ => Forward.emit _
+  | srem => exact (Forward.signExtend ..).bind fun _ => (Forward.signExtend ..).bind fun _ =>
+      (Forward.emit _).bind fun _ => Forward.emit _
   | urem => exact (Forward.emit _).bind fun _ => Forward.emit _
   | _ => exact Forward.emit _
 

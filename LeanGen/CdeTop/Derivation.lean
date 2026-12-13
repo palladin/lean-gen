@@ -111,13 +111,18 @@ inductive Derives : (R : Relation A B) → (q : Form) → q.denote A → q.denot
   | convert {R : Relation A B} {σ : Region} {src dst : Scalar} {a x} :
       Derives R (.exp σ (.scalar src)) a x →
       Derives R (.exp σ (.scalar dst)) (A.convert src dst a) (B.convert src dst x)
-  | modConst {R : Relation A B} {σ : Region} {d : UInt32} {hd : d ≠ 0} {a x} :
-      Derives R (.exp σ .u32) a x →
-      Derives R (.exp σ .u32) (A.modConst a d hd) (B.modConst x d hd)
-  | logAnd {R : Relation A B} {σ : Region} {a x b y} :
-      Derives R (.exp σ .u32) a x →
-      Derives R (.exp σ .u32) b y →
-      Derives R (.exp σ .u32) (A.logAnd a b) (B.logAnd x y)
+  | mod {R : Relation A B} {σ : Region} {k : Cde.IntType} {a x b y} :
+      Derives R (.exp σ (.scalar (.int k))) a x →
+      Derives R (.exp σ (.scalar (.int k))) b y →
+      Derives R (.exp σ (.scalar (.int k))) (A.mod a b) (B.mod x y)
+  | math {R : Relation A B} {σ : Region} {k : Scalar} [Cde.IsFloat k] {op : Cde.MathOp} {a x b y} :
+      Derives R (.exp σ (.scalar k)) a x →
+      Derives R (.exp σ (.scalar k)) b y →
+      Derives R (.exp σ (.scalar k)) (A.math op a b) (B.math op x y)
+  | bitwise {R : Relation A B} {σ : Region} {k : Cde.IntType} {op : Cde.BitOp k} {a x b y} :
+      Derives R (.exp σ (.scalar (.int k))) a x →
+      Derives R (.exp σ (.scalar (.int k))) b y →
+      Derives R (.exp σ (.scalar (.int k))) (A.bitwise op a b) (B.bitwise op x y)
   | and {R : Relation A B} {σ : Region} {a x b y} :
       Derives R (.exp σ .bool) a x →
       Derives R (.exp σ .bool) b y →
@@ -235,6 +240,24 @@ inductive Derives : (R : Relation A B) → (q : Form) → q.denote A → q.denot
   | callResult {R : Relation A B} {σ : Region} {r : Scalar} {a b} :
       Derives R (.call σ [] r) a b → Derives R (.exp σ (.scalar r)) a b
 
+-- A generic kernel may leave the width and signedness unknown until it is
+-- instantiated. Discharge the shift helpers' compile-time branches once here.
+section
+variable {R : Relation A B} {σ : Region} {k : Cde.IntType} {a x b y}
+    (left : Derives R (.exp σ (.scalar (.int k))) a x)
+    (right : Derives R (.exp σ (.scalar (.int k))) b y)
+include left right
+
+theorem Derives.shift_left :
+    Derives R (.exp σ (.scalar (.int k))) (A.shiftLeft a b) (B.shiftLeft x y) := by
+  cases k <;> repeat' first | assumption | apply Derives.convert | apply Derives.bitwise | apply Derives.lit
+
+theorem Derives.shift_right :
+    Derives R (.exp σ (.scalar (.int k))) (A.shiftRight a b) (B.shiftRight x y) := by
+  cases k <;> repeat' first | assumption | apply Derives.convert | apply Derives.bitwise | apply Derives.lit
+
+end
+
 def Form.Related (R : Relation A B) : (q : Form) → q.denote A → q.denote B → Prop
   | .exp σ t => R.exp σ t
   | .stm σ t => R.stm σ t
@@ -276,8 +299,9 @@ theorem Derives.interpret {R S : Relation A B} (ops : S.Laws) {q : Form} {a b}
   | ofByte _ ha => intro ctx; exact ops.sizeOps.ofByte (ha ctx)
   | toUInt64 _ ha => intro ctx; exact ops.sizeOps.toUInt64 (ha ctx)
   | convert _ ha => intro ctx; exact ops.convert _ _ (ha ctx)
-  | modConst _ ha => intro ctx; exact ops.modConst _ _ (ha ctx)
-  | logAnd _ _ ha hb => intro ctx; exact ops.logAnd (ha ctx) (hb ctx)
+  | mod _ _ ha hb => intro ctx; exact ops.mod (ha ctx) (hb ctx)
+  | math _ _ ha hb => intro ctx; exact ops.math _ (ha ctx) (hb ctx)
+  | bitwise _ _ ha hb => intro ctx; exact ops.bitwise _ (ha ctx) (hb ctx)
   | and _ _ ha hb => intro ctx; exact ops.and (ha ctx) (hb ctx)
   | or _ _ ha hb => intro ctx; exact ops.or (ha ctx) (hb ctx)
   | cond _ _ _ ha hb hc => intro ctx; exact ops.cond (ha ctx) (hb ctx) (hc ctx)

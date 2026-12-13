@@ -16,6 +16,19 @@ scoped instance (C : Cde) {σ : Region} {k : Scalar} : Sub (C.Exp σ (.scalar k)
 scoped instance (C : Cde) {σ : Region} {k : Scalar} : Neg (C.Exp σ (.scalar k)) := ⟨C.neg⟩
 scoped instance (C : Cde) {σ : Region} {k : Scalar} : Div (C.Exp σ (.scalar k)) := ⟨C.div⟩
 
+section
+variable (C : Cde) {σ : Region} {k : IntType}
+
+scoped instance : Mod (C.Exp σ (.scalar (.int k))) := ⟨C.mod⟩
+scoped instance : AndOp (C.Exp σ (.scalar (.int k))) := ⟨C.logAnd⟩
+scoped instance : OrOp (C.Exp σ (.scalar (.int k))) := ⟨C.logOr⟩
+scoped instance : XorOp (C.Exp σ (.scalar (.int k))) := ⟨C.logXor⟩
+scoped instance : Complement (C.Exp σ (.scalar (.int k))) := ⟨C.logNot⟩
+scoped instance : ShiftLeft (C.Exp σ (.scalar (.int k))) := ⟨C.shiftLeft⟩
+scoped instance : ShiftRight (C.Exp σ (.scalar (.int k))) := ⟨C.shiftRight⟩
+
+end
+
 scoped infix:25 " += " => Cde.addAssign _
 
 namespace Block
@@ -76,9 +89,12 @@ private class Comparison (C : Cde) (t : Ty) where
   equal {σ : Region} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
   lt {σ : Region} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
   gt {σ : Region} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
+  le {σ : Region} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
+  ge {σ : Region} : C.Exp σ t → C.Exp σ t → C.Exp σ .bool
 
-private instance (C : Cde) {k : Scalar} : Comparison C (.scalar k) := ⟨C.equal, C.lt, C.gt⟩
-private instance (C : Cde) : Comparison C .index := ⟨C.indexEq, C.indexLt, fun x y => C.indexLt y x⟩
+private instance (C : Cde) {k : Scalar} : Comparison C (.scalar k) := ⟨C.equal, C.lt, C.gt, C.le, C.ge⟩
+private instance (C : Cde) : Comparison C .index := ⟨C.indexEq, C.indexLt,
+  (fun x y => C.indexLt y x), (fun x y => C.not (C.indexLt y x)), fun x y => C.not (C.indexLt x y)⟩
 
 open Lean Parser.Term
 
@@ -120,7 +136,19 @@ private partial def value (e : Term) : MacroM Term := withRef e do
   | `($x * $y) => `(Cde.mul _ $(← value x) $(← value y))
   | `($x / $y) => `(Cde.div _ $(← value x) $(← value y))
   | `(- $x) => `(Cde.neg _ $(← value x))
-  | `($x % $n:num) => `(Cde.modConst _ $(← value x) $n)
+  | `($x % $y) => `(Cde.mod _ $(← value x) $(← value y))
+  | `($x &&& $y) => `(Cde.logAnd _ $(← value x) $(← value y))
+  | `($x ||| $y) => `(Cde.logOr _ $(← value x) $(← value y))
+  | `($x ^^^ $y) => `(Cde.logXor _ $(← value x) $(← value y))
+  | `(~~~ $x) => `(Cde.logNot _ $(← value x))
+  | `($x <<< $y) => `(Cde.shiftLeft _ $(← value x) $(← value y))
+  | `($x >>> $y) => `(Cde.shiftRight _ $(← value x) $(← value y))
+  | `(true) => `(Cde.bool _ true)
+  | `(false) => `(Cde.bool _ false)
+  | `(! $x) => `(Cde.not _ $(← value x))
+  | `($x != $y) => `(Cde.not _ (Comparison.equal (C := _) $(← value x) $(← value y)))
+  | `($x ≤ $y) | `($x <= $y) => `(Comparison.le (C := _) $(← value x) $(← value y))
+  | `($x ≥ $y) | `($x >= $y) => `(Comparison.ge (C := _) $(← value x) $(← value y))
   | `($x == $y) => `(Comparison.equal (C := _) $(← value x) $(← value y))
   | `($x < $y) => `(Comparison.lt (C := _) $(← value x) $(← value y))
   | `($x > $y) => `(Comparison.gt (C := _) $(← value x) $(← value y))
