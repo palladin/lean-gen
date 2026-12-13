@@ -172,7 +172,7 @@ example : ¬ Leaf.Selected "shifted" (shifted 4096) := by
 end
 
 private def sum (n : UInt64) (xs : List UInt64) : Except String UInt64 := do
-  let p ← AArch64Cde.compileKernel "sum_squares" (Fixtures.SumOfSquares.Kernel.sumOfSquaresProc 0)
+  let p ← AArch64Cde.compileKernel "sum_squares" Fixtures.SumOfSquares.Kernel.sumOfSquaresProc
   let memory := (xs.flatMap UInt64.toBytes).At (w := 64) 0x100
   let s ← p.execute "sum_squares" (machine { X0 := n, X1 := 0x100 } memory) 300
   unless s.regs.SP == 0x100000 && s.regs.X29 == 0 do throw "Stack frame was not restored"

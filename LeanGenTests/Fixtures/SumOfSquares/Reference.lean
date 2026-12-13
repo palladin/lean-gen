@@ -18,12 +18,12 @@ open LeanGen.AArch64.scratch
 /-- Reify the actual compiler output so that instruction selection and label
 positions in the proof are checked independently by the Lean kernel. -/
 def program : Program := by_elab
-  match (AArch64Cde.compileKernel "sum_squares_u64" (Kernel.sumOfSquaresProc 0)).map
+  match (AArch64Cde.compileKernel "sum_squares_u64" Kernel.sumOfSquaresProc).map
       AArch64.Module.program with
   | .error msg => throwError msg
   | .ok p => return Lean.toExpr p
 
-theorem compiled : (AArch64Cde.compileKernel "sum_squares_u64" (Kernel.sumOfSquaresProc 0)).map
+theorem compiled : (AArch64Cde.compileKernel "sum_squares_u64" Kernel.sumOfSquaresProc).map
     AArch64.Module.program = .ok program := by rfl'
 
 abbrev layout (base : Int64) : WellFormedLayout program :=

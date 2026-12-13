@@ -10,13 +10,6 @@ open LeanGen
 
 open Semantics (backend withAccumulator_forArray_eq_foldl)
 
-theorem sumOfSquaresFrom_correct {k : Cde.Scalar} (xs : List k.denote) (initial : k.denote) :
-    (xs.toArray |> Semantics.array (t := .scalar k) |> Kernel.sumOfSquaresFrom backend initial
-      |> Semantics.execute) =
-      .ok (xs.foldl (fun a x => (Semantics.scalarNum k).add a ((Semantics.scalarNum k).mul x x)) initial) := by
-  exact withAccumulator_forArray_eq_foldl (k := k) (r := k) xs initial _
-    (fun sum x => backend.addAssign sum (backend.mul x x)) (by intros; rfl)
-
 /-- The reduction uses only literal zero, multiplication and addition. Each built-in
 scalar's semantic family specializes this theorem to its ordinary Lean arithmetic. -/
 theorem sumOfSquares_correct {k : Cde.Scalar} (xs : List k.denote) :
@@ -27,7 +20,8 @@ theorem sumOfSquares_correct {k : Cde.Scalar} (xs : List k.denote) :
       |> Kernel.sumOfSquares backend |> Semantics.execute) =
       .ok (Spec.sumOfSquares xs) := by
   simp only [Spec.sumOfSquares, List.foldl_map]
-  exact sumOfSquaresFrom_correct xs (k.ofNat 0)
+  exact withAccumulator_forArray_eq_foldl (k := k) (r := k) xs (k.ofNat 0) _
+    (fun sum x => backend.addAssign sum (backend.mul x x)) (by intros; rfl)
 
 theorem sumOfSquares64_correct (xs : List UInt64) :
     (xs.toArray |> Semantics.array (t := .scalar .u64)
@@ -37,7 +31,7 @@ theorem sumOfSquares64_correct (xs : List UInt64) :
 
 /-- The standalone array procedure implements the same list specification. -/
 theorem sumOfSquaresProc_correct (xs : Array UInt64) :
-    Semantics.evalKernel (Kernel.sumOfSquaresProc 0) xs = .ok (Spec.sumOfSquares xs.toList) := by
+    Semantics.evalKernel Kernel.sumOfSquaresProc xs = .ok (Spec.sumOfSquares xs.toList) := by
   obtain ⟨ys, rfl⟩ : ∃ ys : List UInt64, ys.toArray = xs := ⟨xs.toList, by simp⟩
   with_unfolding_all
     change (if h : ys.toArray.size = ys.toArray.size then _ else _) = _

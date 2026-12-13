@@ -122,15 +122,18 @@ interpreter gives a nonterminating loop the mathematical denotation
 
 ## Compiling and executing with Kraken
 
-The [procedure](../../LeanGenTests/Fixtures/SumOfSquares/Kernel.lean) binds one array.
+The [procedure](../../LeanGenTests/Fixtures/SumOfSquares/Kernel.lean) binds one read-only
+array and passes it to `sumOfSquares`. The kernel initializes its own accumulator.
 [AArch64Cde](../../LeanGen/AArch64Cde.lean) builds a Kraken AArch64 program for that procedure.
 The [model runner](../../LeanGen/Kraken/Execute.lean) steps those instructions with a
 bounded execution budget. For this example, `x0` holds the length and `x1` points
 to the first array element. The result comes back in `x0`.
 
 ```lean
-def squares := LeanGenTests.Fixtures.SumOfSquares.Kernel.sumOfSquaresProc 0
-def compiledSquares := AArch64Cde.compileKernel "sum_squares_u64" squares
+def Kernel.sumOfSquaresProc : CdeTop.Kernel [.array .u64] .u64 := .of fun C =>
+  C.argArray .read "xs" fun xs => C.procBody (Kernel.sumOfSquares C xs)
+
+def compiledSquares := AArch64Cde.compileKernel "sum_squares_u64" Kernel.sumOfSquaresProc
 
 #eval show Except String UInt64 from do
   let fs ← compiledSquares
@@ -203,7 +206,7 @@ using Kraken’s unbounded execution semantics.
 
 ```lean
 theorem sumOfSquares_kernel_correct :
-    ArrayKernelCorrect (Kernel.sumOfSquaresProc 0) "sum_squares_u64" 96
+    ArrayKernelCorrect Kernel.sumOfSquaresProc "sum_squares_u64" 96
 ```
 
 [ArrayKernelCorrect](../../LeanGen/Kraken/Correctness.lean) ties the instructions
@@ -277,7 +280,7 @@ amounts of fuel.
 
 Plausible generates and shrinks lists of Lean inputs. The adapter converts each
 list to an array. The native runner passes its length and data pointer to the
-same `squares` procedure used in the model check. `compiled.invokeMany` runs a batch.
+same `sumOfSquaresProc` used in the model check. `compiled.invokeMany` runs a batch.
 Here the native result already has the spec's output type, so `Except.ok` passes the
 `UInt64` through for comparison with `Spec.sumOfSquares`.
 [Native invocation](../../LeanGen/Testing/NativeCall.lean) · [Differential testing](../../LeanGen/Testing/Differential.lean)
@@ -285,7 +288,8 @@ Here the native result already has the spec's output type, so `Except.ok` passes
 ```lean
 def checkNative (dir : System.FilePath) : IO Bool := do
   let runner ← NativeCall.runner
-  let compiled ← NativeCall.compileProc dir runner "sum_squares_u64" (squares runner.compiler.top)
+  let compiled ← NativeCall.compileProc dir runner "sum_squares_u64"
+    (Kernel.sumOfSquaresProc runner.compiler.top)
   let test : Differential (List UInt64) UInt64 _ _ := {
     spec := Spec.sumOfSquares
     adapter := ⟨List.toArray, Except.ok⟩

@@ -14,14 +14,14 @@ open LeanGen LeanGen.AArch64
 private def step (a x : UInt64) := a + x * x
 
 private theorem source (xs : Array UInt64) :
-    Semantics.evalKernel (Kernel.sumOfSquaresProc 0) xs = .ok (xs.toList.foldl step 0) := by
+    Semantics.evalKernel Kernel.sumOfSquaresProc xs = .ok (xs.toList.foldl step 0) := by
   rw [sumOfSquaresProc_correct, Spec.sumOfSquares, List.foldl_map]
   rfl
 
 /-- Under the calling convention, the emitted program returns precisely the
 direct interpreter's result for every input array that fits in memory. -/
 theorem sumOfSquares_kernel_correct :
-    ArrayKernelCorrect (Kernel.sumOfSquaresProc 0) "sum_squares_u64" 96 := by
+    ArrayKernelCorrect Kernel.sumOfSquaresProc "sum_squares_u64" 96 := by
   refine ⟨program, compiled, by decide, ?_⟩
   intro placement ra xs ptr rest fits
   rw [CallSpec, Kraken.CallSpec.eq_of_findIdx? (k := 0) rfl]
@@ -59,7 +59,7 @@ def reference : AArch64.Module :=
   #[⟨"sum_squares_u64", ⟨#[.size, .ptr], .scalar .u64⟩, program, #[]⟩]
 
 theorem compiled_module :
-    AArch64Cde.compileKernel "sum_squares_u64" (Kernel.sumOfSquaresProc 0) = .ok reference := by
+    AArch64Cde.compileKernel "sum_squares_u64" Kernel.sumOfSquaresProc = .ok reference := by
   rfl'
 
 theorem reference_entry : Standalone reference "sum_squares_u64" :=
@@ -82,7 +82,7 @@ theorem sumOfSquares_optimized_spec :
           out.regs.X0 = Spec.sumOfSquares xs.toList :=
   ArrayRefinement.compile_spec (fs := reference) (fast := #[Optimized.function])
     (bytes := 96) (optBytes := 0) (@sumOfSquares_optimization_correct) reference_entry optimized_entry
-    (by decide) (Kernel.sumOfSquaresProc 0) compiled_module
+    (by decide) Kernel.sumOfSquaresProc compiled_module
     (fun xs => Spec.sumOfSquares xs.toList) sumOfSquaresProc_correct
 
 end LeanGenTests.Fixtures.SumOfSquares.KrakenProof

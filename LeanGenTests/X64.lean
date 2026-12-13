@@ -29,12 +29,12 @@ namespace SumOfSquares.X64Proof
 
 /-- The standalone array loop computes the list sum of squares. -/
 theorem sumOfSquares_machine_spec :
-    ∃ program, X64Cde.kernelProgram "sum_squares_u64" (Kernel.sumOfSquaresProc 0) = .ok program ∧
+    ∃ program, X64Cde.kernelProgram "sum_squares_u64" Kernel.sumOfSquaresProc = .ok program ∧
       Preservation.Agrees (ps := [.array .u64]) (r := .u64) "sum_squares_u64" program
         (fun xs => .ok (Spec.sumOfSquares xs.toList)) := by
   obtain ⟨program, compiled⟩ := succeeds
-    (result := X64Cde.kernelProgram "sum_squares_u64" (Kernel.sumOfSquaresProc 0)) (by rfl')
-  exact ⟨program, compiled, compileKernel_spec (Kernel.sumOfSquaresProc 0)
+    (result := X64Cde.kernelProgram "sum_squares_u64" Kernel.sumOfSquaresProc) (by rfl')
+  exact ⟨program, compiled, compileKernel_spec Kernel.sumOfSquaresProc
     (fun xs => Spec.sumOfSquares xs.toList) compiled sumOfSquaresProc_correct⟩
 
 end SumOfSquares.X64Proof

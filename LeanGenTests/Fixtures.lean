@@ -28,7 +28,7 @@ def nullaryLoops : Array (String × CdeTop.Kernel [] .u32 × UInt32) :=
 
 /-- Compile the fixtures for the printer round trip. -/
 def compileModule (g : Native.Generator) : Except String (Native.Module g.D) := do
-  let squares ← g.compileKernel "sum_squares_u64" (SumOfSquares.Kernel.sumOfSquaresProc 0)
+  let squares ← g.compileKernel "sum_squares_u64" SumOfSquares.Kernel.sumOfSquaresProc
   let buffers ← (bufferKernels g).mapM id
   let particles ← g.compileKernel "particle_moment" Memory.Kernel.particleMomentProc
   let loops ← nullaryLoops.mapM fun (name, kernel, _) => g.compileKernel name kernel

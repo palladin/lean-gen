@@ -13,7 +13,7 @@ written as an ordinary Lean function. Two others compile the same kernel for
 AArch64 and x86-64 using [Kraken](https://github.com/AeneasVerif/kraken).
 Differential tests compare the native result with the specification on generated inputs.
 
-![Sum of squares. The Lean specification agrees with the kernel’s Lean evaluation. The generated AArch64 program agrees with that evaluation, and the handwritten Kraken program agrees with the generated one.](docs/lean-gen-overview.png)
+![Sum of squares. Three proofs connect the Lean specification, Lean evaluation, reference Kraken AST and optimized AArch64 kernel. AArch64Cde.compileKernel builds the module and AArch64.Module.program extracts the reference AST. A dotted arrow shows native differential testing against the specification.](docs/lean-gen-overview.png)
 
 ## From a kernel to machine instructions
 
@@ -36,6 +36,11 @@ The three **=** signs in the diagram represent separate proofs.
 - **Right** — The [optimization proof](LeanGenTests/Fixtures/SumOfSquares/Simulation.lean)
   relates a [handwritten AArch64 loop](LeanGenTests/Fixtures/SumOfSquares/Optimized.lean)
   directly to the [generated reference](LeanGenTests/Fixtures/SumOfSquares/Reference.lean).
+
+The dotted arrow shows [native differential testing](LeanGenTests/Differential.lean#L186-L208).
+On AArch64, the tests run the optimized kernel and the reference kernel on the same
+boundary cases and Plausible-generated inputs. Each result is compared directly
+with the Lean specification.
 
 The handwritten loop keeps the sum in `x2` and uses four instructions per element.
 The [composed theorem](LeanGenTests/Fixtures/SumOfSquares/Kraken.lean) transfers the
