@@ -21,7 +21,7 @@ private def plusBody (C : CdeTop.Operations) (square : C.Symbol [.base .u64] .u6
     C.procBody <| cde { return C.call square x + 1 }
 
 private def sumBody (C : CdeTop.Operations) (square : C.Symbol [.base .u64] .u64) : C.Proc [.array .u64] .u64 :=
-  C.argArray "xs" fun xs =>
+  C.argArray .read "xs" fun xs =>
     C.procBody <| cde {
       let mut sum : .u64 := 0
       for x in xs do

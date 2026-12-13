@@ -83,10 +83,10 @@ def bound (level : Nat) (value : α) : Recorded α := atom (.var level) value
 /-- A raw ABI argument has a name in its entry point and no binder in a named procedure. -/
 def external (name : String) (value : α) : Recorded α := atom (.external name) value
 
-private def unary (op : Term) (f : α → β) (a : Recorded α) : Recorded β :=
+def unary (op : Term) (f : α → β) (a : Recorded α) : Recorded β :=
   ⟨fun s => op.app (a.describe s), fun s => f (a.lower s)⟩
 
-private def binary (op : Term) (f : α → β → γ) (a : Recorded α) (b : Recorded β) : Recorded γ :=
+def binary (op : Term) (f : α → β → γ) (a : Recorded α) (b : Recorded β) : Recorded γ :=
   ⟨fun s => (op.app (a.describe s)).app (b.describe s), fun s => f (a.lower s) (b.lower s)⟩
 
 private def ternary (op : Term) (f : α → β → γ → δ) (a : Recorded α) (b : Recorded β)
@@ -160,7 +160,6 @@ abbrev backend (C : Cde) (vars : Variables C) : Cde where
   checkFin n := unary ((.op "checkFin" : Term).app (.dim n)) (C.checkFin n)
   forFin n := binder ((.op "forFin" : Term).app (.dim n)) (fun _ => vars.input) (C.forFin n)
   arrayGet' := binary (.op "arrayGet") C.arrayGet'
-  arraySet xs := ternary (.op "arraySet") (fun p => C.arraySet ⟨xs.home, xs.path, p⟩) xs.pointer
   borrow p := unary (.op "borrow") C.borrow p
   load p := unary (.op "load") C.load p
   store p x := binary (.op "store") C.store p x
@@ -259,15 +258,23 @@ theorem bind_value_of_ok {C : CdeTop} {interpret : Bind C} {ps : List Param} {r 
 
 abbrev top (C : CdeTop) (vars : Variables C.toCde) (interpret : Bind C) : CdeTop where
   toCde := backend C.toCde vars
-  Proc ps r := Recorded (C.Proc ps r)
+  Proc ps r w := Recorded (C.Proc ps r w)
   Symbol := Symbol C.Symbol
   procBody stmt := unary (.op "body") C.procBody stmt
   argBase hint next := binder (.op "argBase") (fun _ => vars.input) (C.argBase hint) next
-  argArray hint next := ⟨fun s =>
-      (.op "argArray" : Term).app ((next (n := .param s.arrays) (bound s.level vars.input)).describe
-        {level := s.level + 1, arrays := s.arrays + 1}),
-    fun s => C.argArray hint fun x => (next (bound s.level x)).lower
-      {level := s.level + 1, arrays := s.arrays + 1}⟩
+  argArray mode hint := match mode with
+    | .read => fun {_ _} next => ⟨fun s =>
+        (.op "argArray" : Term).app ((next (n := .param s.arrays) (bound s.level vars.input)).describe
+          {level := s.level + 1, arrays := s.arrays + 1}),
+      fun s => C.argArray .read hint fun x => (next (bound s.level x)).lower
+        {level := s.level + 1, arrays := s.arrays + 1}⟩
+    | .write => fun body => ⟨fun s =>
+        let p := vars.address (σ := .empty) vars.input
+        (.op "argArray.write" : Term).app ((body (n := .param s.arrays)
+          (.here (bound s.level p))).describe {level := s.level + 1, arrays := s.arrays + 1}),
+      fun s => C.argArray .write hint fun x =>
+        (body ⟨x.home, x.path, bound s.level x.pointer⟩).lower
+          {level := s.level + 1, arrays := s.arrays + 1}⟩
   bindProc := bind (C := C) @interpret
   registered scope name f := name == f.definition.name && contains scope f.definition
   call {ps _ _} f := call ps (atom (.reference f.definition.name f.definition.params f.definition.result

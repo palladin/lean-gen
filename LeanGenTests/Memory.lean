@@ -57,7 +57,7 @@ example (C : Cde) {σ : Cde.Region} (a : C.Exp σ (.array 2 (.array 3 .u64)))
 
 private abbrev semIndex (n : Nat) : Semantics.Exp Unit .index := fun _ => .ok n
 
-example (C : Cde) {σ : Cde.Region} (xs : C.MutArray σ 2 .u32)
+example (C : Cde) {σ : Cde.Region} (xs : C.Local σ (.array 2 .u32))
     (_ro : C.Exp σ (.array 2 .u32)) (_i : C.Exp σ (.fin 3)) : C.Stm σ .unit := by
   fail_if_success exact cde { _ro[0] := 5 }
   fail_if_success exact cde { xs[_i] := 5 }
@@ -65,11 +65,11 @@ example (C : Cde) {σ : Cde.Region} (xs : C.MutArray σ 2 .u32)
   exact cde { xs[0] := xs[1] }
 
 -- Indexed assignment dispatches to the backend's array operation.
-example (C : Cde) {σ : Cde.Region} {n : Cde.Dim} (xs : C.MutArray σ n .u32)
+example (C : Cde) {σ : Cde.Region} {n : Cde.Dim} (xs : C.Local σ (.array n .u32))
     (i : C.Exp σ (.fin n)) (v : C.Exp σ .u32) :
     (cde { xs[i] := v } : C.Stm σ .unit) = C.arraySet xs i v := rfl
 
-example (C : Cde) {σ : Cde.Region} {n : Cde.Dim} (xs : C.MutArray σ n .u32)
+example (C : Cde) {σ : Cde.Region} {n : Cde.Dim} (xs : C.Local σ (.array n .u32))
     (i : C.Exp σ (.fin n)) (v : C.Exp σ .u32) :
     (cde {
       let mut x := v
@@ -288,8 +288,7 @@ example (value : UInt64) (dst src : Bool) :
       .ok (Vector.ofFn fun _ : Fin 2 => (0 : UInt64)) := Vector.ofFnM_pure
   cases dst <;> cases src <;>
     simp [writeElement, Cde.withArray, Cde.newArray, Semantics.execute, Semantics.evalInitializer,
-      Semantics.elementLocation,
-      Semantics.readElement, Cde.lit, initOk, writeSpec] <;> rfl
+      Semantics.elementLocation, Cde.lit, initOk, writeSpec] <;> rfl
 
 private def checkMatrix (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
@@ -392,7 +391,7 @@ private def rectangle (rows : List UInt32) (width : Nat) : List (List UInt32) :=
 private def checkRows (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) :
     IO Nat := do
   let C := runner.compiler.top
-  let length := C.argArray (k := .u32) "row" fun xs =>
+  let length := C.argArray .read (k := .u32) "row" fun xs =>
     C.procBody (C.ret (C.cast .u32 (C.sizeOps.toUInt64 (C.arrayLen xs))))
   -- The raw caller normally names its left buffer length nl.
   let lengthRef ← IO.ofExcept ((C.define "nl" length).run)

@@ -103,19 +103,5 @@ theorem Statement.store [Cde.ByValue t] {path : Cde.Suffix r σ}
   rintro q ⟨pc,inv⟩
   rw [← eq] at inv
   exact ⟨pc, inv.unit (s := s)⟩
-
-theorem Statement.arraySet [Cde.ByValue t] {path : Cde.Suffix r σ}
-    {a : (Semantics.kernelOperations env).Exp σ (.ptr (.array dim t) r)}
-    {b : kernelOperations.Exp σ (.ptr (.array dim t) r)}
-    {i : (Semantics.kernelOperations env).Exp σ (.fin dim)} {j : kernelOperations.Exp σ (.fin dim)}
-    {x : (Semantics.kernelOperations env).Exp σ t} {y : kernelOperations.Exp σ t}
-    (da : Derives R (.exp σ (.ptr (.array dim t) r)) a b)
-    (di : Derives R (.exp σ (.fin dim)) i j) (dx : Derives R (.exp σ t) x y)
-    (left : Expression R a b) (idx : Expression R i j) (value : Expression R x y) :
-    Statement R ((Semantics.kernelOperations env).arraySet ⟨r,path,a⟩ i x)
-      (kernelOperations.arraySet ⟨r,path,b⟩ j y) :=
-  Statement.store (path := path) (.elementAddr da di) dx (left.elementAddr da di idx) value
-
-
 end Preservation
 end LeanGen.X64

@@ -1,5 +1,6 @@
 /-! Finite reference outputs for the four examples in `examples/sliding-window/sliding_window.ml`.
-Inputs are in the source integer range, including intermediate window sums. -/
+Inputs are in the source integer range. Window sums are converted to signed 64-bit
+integers before conversion to double precision. -/
 
 set_option autoImplicit false
 
@@ -12,6 +13,7 @@ def averages (width : Nat) (xs : List Int) (_ : 0 < width := by decide) : List F
       |>.drop start
       |>.take width
       |>.sum
+      |> Int64.ofInt
       |>.toFloat
       |> (· / width.toFloat)
 

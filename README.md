@@ -26,9 +26,9 @@ and prints the resulting program for each target.
 ### Compiler correctness
 
 The middle **=** in the diagram stands for `compileKernel_correct`.
-For every successfully compiled kernel, executing the generated instructions
-in Kraken agrees with evaluating the kernel in Lean. Each target has its own
-proof against its own instruction semantics.
+For every successfully compiled `CdeTop.Kernel`, executing the generated
+instructions in Kraken agrees with evaluating the kernel in Lean. Each target
+has a proof against its own instruction semantics.
 
 | Theorem | Scope | AArch64 | System V x86-64 |
 | --- | --- | --- | --- |
@@ -76,18 +76,30 @@ kernel diverges, every finite budget gives `out of fuel`.
 
 | Collection | Where to start |
 | --- | --- |
-| [Strymonas](LeanGen/Examples/Strymonas) | Explore [11 microbenchmarks](LeanGen/Examples/Strymonas/Benchmarks) with signed 32-bit terms and 64-bit accumulators. The [guide](docs/examples/strymonas.md) covers reductions, zipping, flattening and [run-length decoding](LeanGen/Examples/Strymonas/RunLengthEncoding). |
-| [SDR](LeanGen/Examples/SDR) | Run the Lean specifications for [AM radio](LeanGen/Examples/SDR/AmRadio/Spec.lean), [sliding windows](LeanGen/Examples/SDR/SlidingWindow/Spec.lean), [StreamIt FM](LeanGen/Examples/SDR/StreamItFm/Spec.lean) and [GNU Radio FM](LeanGen/Examples/SDR/GnuRadioFm/Spec.lean). |
+| [Strymonas benchmarks](LeanGen/Examples/Strymonas/Benchmarks) | The [guide](docs/examples/strymonas.md) covers 11 microbenchmarks with signed 32-bit terms and 64-bit accumulators. |
+| [Run-length encoding](LeanGen/Examples/Strymonas/RunLengthEncoding) | Encode and decode Boolean runs or count adjacent equal values with `apples`. |
+| [SDR](LeanGen/Examples/SDR) | Explore [AM radio](LeanGen/Examples/SDR/AmRadio), [sliding windows](LeanGen/Examples/SDR/SlidingWindow), [StreamIt FM](LeanGen/Examples/SDR/StreamItFm) and [GNU Radio FM](LeanGen/Examples/SDR/GnuRadioFm). |
 
-Each example starts with an ordinary Lean function in `Spec.lean`. For compiled
-examples, `Kernel.lean` gives the Cde implementation and `Correctness.lean`
-proves that its Lean evaluation agrees with the specification.
+Each example has an ordinary Lean function in `Spec.lean`, a Cde implementation
+in `Kernel.lean` and a proof in `Correctness.lean` that its Lean evaluation
+agrees with the specification.
+
+The codec and SDR kernels write to a caller-supplied array and return the number
+of cells written. Given enough space, the [Lean proofs](LeanGen/Examples/ArrayCorrectness.lean)
+cover every returned cell and show that the unused suffix is unchanged.
+The [native tests](LeanGenTests/Outputs.lean) check both properties against the
+specs. The machine theorems above cover single-buffer mutation. Procedures
+combining read-only inputs with a writable array still need a machine proof.
 
 ### Software-defined radio
 
 The [SDR collection](LeanGen/Examples/SDR.lean) follows Kobayashi and Kiselyov’s
 [Complete Stream Fusion for Software-Defined Radio](https://okmij.org/ftp/meta-programming/SDR.pdf).
-These examples operate on finite samples in Lean. In this [AM example](LeanGenTests/SDR.lean),
+The kernels process finite samples. Sliding windows sum signed 32-bit samples
+in 64 bits before converting to double precision. The FM demodulators use
+Lean’s `Float32.atan` and `Float32.atan2` through typed runtime calls.
+
+In this [AM example](LeanGenTests/SDR.lean),
 each message sample spans two carrier samples. The demodulator keeps the positive
 peak at the end of each pair.
 
@@ -98,6 +110,25 @@ open LeanGen.Examples.SDR.AmRadio.Spec
 
 #eval amModulate 2 0.5 [0, 1] [-1, 1, -1, 1] |> demodulate 2  -- [1.0, 1.5]
 ```
+
+## Array arguments
+
+Cde has one array type, `.array n t`. A read-only argument gives you a
+`C.Exp σ (.array n t)`. A writable argument gives you a `C.Local σ (.array n t)`,
+the same kind of place as a local array. The [decoder](LeanGen/Examples/Strymonas/RunLengthEncoding/Kernel.lean)
+uses both.
+
+```lean
+def decodeProc (C : CdeTop) : C.Proc [.array .u8] .u64 (some .u8) :=
+  C.argArray .read "bytes" fun bytes =>
+    C.argArray .write "out" fun out =>
+      decode C (C.weaken bytes) out
+```
+
+The signature lists the inputs, the scalar result and the element type of the
+optional final writable array. `C.weaken` brings the input into the buffer's
+scope. Writing `out[i] := x` uses `arraySet`, defined with `elementAddr` and
+`store`. Only procedures without a writable argument can be called in expressions.
 
 ## Regions and local records
 
@@ -143,10 +174,12 @@ lake exe lean-gen-demo  # writes build/example/kernel.s
 lake test
 ```
 
-To inspect either target on the same host, select the instruction set and
-an output directory. Both use the host’s object format.
+Select a collection with `--examples`. Each command writes `kernel.s` in the
+specified directory. Both targets use the host’s object format.
 
 ```sh
+lake exe lean-gen-demo --examples rle build/rle
+lake exe lean-gen-demo --examples sdr build/sdr
 lake exe lean-gen-demo --target aarch64 build/arm
 lake exe lean-gen-demo --target x86_64 build/x64
 ```

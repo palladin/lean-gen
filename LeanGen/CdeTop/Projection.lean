@@ -62,9 +62,6 @@ private theorem projection_laws (C : Cde) (vars : Variables C) : (projections C 
     funext x
     exact h (fun _ => rfl) s.next
   arrayGet' := by project_op
-  arraySet := by
-    intro σ r n t hv path a b ha i j hi x y hx s
-    exact project3 (fun p => C.arraySet ⟨r, path, p⟩) ha hi hx s
   borrow := by project_op
   load := by project_op
   store := by project_op
@@ -131,7 +128,7 @@ private theorem procedureProjection_laws (C : CdeTop) (vars : Variables C.toCde)
     exact h (fun _ => rfl) s.next
   argArray := by
     intro k r ps hint a b h s
-    apply congrArg (fun f => C.argArray hint @f)
+    apply congrArg (fun f => C.argArray .read hint @f)
     funext n x
     exact h n (fun _ => rfl) ⟨s.level+1,s.arrays+1⟩
   call := by
@@ -145,6 +142,16 @@ theorem lower_kernel {ps : List Param} {r : Cde.Scalar} (p : Kernel ps r)
     (C : CdeTop) (vars : Variables C.toCde) (link : Bind C) (scope : Scope) :
     (p (top C vars @link)).lower scope = p C :=
   (p.construction _ _ (procedureProjection C vars @link)).preserves (procedureProjection_laws C vars @link) scope
+
+/-- Opening a writable binder commutes with projecting its checked body. -/
+theorem lower_mutArrayBody {k r : Cde.Scalar} (p : MutArrayKernel k r)
+    (C : CdeTop) (vars : Variables C.toCde) (link : Bind C) (scope : Scope) (level : Nat)
+    {n : Cde.Dim} {σ : Cde.Region} (x : C.Exp σ (.ptr (.array n (.scalar k)) σ)) :
+    (p.body (top C vars @link) (.here (bound level x))).lower scope = p.body C (.here x) := by
+  let R := procedureProjection C vars @link
+  have d := p.construction _ _ R n σ (bound level x) x
+  exact d.interpret (procedureProjection_laws C vars @link)
+    (Operations.Relation.Assumptions.bind (R := R) ⟨id, id⟩ (fun _ => rfl)) scope
 
 /-- Projection also commutes with a body that calls any of the earlier definitions. -/
 theorem lower_open {scope : List Prototype} {ps : List Param} {r : Cde.Scalar} (p : OpenKernel scope ps r)

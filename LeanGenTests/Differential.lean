@@ -1,6 +1,7 @@
 import LeanGenTests.Kraken
 import LeanGen.Testing.Differential
 import LeanGenTests.Scalars
+import LeanGenTests.Outputs
 import LeanGenTests.Memory
 import LeanGenTests.Procedures
 import LeanGenTests.Fixtures
@@ -219,11 +220,12 @@ def run (seed : Nat := 0x5EED) (numTests : Nat := 160) : IO Unit := do
     #[bitwiseAndFixture, firstAvailable]
     (wordPairInputs.map fun (xs, ys) => (xs.map Int32.toUInt32, ys.map Int32.toUInt32))
   let naturalChecked ← checkNaturalAdapter squares runner { config with seed := seed + 1 }
+  let outputChecked ← Outputs.check directory runner config
   let scalarChecked ← checkScalars directory runner config
   let memoryChecked ← Memory.check directory runner config
   let proceduresChecked ← Procedures.check directory runner config
   IO.println (s!"{runner.name}: {count} unary + {words + unsigned} word-pair + {bytes} byte-pair + " ++
-    s!"{Fixtures.nullaryLoops.size} nullary + " ++
+    s!"{Fixtures.nullaryLoops.size} nullary + {outputChecked} sequence + " ++
     s!"{naturalChecked} Nat adapter + {scalarChecked} typed scalar + {memoryChecked} memory + " ++
     s!"{proceduresChecked} procedure checks passed (Kraken kernels vs Lean specs, Plausible seed {seed})")
 

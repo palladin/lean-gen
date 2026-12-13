@@ -7,9 +7,12 @@ set_option autoImplicit false
 namespace LeanGen.Semantics
 
 /-- Curried semantic functions take ordinary Lean values and return the kernel's result. -/
-abbrev Proc (r : Cde.Scalar) : List CdeTop.Param → Type
-  | [] => Except Fault r.denote
-  | p :: ps => p.Input → Proc r ps
+abbrev Proc (r : Cde.Scalar) (ps : List CdeTop.Param) (w : Option Cde.Scalar := none) : Type :=
+  match ps with
+  | [] => match w with
+    | none => Except Fault r.denote
+    | some k => Array k.denote → Except Fault (r.denote × Array k.denote)
+  | p :: rest => p.Input → Proc r rest w
 
 /-- A named zero-argument function takes `()` in Lean. Linking its definition leaves its
 body suspended, just as linking a function with parameters does. -/
@@ -43,9 +46,12 @@ def applyProc {env : Cde.Dim.Env} {σ : Type} {r : Cde.Scalar} (ps : List CdeTop
   | .base _ :: rest => fun x => applyProc rest fun s => do return (← callee s) (← x s)
   | .array _ :: rest => fun x => applyProc rest fun s => do return (← callee s) (← x s).toArray
 
-private def failed {r : Cde.Scalar} (fault : Fault) : (ps : List CdeTop.Param) → Proc r ps
-  | [] => .error fault
-  | _ :: ps => fun _ => failed fault ps
+private def failed {r : Cde.Scalar} (fault : Fault) (ps : List CdeTop.Param)
+    (w : Option Cde.Scalar := none) : Proc r ps w :=
+  match ps, w with
+  | [], none => .error fault
+  | [], some _ => fun _ => .error fault
+  | _ :: rest, w => fun _ => failed fault rest w
 
 abbrev Linked := CdeTop.Link.Symbol Function
 abbrev Definitions := Array (CdeTop.Entry Linked)
@@ -76,14 +82,20 @@ theorem linkedAt_of_index {ps : List CdeTop.Param} {r : Cde.Scalar} {defs : Defi
 preserve the current slot for the next array, as in the AArch64 procedure lowering. -/
 private abbrev target (env : Cde.Dim.Env) : CdeTop where
   toCde := backendWith env
-  Proc := fun ps r => Nat → Proc r ps
+  Proc ps r w := Nat → Proc r ps w
   Symbol := Function
   procBody stmt _ := executeWith env stmt
   argBase _ next slot x := next (fun _ => .ok x) slot
-  argArray {_ _ ps} _ next slot xs :=
-    if h : xs.size = env slot then
-      next (n := .param slot) (fun _ => .ok (xs.toVector.cast h)) (slot + 1)
-    else failed (.invalidProcedure s!"Array length disagrees with dimension slot {slot}") ps
+  argArray mode _ := match mode with
+    | .read => fun {ps w} next slot xs =>
+      if h : xs.size = env slot then
+        next (n := .param slot) (fun _ => .ok (xs.toVector.cast h)) (slot + 1)
+      else failed (.invalidProcedure s!"Array length disagrees with dimension slot {slot}") ps w
+    | .write => fun body slot xs =>
+      if h : xs.size = env slot then
+        let stmt := body (n := .param slot) (.here (fun _ => .ok Cde.Location.fst))
+        (stmt (xs.toVector.cast h, ())).map fun (v, ys, _) => (v, ys.toArray)
+      else .error (.invalidProcedure s!"Array length disagrees with dimension slot {slot}")
   bindProc {ps _} _ _ body := pure (suspend ps fun () => body 0)
   call {ps _ _} f := applyProc ps fun _ => .ok (enter ps f)
 
@@ -101,12 +113,13 @@ abbrev moduleFrame (env : Cde.Dim.Env) (earlier : Definitions := #[]) := frame e
 
 /-- Collect the actual lengths before interpreting the body. Curried scalar parameters
 remain in their original positions and each array gets its own slot. -/
-private def withSizes {r : Cde.Scalar} (ps : List CdeTop.Param) (lengths : Array Nat)
-    (body : Cde.Dim.Env → Proc r ps) : Proc r ps :=
-  match ps with
-  | [] => body fun i => lengths[i]?.getD 0
-  | .base _ :: rest => fun x => withSizes rest lengths (fun env => body env x)
-  | .array _ :: rest => fun xs => withSizes rest (lengths.push xs.size) (fun env => body env xs)
+private def withSizes {r : Cde.Scalar} {w : Option Cde.Scalar} (ps : List CdeTop.Param)
+    (lengths : Array Nat) (body : Cde.Dim.Env → Proc r ps w) : Proc r ps w :=
+  match ps, w with
+  | [], none => body fun i => lengths[i]?.getD 0
+  | [], some _ => fun xs => body (fun i => (lengths.push xs.size)[i]?.getD 0) xs
+  | .base _ :: rest, _ => fun x => withSizes rest lengths (fun env => body env x)
+  | .array _ :: rest, _ => fun xs => withSizes rest (lengths.push xs.size) (fun env => body env xs)
 
 /-- Link a scalar-only body once. Specialize an array body when its arguments supply the extents. -/
 abbrev bindDefinition {Exports : CdeTop → Type}
@@ -144,11 +157,21 @@ def runModule {Exports : CdeTop → Type} (program : (C : CdeTop) → C.Module (
   CdeTop.CheckExport.check (C := frame (fun _ => 0) defs) scope result
   return result
 
-/-- Interpret one standalone named procedure through the same module runner. -/
-def runProc {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
-    (p : (C : CdeTop) → C.Proc ps r) : Except String (Function ps r) :=
-  let program (C : CdeTop) := C.define name (p C)
-  (runModule (Exports := fun C => CdeTop.Ref C ps r) program).map (·.symbol.value)
+/-- A writable entry always has at least the buffer argument, even with no other inputs. -/
+abbrev EntryPoint (ps : List CdeTop.Param) (r : Cde.Scalar) : Option Cde.Scalar → Type
+  | none => Function ps r
+  | some k => Proc r ps (some k)
+
+/-- Interpret a standalone procedure. Only read-only procedures may be linked as callees. -/
+def runProc {ps : List CdeTop.Param} {r : Cde.Scalar} {w : Option Cde.Scalar} (name : String)
+    (p : (C : CdeTop) → C.Proc ps r w) : Except String (EntryPoint ps r w) :=
+  match w with
+  | none =>
+    let program (C : CdeTop) := C.define name (p C)
+    (runModule (Exports := fun C => CdeTop.Ref C ps r) program).map (·.symbol.value)
+  | some k => do
+    CdeTop.Link.validate (fun _ => false) name (ps ++ [.array k]) r (p (frame (fun _ => 0))).describe
+    return withSizes ps #[] fun env => (p (frame env)).lower {} 0
 
 /-- Selecting the sole definition recovers the function produced by the semantic linker. -/
 theorem runProc_of_linked {ps : List CdeTop.Param} {r : Cde.Scalar} {name : String}
@@ -217,10 +240,37 @@ def runMutArray {k r : Cde.Scalar} (p : CdeTop.MutArrayKernel k r) (xs : Array k
     (.here (fun _ => .ok Cde.Location.fst))
   (stmt (xs.toVector, ())).map fun (v, ys, _) => (v, ys.toArray)
 
+/-- The standalone interpreter agrees with the in-place evaluator on the one-buffer signature. -/
+theorem runProc_mutArray {k r : Cde.Scalar} {p : CdeTop.MutArrayKernel k r} {name : String}
+    {f : Proc r [] (some k)} (ok : runProc name p.proc = .ok f) : f = runMutArray p := by
+  unfold runProc at ok
+  obtain ⟨_, _, out⟩ := CdeTop.exists_of_bind_eq_ok ok
+  cases out
+  funext xs
+  let env : Cde.Dim.Env := fun i => if i = 0 then xs.size else 0
+  have eq : (fun i => (#[].push xs.size)[i]?.getD 0) = env := by
+    funext i
+    cases i with
+    | zero => rfl
+    | succ i => simp [env]
+  change (p.proc (frame _)).lower {} 0 xs = _
+  rw [eq]
+  let scope : CdeTop.Link.Scope := {level := 1, arrays := 1}
+  let σ := Cde.Region.local (.array (.param 0) (.scalar k)) .empty
+  let x : (target env).Exp σ (.ptr (.array (.param 0) (.scalar k)) σ) :=
+    fun _ => .ok Cde.Location.fst
+  change (if h : xs.size = env 0 then
+    (((p.body (frame env) (.here (CdeTop.Link.bound 0 x))).lower scope)
+      (xs.toVector.cast h, ())).map (fun (v, ys, _) => (v, ys.toArray))
+    else .error _) = _
+  rw [dite_eq_left (show xs.size = env 0 from rfl)]
+  rw [CdeTop.Link.lower_mutArrayBody p (target env) (variables env) (@resolve env #[])]
+  rfl
+
 theorem kernel_argArray {env : Cde.Dim.Env} {k r : Cde.Scalar} {ps : List CdeTop.Param}
     (hint : String) (next : {n : Cde.Dim} → (kernelOperations env).Exp .empty (.array n (.scalar k)) →
       (kernelOperations env).Proc ps r) (slot : Nat) (xs : Array k.denote) (length : xs.size = env slot) :
-    ((kernelOperations env).argArray hint @next) slot xs =
+    ((kernelOperations env).argArray .read hint @next) slot xs =
       next (n := .param slot) (fun _ => .ok (xs.toVector.cast length)) (slot+1) := by
   change (if h : xs.size = env slot then _ else _) = _
   rw [dite_eq_left length]

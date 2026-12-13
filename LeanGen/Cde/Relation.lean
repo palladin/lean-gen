@@ -84,9 +84,6 @@ structure Laws (R : Relation A B) : Prop where
     ((R.exp σ (.fin n) ⇒ᵣ R.stm σ .unit) ⇒ᵣ R.stm σ .unit) (A.forFin n) (B.forFin n)
   arrayGet' {σ : Region} {n : Dim} {t : Ty} :
     (R.exp σ (.array n t) ⇒ᵣ R.exp σ (.fin n) ⇒ᵣ R.exp σ t) A.arrayGet' B.arrayGet'
-  arraySet {σ r : Region} {n : Dim} {t : Ty} [ByValue t] (path : Suffix r σ) :
-    (R.exp σ (.ptr (.array n t) r) ⇒ᵣ R.exp σ (.fin n) ⇒ᵣ R.exp σ t ⇒ᵣ R.stm σ .unit)
-      (fun p => A.arraySet ⟨r, path, p⟩) (fun p => B.arraySet ⟨r, path, p⟩)
   borrow {σ r : Region} {t : Ty} (path : Suffix r σ) :
     (R.exp σ (.ptr t r) ⇒ᵣ R.exp σ (.ptr t σ)) (@A.borrow _ _ _ path) (@B.borrow _ _ _ path)
   load {σ r : Region} {t : Ty} (path : Suffix r σ) :
@@ -144,7 +141,7 @@ structure Laws (R : Relation A B) : Prop extends Cde.Relation.Laws R.toRelation 
       {a : {n : Cde.Dim} → A.Exp .empty (.array n (.scalar k)) → A.Proc ps r}
       {b : {n : Cde.Dim} → B.Exp .empty (.array n (.scalar k)) → B.Proc ps r} :
     (∀ n, (R.exp .empty (.array n (.scalar k)) ⇒ᵣ R.proc ps r) (@a n) (@b n)) →
-      R.proc (.array k :: ps) r (A.argArray hint @a) (B.argArray hint @b)
+      R.proc (.array k :: ps) r (A.argArray .read hint @a) (B.argArray .read hint @b)
   call {σ : Cde.Region} {ps : List Param} {r : Cde.Scalar} {a b} : R.symbol ps r a b →
     R.calls σ r ps (A.call a) (B.call b)
 

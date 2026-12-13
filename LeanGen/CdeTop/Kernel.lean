@@ -39,7 +39,6 @@ macro "cde_derivation" : tactic =>
       | apply Operations.Derives.letL
       | apply Operations.Derives.newRef
       | apply Operations.Derives.newStorage
-      | apply Operations.Derives.arraySet
       | apply Operations.Derives.store
       | apply Operations.Derives.load
       | apply Operations.Derives.borrow
@@ -96,7 +95,7 @@ def Kernel.of {ps : List Param} {r : Cde.Scalar} (build : (C : Operations) → C
 /-- A standalone kernel can borrow the caller's scalar buffer for its whole invocation. -/
 abbrev MutArrayBody (k r : Cde.Scalar) :=
   (C : Cde) → {n : Cde.Dim} → {σ : Cde.Region} →
-    C.MutArray σ n (.scalar k) → C.Stm σ (.scalar r)
+    C.Local σ (.array n (.scalar k)) → C.Stm σ (.scalar r)
 
 /-- Opening the argument supplies the same bounded, writable place in either interpretation. -/
 def MutArrayBody.BuiltFromOperations {k r : Cde.Scalar} (body : MutArrayBody k r) : Prop :=
@@ -114,6 +113,11 @@ def MutArrayKernel.argMutArray {k r : Cde.Scalar} (body : MutArrayBody k r)
     (construction : body.BuiltFromOperations := by
       intros
       cde_derivation) : MutArrayKernel k r := ⟨body, construction⟩
+
+/-- View the in-place kernel as a procedure with just one writable argument. -/
+def MutArrayKernel.proc {k r : Cde.Scalar} (p : MutArrayKernel k r) (C : CdeTop) :
+    C.Proc [] r (some k) :=
+  C.argArray .write "xs" fun xs => p.body C xs
 
 /-- Give a checked kernel a name in an ordinary final module. -/
 def Kernel.define {ps : List Param} {r : Cde.Scalar} (p : Kernel ps r) (name : String) (C : CdeTop) :

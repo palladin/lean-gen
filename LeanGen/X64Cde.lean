@@ -11,7 +11,8 @@ abbrev backend := generator.backend
 abbrev top := generator.top
 abbrev Exp := backend.Exp
 abbrev Stm := backend.Stm
-abbrev Proc := top.Proc
+abbrev Proc (ps : List CdeTop.Param) (r : Cde.Scalar) (writable : Option Cde.Scalar := none) :=
+  generator.Proc ps r writable
 abbrev ArrayArg := generator.ArrayArg
 abbrev IndexedArraysKernel := generator.IndexedArraysKernel
 export Native.Generator (MatrixShape MatrixKernel)
@@ -30,6 +31,9 @@ abbrev compileKernel {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
   generator.compileKernel name p
 abbrev compileModule {α : Type} (m : top.Module α) [CdeTop.CheckExport top α] :
     Except String X64.Module := generator.compileModule m
+abbrev compileProc {ps : List CdeTop.Param} {r : Cde.Scalar} {w : Option Cde.Scalar}
+    (name : String) (p : Proc ps r w) : Except String X64.Function :=
+  generator.compileProc name p
 abbrev compileMutArray {k r : Cde.Scalar} (name : String) (p : CdeTop.MutArrayKernel k r) :
     Except String X64.Function := generator.compileMutArray name p
 abbrev moduleEntry {ps : List CdeTop.Param} {r : Cde.Scalar} :=

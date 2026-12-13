@@ -47,6 +47,14 @@ def FloatOp.matches (op : FloatOp) (k : Cde.Scalar) (x y out : UInt64) : Prop :=
   | .eq => out = if num.equal a b then 1 else 0
   | .lt => out = if num.lt a b then 1 else 0
   | .gt => out = if num.gt a b then 1 else 0
+  | .atan => match k with
+    | .f32 => decode .f32 out = Float32.atan (decode .f32 x)
+    | .f64 => decode .f64 out = Float.atan (decode .f64 x)
+    | .int _ => False
+  | .atan2 => match k with
+    | .f32 => decode .f32 out = Float32.atan2 (decode .f32 x) (decode .f32 y)
+    | .f64 => decode .f64 out = Float.atan2 (decode .f64 x) (decode .f64 y)
+    | .int _ => False
 
 private theorem decoded32 (x : Float32) : decode .f32 x.toBits.toUInt64 = x := by
   simpa [Cde.Scalar.toBits] using round_trip .f32 x

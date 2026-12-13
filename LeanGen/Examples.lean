@@ -2,7 +2,7 @@ import LeanGen.Kraken.Target
 import LeanGen.Examples.Strymonas
 import LeanGen.Examples.SDR
 
-/-! Strymonas kernels and finite software-defined radio specifications. -/
+/-! Strymonas benchmarks, run-length encoding and finite software-defined radio kernels. -/
 
 set_option autoImplicit false
 

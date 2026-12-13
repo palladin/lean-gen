@@ -49,6 +49,7 @@ theorem extract (ok : AArch64Cde.compileMutArray name p = .ok f) :
   unfold AArch64Cde.compileMutArray at ok
   obtain ⟨_, _, emit⟩ := CdeTop.exists_of_bind_eq_ok ok
   obtain ⟨_, built, out⟩ := CdeTop.exists_of_bind_eq_ok emit
+  rw [Native.Generator.lower_mutArray] at built
   change Module.verify (fun fn => #[fn]) _ = .ok f at out
   obtain ⟨rfl, _⟩ := Module.verify_ok.mp out
   obtain ⟨v,mid,final,run,last,rfl⟩ := Build.function_ok built

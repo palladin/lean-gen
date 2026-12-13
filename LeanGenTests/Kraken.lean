@@ -102,7 +102,7 @@ private def runOne (op : Operation .W64) (fuel : Nat) : Except String UInt64 := 
 #guard [0, 1, 2, 1000].all fun n => runOne (.B (.label "single")) n matches .error "out of fuel"
 
 private def readFirst : CdeTop.Kernel [.array .u64] .u64 := .of fun C =>
-  C.argArray "xs" fun xs => C.procBody (C.ret (C.getAtIndex xs (C.index 0)))
+  C.argArray .read "xs" fun xs => C.procBody (C.ret (C.getAtIndex xs (C.index 0)))
 
 -- The entry can branch to abort. The compiler supplies the layout and the
 -- runner supplies the abort label, so no additional runtime proof is needed.

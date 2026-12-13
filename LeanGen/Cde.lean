@@ -114,9 +114,6 @@ structure Cde where
   /-- Read an array element using an index of the same dimension. Each use evaluates the read. -/
   arrayGet' : {σ : Cde.Region} → {n : Cde.Dim} → {t : Cde.Ty} →
     Exp σ (.array n t) → Exp σ (.fin n) → Exp σ t
-  /-- Update one element of a writable array using an index bounded by its dimension. -/
-  arraySet : {σ : Cde.Region} → {n : Cde.Dim} → {t : Cde.Ty} → [Cde.ByValue t] →
-    Cde.Place Exp σ (.array n t) → Exp σ (.fin n) → Exp σ t → Stm σ .unit
   /-- Shorten a pointer's lifetime to the current scope. -/
   borrow : {σ : Cde.Region} → {t : Cde.Ty} → {r : Cde.Region} → [Cde.Suffix r σ] →
     Exp σ (.ptr t r) → Exp σ (.ptr t σ)
@@ -211,11 +208,13 @@ end
 /-- A named mutable binder in kernel notation. -/
 abbrev Local (C : Cde) := Place C.Exp
 
-/-- A writable array handle with a statically tracked dimension and lifetime. -/
-abbrev MutArray (C : Cde) (σ : Region) (n : Dim) (t : Ty) := C.Local σ (.array n t)
+/-- Store through the address of a bounded array element. -/
+def arraySet (C : Cde) {n : Dim} [ByValue t] (xs : C.Local σ (.array n t))
+    (i : C.Exp σ (.fin n)) (x : C.Exp σ t) : C.Stm σ .unit :=
+  @C.store σ t xs.home xs.path _ (C.elementAddr xs.pointer i) x
 
 /-- Read the array in its current state for use with the ordinary array operations. -/
-abbrev arrayView (C : Cde) {n : Dim} (xs : C.MutArray σ n t) : C.Exp σ (.array n t) :=
+abbrev arrayView (C : Cde) {n : Dim} (xs : C.Local σ (.array n t)) : C.Exp σ (.array n t) :=
   @C.load _ _ _ xs.path xs.pointer
 
 abbrev dref (C : Cde) [ByValue t] (x : Local C σ t) : C.Exp σ t :=
@@ -249,7 +248,7 @@ abbrev newArray (C : Cde) {n : Nat} [NeZero n] [Live σ t] [Live σ u] [IsBase t
 /-- Introduce an initialized local array and bind its writable handle. -/
 def withArray (C : Cde) {n : Nat} [NeZero n] [Live σ t] [Live σ u] [IsBase t]
     (initial : Initializer (C.Exp σ) (.array (.fixed n) t))
-    (body : C.MutArray (.local (.array (.fixed n) t) σ) (.fixed n) t →
+    (body : C.Local (.local (.array (.fixed n) t) σ) (.array (.fixed n) t) →
       C.Stm (.local (.array (.fixed n) t) σ) u) : C.Stm σ u :=
   C.newArray initial fun p => body (.here p)
 

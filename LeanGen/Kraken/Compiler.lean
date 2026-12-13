@@ -156,7 +156,6 @@ abbrev emitter (g : Generator) : Cde where
     return v⟩
   forFin n body := ⟨do g.countRange (← g.literal .size 0) (← g.dimension n) body⟩
   arrayGet' {_ _ t} a i := ⟨do g.readAt t (← g.element t (← a.run) (← i.run))⟩
-  arraySet {_ _ t} _ xs i x := ⟨g.writeValue t (do g.element t (← xs.pointer.run) (← i.run)) x.run⟩
   borrow p := ⟨p.run⟩
   load {_ t _} _ p := ⟨do g.readAt t (← p.run)⟩
   store {_ t _} _ _ p x := ⟨g.writeValue t p.run x.run⟩
@@ -340,7 +339,8 @@ def compileIndexedArrays (g : Generator) {α β : Cde.Ty} [Cde.IsBase α] [Cde.I
 def compilePair (g : Generator) {α : Cde.Ty} [Cde.IsBase α] (name : String) (program : Cde.PairKernel α) : Except String (Function g.D) :=
   g.compileTwo name (program g.backend)
 
-structure Procedure (g : Generator) (_ : List CdeTop.Param) (_ : Cde.Scalar) where
+structure Procedure (g : Generator) (_ : List CdeTop.Param) (_ : Cde.Scalar)
+    (_ : Option Cde.Scalar := none) where
   run : Build g.D Slot
 
 structure Symbol (g : Generator) (_ : List CdeTop.Param) (_ : Cde.Scalar) where
@@ -359,20 +359,26 @@ def applyCall (g : Generator) {σ : Cde.Region} {r : Cde.Scalar} (f : Function g
   | .base _ :: ps => fun x => applyCall g f ps (do return (← args).push (← x.run))
   | .array _ :: ps => fun {n} x => applyCall g f ps (do return ((← args).push (← g.dimension n)).push (← x.run))
 
+/-- Both access modes bind one dimension and one address, in that order. -/
+private def arrayParam (g : Generator) (next : Cde.Dim → Slot → Build g.D Slot) : Build g.D Slot := do
+  let length ← g.parameter .size
+  let ptr ← g.parameter .ptr
+  let slot := (← get).dimensions.size
+  modify fun s => { s with dimensions := s.dimensions.push length }
+  next (.param slot) ptr
+
 abbrev target (g : Generator) : CdeTop where
   toCde := g.emitter
-  Proc := g.Procedure
+  Proc ps r w := g.Procedure ps r w
   Symbol := g.Symbol
   procBody stmt := ⟨g.result stmt.run⟩
-  argBase {k _ _} _ next := ⟨do
+  argBase {k _ _ _} _ next := ⟨do
     let v ← g.parameter (.scalar k)
     (next ⟨pure v⟩).run⟩
-  argArray _ next := ⟨do
-    let length ← g.parameter .size
-    let ptr ← g.parameter .ptr
-    let slot := (← get).dimensions.size
-    modify fun s => { s with dimensions := s.dimensions.push length }
-    (next (n := .param slot) ⟨pure ptr⟩).run⟩
+  argArray mode _ := match mode with
+    | .read => fun {_ _} next => ⟨g.arrayParam fun n ptr => (next (n := n) ⟨pure ptr⟩).run⟩
+    | .write => fun body => ⟨g.arrayParam fun n ptr =>
+        g.result (body (n := n) (.here ⟨pure ptr⟩)).run⟩
   bindProc _ name p := g.bindFunction name p
   call {ps _ _} f := g.applyCall f.function ps (pure #[])
 
@@ -382,7 +388,8 @@ def interpret (g : Generator) : CdeTop.Link.Bind g.target := fun _ defn p =>
   | none => g.bindFunction defn.name p
 
 abbrev top (g : Generator) := CdeTop.Link.top g.target g.variables (@interpret g)
-abbrev Proc (g : Generator) := g.top.Proc
+abbrev Proc (g : Generator) (ps : List CdeTop.Param) (r : Cde.Scalar)
+    (writable : Option Cde.Scalar := none) := g.top.Proc ps r writable
 
 def compileEntries (g : Generator) (entries : Array (CdeTop.Entry g.top.Symbol)) : Except String (Module g.D) :=
   g.verify id (entries.map (·.symbol.value.function))
@@ -399,17 +406,27 @@ def compileKernel (g : Generator) {ps : List CdeTop.Param} {r : Cde.Scalar} (nam
     (kernel : CdeTop.Kernel ps r) : Except String (Module g.D) :=
   g.compileModule (kernel.define name g.top)
 
-/-- Bind the caller's length and writable address directly as the two native parameters. -/
-def compileMutArray (g : Generator) {k r : Cde.Scalar} (name : String) (p : CdeTop.MutArrayKernel k r) :
-    Except String (Function g.D) := do
-  NativeABI.validateProcedure name false
-  let f ← g.function name (.scalar r) do
-    let len ← g.parameter .size
-    let ptr ← g.parameter .ptr
-    modify fun s => { s with dimensions := s.dimensions.push len }
-    let t := Cde.Ty.array (.param 0) (.scalar k)
-    g.result (p.body g.emitter (n := .param 0) (σ := .local t .empty) (.here ⟨pure ptr⟩)).run
+/-- Validate a standalone entry before lowering its recorded argument binders. -/
+def compileProc (g : Generator) {ps : List CdeTop.Param} {r : Cde.Scalar} {w : Option Cde.Scalar}
+    (name : String) (p : g.top.Proc ps r w) : Except String (Function g.D) := do
+  let params := match w with | none => ps | some k => ps ++ [.array k]
+  CdeTop.Link.validate (fun _ => false) name params r p.describe
+  let f ← g.function name (.scalar r) (p.lower {}).run
   g.verify (fun fn => #[fn]) f
+
+/-- The single-buffer specialization used by the in-place preservation theorem. -/
+def compileMutArray (g : Generator) {k r : Cde.Scalar} (name : String) (p : CdeTop.MutArrayKernel k r) :
+    Except String (Function g.D) :=
+  g.compileProc name (p.proc g.top)
+
+theorem lower_mutArray (g : Generator) {k r : Cde.Scalar} (p : CdeTop.MutArrayKernel k r) :
+    (p.proc g.top).lower {} = p.proc g.target := by
+  let scope : CdeTop.Link.Scope := { level := 1, arrays := 1 }
+  change Procedure.mk (g.arrayParam fun n ptr => g.result
+    ((p.body g.top (n := n) (σ := .local (.array n (.scalar k)) .empty)
+      (.here (CdeTop.Link.bound 0 (⟨pure ptr⟩ : g.Value _ _)))).lower scope).run) = _
+  simp only [CdeTop.Link.lower_mutArrayBody p g.target g.variables (@interpret g)]
+  rfl
 
 /-- The selected export and all linked definitions needed to execute it. -/
 def moduleEntry (g : Generator) {ps : List CdeTop.Param} {r : Cde.Scalar} (program : g.top.Module (CdeTop.Ref g.top ps r)) :

@@ -51,6 +51,7 @@ theorem extract (ok : X64Cde.mutArrayProgram name p = .ok program) :
   have eq := (prepare_ok.mp out).1
   obtain ⟨_, _, emit⟩ := CdeTop.exists_of_bind_eq_ok link
   obtain ⟨fn, built, result⟩ := CdeTop.exists_of_bind_eq_ok emit
+  rw [Native.Generator.lower_mutArray] at built
   change Module.verify (fun a => #[a]) fn = .ok f at result
   unfold Module.verify at result
   cases h : Module.check #[fn] with

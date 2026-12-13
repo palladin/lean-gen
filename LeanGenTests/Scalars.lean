@@ -24,19 +24,19 @@ private def edges (k : Cde.Scalar) : List k.denote :=
         0x7ff0000000000123, 0xfff0000000000123]
   (bits ++ extra) |>.map k.ofBits
 
-private def scalarGen (k : Cde.Scalar) : Plausible.Gen k.denote := do
+def scalarGen (k : Cde.Scalar) : Plausible.Gen k.denote := do
   let choice ← Plausible.Gen.choose Nat 0 2 (by decide)
   if choice.val == 0 then
     return ← Plausible.Gen.elements (edges k) (by simp [edges])
   let bits ← Plausible.Gen.choose Nat 0 (2 ^ k.width - 1) (Nat.zero_le _)
   return k.ofBits bits.val
 
-private abbrev shrinkScalar (k : Cde.Scalar) : Plausible.Shrinkable k.denote :=
+abbrev shrinkScalar (k : Cde.Scalar) : Plausible.Shrinkable k.denote :=
   ⟨fun x => Plausible.Shrinkable.shrink (k.toBits x) |>.map k.ofBits⟩
 
 /-- Arithmetic can produce different NaN payloads. Every other bit is observable,
 including the sign of a floating-point zero. Transport tests also observe NaN payloads. -/
-private def observe (k : Cde.Scalar) : k.denote → Nat :=
+def observe (k : Cde.Scalar) : k.denote → Nat :=
   match k with
   | .int i => (Cde.Scalar.int i).toBits
   | .f32 => fun x => if x.isNaN then 0x7fc00000 else x.toBits.toNat

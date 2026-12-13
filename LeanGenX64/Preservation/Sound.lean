@@ -152,10 +152,6 @@ theorem fundamental {q : Form} {a b} (d : Derives R q a b) :
     intro S h
     exact ⟨.arrayGet (a h).1 (b h).1,
       Expression.arrayGet (a h).1 (b h).1 (a h).2 (b h).2⟩
-  | arraySet _ _ _ a b c =>
-    intro S h
-    exact ⟨.arraySet (a h).1 (b h).1 (c h).1,
-      Statement.arraySet (a h).1 (b h).1 (c h).1 (a h).2 (b h).2 (c h).2⟩
   | borrow _ a =>
     intro S h
     exact ⟨.borrow (a h).1,

@@ -326,7 +326,6 @@ theorem laws : (stable env).Laws := by
            checkFin := ?_
            forFin := ?_
            arrayGet' := ?_
-           arraySet := ?_
            borrow := ?_
            load := ?_
            store := ?_

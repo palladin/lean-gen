@@ -25,11 +25,11 @@ def cast (src dst x : UInt64) : UInt64 :=
   (b.toBits (a.convert b (a.ofBits x.toNat))).toUInt64
 
 inductive FloatOp where
-  | add | sub | mul | div | eq | lt | gt
+  | add | sub | mul | div | eq | lt | gt | atan | atan2
 
 def FloatOp.tag : FloatOp → Nat
   | .add => 0 | .sub => 1 | .mul => 2 | .div => 3
-  | .eq => 4 | .lt => 5 | .gt => 6
+  | .eq => 4 | .lt => 5 | .gt => 6 | .atan => 7 | .atan2 => 8
 
 @[export lean_gen_f32]
 def f32 (op x y : UInt64) : UInt64 :=
@@ -40,6 +40,8 @@ def f32 (op x y : UInt64) : UInt64 :=
   | 1 => (a - b).toBits.toUInt64
   | 2 => (a * b).toBits.toUInt64
   | 3 => (a / b).toBits.toUInt64
+  | 7 => a.atan.toBits.toUInt64
+  | 8 => (a.atan2 b).toBits.toUInt64
   | 4 => if a == b then 1 else 0
   | 5 => if a < b then 1 else 0
   | _ => if a > b then 1 else 0
@@ -53,6 +55,8 @@ def f64 (op x y : UInt64) : UInt64 :=
   | 1 => (a - b).toBits
   | 2 => (a * b).toBits
   | 3 => (a / b).toBits
+  | 7 => a.atan.toBits
+  | 8 => (a.atan2 b).toBits
   | 4 => if a == b then 1 else 0
   | 5 => if a < b then 1 else 0
   | _ => if a > b then 1 else 0

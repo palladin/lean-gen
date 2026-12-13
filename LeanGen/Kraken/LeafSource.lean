@@ -218,7 +218,6 @@ private theorem laws (x : UInt64) : (relation g x).Laws where
   checkFin := by unselected
   forFin := by unselected
   arrayGet' := by unselected
-  arraySet := by unselected
   borrow := by unselected
   load := by unselected
   store := by unselected

@@ -110,7 +110,7 @@ private def caller (C : CdeTop) : C.Module (CdeTop.Ref C [.base .u8] .u32) := do
 
 private def countedCaller (C : CdeTop) (useFin : Bool) : C.Module (CdeTop.Ref C [.array .u8] .u32) := do
   let cycle ← C.define "byte_cycle" (loopProc C)
-  C.define "cycle_in_loop" <| C.argArray "xs" fun xs =>
+  C.define "cycle_in_loop" <| C.argArray .read "xs" fun xs =>
     let visit (x : C.Exp .empty .u8) := C.letL (cycle x) fun _ => C.unit
     let loop := if useFin then C.forFin _ fun i => visit (C.arrayGet' xs i)
       else C.for_ (C.index 0) (C.arrayLen xs) fun i => visit (C.getAtIndex xs i)

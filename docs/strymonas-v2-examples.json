@@ -5,33 +5,33 @@
   "scope": "Five OCaml release example directories and eleven selected workloads from the thirteen upstream microbenchmarks. The examples and benchmarks trees are identical at the backend inventory revision 3e33fcbc01f91cec58edb3c5f7db1bde3683255c.",
   "status": {
     "kernel": "An ordinary Lean spec, a direct final kernel, a semantic equivalence theorem, and a native differential check against the spec.",
-    "spec": "An executable ordinary Lean reference with example checks. The tagless-final kernel and its equivalence proof are proposed.",
     "proposed": "Source-identified work with a concrete next step and acceptance check."
   },
   "examples": [
     {
       "directory": "examples/run-length-encoding",
       "sources": ["rle.ml", "apples.ml"],
-      "lean": "LeanGen/Examples/Strymonas/RunLengthEncoding/Spec.lean",
+      "lean": "LeanGen/Examples/Strymonas/RunLengthEncoding",
       "workloads": [
         {
           "names": ["encode", "test1", "decode", "test11", "test2"],
-          "status": "spec",
+          "status": "kernel",
+          "lean_kernels": ["encode", "decode"],
           "port": "Encode boolean runs to bytes, decode bytes to bits, and check encode after decode. A short trailing zero run is unobservable. A 255 byte emits only zeros.",
-          "needs": "Byte/boolean arrays and a bounded variable-length output buffer with its written length.",
           "check": "Cover 0, 254, and 255 zeros, consecutive 255 bytes, the sample [0,0,1,2], and the upstream round trip."
         },
         {
           "names": ["bench", "bench_hand"],
           "status": "kernel",
+          "lean_kernels": ["Benchmarks.decoding"],
           "port": "Benchmarks.Kernel.decoding scans two byte arrays in lockstep with separate bit offsets and counts the true results of OR up to the shorter decoded length.",
           "check": "The two byte arrays in the release give 6."
         },
         {
           "names": ["of_arr_term", "look_ahead", "group", "count", "rll", "rll_print"],
-          "status": "spec",
-          "port": "Implement the apples adjacent-run example with one-element lookahead and an explicit final flush.",
-          "needs": "An ordered (value,count) output buffer or trace.",
+          "status": "kernel",
+          "lean_kernels": ["apples"],
+          "port": "The apples kernel emits interleaved UInt64 values and run lengths, flushing the last group after the traversal.",
           "check": "The sample yields (41,4),(42,3),(43,2),(41,1). Also cover empty, singleton, and a final repeated value."
         }
       ]
@@ -39,20 +39,20 @@
     {
       "directory": "examples/sliding-window",
       "sources": ["sliding_window.ml"],
-      "lean": "LeanGen/Examples/SDR/SlidingWindow/Spec.lean",
+      "lean": "LeanGen/Examples/SDR/SlidingWindow",
       "workloads": [
         {
           "names": ["sliding_window", "sliding_average", "test1", "test2"],
-          "status": "spec",
-          "port": "Port the rolling sum with a power-of-two ring buffer. Emit the first average only after the positive-width window fills.",
-          "needs": "Mutable arrays, index arithmetic and masking, F64 conversion/division, and buffer output.",
-          "check": "For 1 through 7, width 2 yields 1.5 through 6.5 and width 3 yields 2 through 6. Check a short input and ring wraparound."
+          "status": "kernel",
+          "lean_kernels": ["averages"],
+          "port": "The averages kernel unrolls the fixed-width sum. It widens Int32 samples to Int64 and emits a double for each full window.",
+          "check": "For 1 through 7, width 2 yields 1.5 through 6.5 and width 3 yields 2 through 6. Check short inputs and sums outside the Int32 range."
         },
         {
           "names": ["test3", "Test4.test4"],
-          "status": "spec",
-          "port": "Filter odd inputs, average windows of three, then zip with a one-based counter. Implement the scaled-pair and truncated printed-output variants.",
-          "needs": "Window kernel, F64 truncation, and pair or scalar output traces.",
+          "status": "kernel",
+          "lean_kernels": ["scaledOdd", "indexedOdd"],
+          "port": "Keep samples whose signed remainder modulo two is one. Average the last three such samples. The scaledOdd adapter reconstructs one-based indices from positions. indexedOdd uses the index in the signed result.",
           "check": "test3 gives (1,9),(2,15),(3,21). test4 prints 103, 205, 307 in that order."
         }
       ]
@@ -60,7 +60,7 @@
     {
       "directory": "examples/amradio",
       "sources": ["am_radio.ml"],
-      "lean": "LeanGen/Examples/SDR/AmRadio/Spec.lean",
+      "lean": "LeanGen/Examples/SDR/AmRadio",
       "workloads": [
         {
           "names": ["sine_wave", "set_array", "bb_arr", "bb_arr'", "carrier", "message"],
@@ -71,9 +71,9 @@
         },
         {
           "names": ["upsample", "decimate", "am_modulate", "demodulate"],
-          "status": "spec",
-          "port": "Port nearest-neighbor repetition, decimation, AM mixing, and half-wave rectification followed by decimation.",
-          "needs": "F32 input/output buffers, conditionals, integer counters, and nested loops.",
+          "status": "kernel",
+          "lean_kernels": ["upsample", "decimate", "amModulate", "demodulate"],
+          "port": "The four F32 kernels repeat samples, keep the last sample of each full group, mix two signals, or rectify and decimate.",
           "check": "Decimating repeated samples by the same factor recovers each source sample. Test zero message and a short known carrier."
         },
         {
@@ -88,13 +88,13 @@
     {
       "directory": "examples/streamit-fm",
       "sources": ["fir.ml", "parameters.ml", "stream_streamit_sdr_fn.ml", "sit_emulator.ml", "sit_experiments.ml", "util.ml", "main.ml", "test.ml", "test_c.ml"],
-      "lean": "LeanGen/Examples/SDR/StreamItFm/Spec.lean",
+      "lean": "LeanGen/Examples/SDR/StreamItFm",
       "workloads": [
         {
           "names": ["fir_filter", "monauralize", "fmDemodulator"],
-          "status": "spec",
-          "port": "Compile the real FIR, stereo averaging and adjacent-sample product/atan demodulator against their finite Lean sample references.",
-          "needs": "Static taps, writable windows, F32 storage/arithmetic and atan.",
+          "status": "kernel",
+          "lean_kernels": ["firFilter", "monauralize", "fmDemodulator"],
+          "port": "Static FIR taps multiply samples from newest to oldest. The other kernels average stereo channels and demodulate adjacent samples with Float32.atan.",
           "check": "Asymmetric taps [2,1] and stride two give [5,11,17] on samples 1 through 6. Preserve startup and adjacent-product order."
         },
         {
@@ -107,7 +107,7 @@
         {
           "names": ["dem", "lp1_dem", "single_tone_gen", "fmradio"],
           "status": "proposed",
-          "port": "Port stereo mixing, the adjacent-sample product/atan demodulator, its low-pass composition, and the whole equalized receiver. The StreamIt emulator and the single-tone experiment supply reference workloads.",
+          "port": "Compose the existing stereo mixer and demodulator with the low-pass filter and the equalized receiver. The StreamIt emulator and the single-tone experiment supply reference workloads.",
           "needs": "Typed F32 math calls, finite sample sequences and an accumulator.",
           "check": "Compare each intermediate sample sequence before the final accumulated result. Exercise the original filter stages with the release parameters."
         }
@@ -116,13 +116,22 @@
     {
       "directory": "examples/gnuradio-fm",
       "sources": ["fir.ml", "parameters.ml", "stream_gnuradio_sdr_fn.ml", "main.ml", "fast_atanf.h", "atan_test.c"],
-      "lean": "LeanGen/Examples/SDR/GnuRadioFm/Spec.lean",
+      "lean": "LeanGen/Examples/SDR/GnuRadioFm",
       "workloads": [
         {
           "names": ["demod_quad_fm", "demod_quad_fm_faster"],
-          "status": "spec",
-          "port": "The Lean oracle accepts the angle function and uses atan2 as the numerical reference. Port the two upstream fast approximations as separate foreign-call variants.",
-          "needs": "C32 samples, conjugation, multiplication, real/imag projections and a typed atan2 call with a measured error contract.",
+          "status": "kernel",
+          "lean_kernels": ["demodQuadFm"],
+          "variant": "Float32.atan2 reference",
+          "port": "The common phase calculation uses separate F32 input planes for I and Q. The demodQuadFm kernel uses Float32.atan2 as its reference angle function.",
+          "check": "Check the phase sign, quadrants, axes and the absence of a first sample without a predecessor."
+        },
+        {
+          "names": ["demod_quad_fm", "demod_quad_fm_faster"],
+          "status": "proposed",
+          "variant": "Upstream approximations",
+          "port": "Implement the two fast approximations and measure their errors against the atan2 reference.",
+          "needs": "An error bound for each approximation.",
           "check": "Positive and negative quarter-turns distinguish both phase sign and argument order. Test each approximation at all quadrants and axes."
         },
         {
@@ -178,7 +187,7 @@
     {
       "source": "examples/run-length-encoding/rle.ml#L281-L312",
       "description": "Two further pipelines appear in comments. The first re-encodes the OR of two decoded bit sequences. The second uses negative integers for zero runs and re-encodes the pointwise maximum of two decoded sequences.",
-      "next": "After the codec and two-array output kernels, test both against ordinary decode, zip and encode compositions. Include a trailing run and unequal decoded lengths."
+      "next": "Test both against ordinary decode, zip and encode compositions. Include a trailing run and unequal decoded lengths."
     },
     {
       "source": "benchmarks/benchmark_abstract.ml#L185-L198",
@@ -187,9 +196,8 @@
     }
   ],
   "proposed_order": [
-    "Variable-length outputs with written counts for the RLE codec and the apples example.",
-    "Writable windows, index arithmetic and F64: all four sliding-window examples.",
-    "F32 sample buffers, typed math calls and byte output: AM radio, then the StreamIt FIR stages and receiver.",
-    "C32 and chunked I/O: GNU Radio FIR, both quadrature demodulators, and the four input/sink variants."
+    "Generate AM oscillators and write finite little-endian sample buffers.",
+    "Construct StreamIt filter coefficients and compose the equalized receiver.",
+    "Measure both GNU Radio angle approximations against the atan2 kernel, then add FIR and chunked I/O."
   ]
 }

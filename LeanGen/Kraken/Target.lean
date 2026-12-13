@@ -83,9 +83,11 @@ def ppModule (target : NativeTarget) {α : Type} (m : target.compiler.top.Module
     [CdeTop.CheckExport target.compiler.top α] : IO String := do
   target.render (← IO.ofExcept (target.compiler.compileModule m))
 
-def ppProc (target : NativeTarget) {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
-    (p : target.compiler.top.Proc ps r) : IO String :=
-  target.ppModule (target.compiler.top.define name p)
+def ppProc (target : NativeTarget) {ps : List CdeTop.Param} {r : Cde.Scalar} {w : Option Cde.Scalar}
+    (name : String) (p : target.compiler.top.Proc ps r w) : IO String :=
+  match w with
+  | none => target.ppModule (target.compiler.top.define name p)
+  | some _ => do target.render #[← IO.ofExcept (target.compiler.compileProc name p)]
 
 end NativeTarget
 end LeanGen

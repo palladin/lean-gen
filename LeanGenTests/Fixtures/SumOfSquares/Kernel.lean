@@ -24,6 +24,6 @@ def sumOfSquares {k : Cde.Scalar} (C : Cde) {n} (input : C.Exp .empty (.array n 
 
 /-- A standalone procedure over an array of unsigned 64-bit words. -/
 def sumOfSquaresProc (initial : UInt64) : CdeTop.Kernel [.array .u64] .u64 := .of fun C =>
-  C.argArray "xs" fun xs => C.procBody (sumOfSquaresFrom C initial xs)
+  C.argArray .read "xs" fun xs => C.procBody (sumOfSquaresFrom C initial xs)
 
 end LeanGenTests.Fixtures.SumOfSquares.Kernel

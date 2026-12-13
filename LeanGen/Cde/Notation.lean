@@ -50,7 +50,7 @@ private instance (C : Cde) {σ τ : Region} {t : Ty} [s : Scope σ τ] [ByValue 
   ⟨fun x => C.dref (s.loc C x)⟩
 
 private instance (C : Cde) {σ τ : Region} {n : Dim} {t : Ty} [s : Scope σ τ] :
-    Value C τ (C.MutArray σ n t) (.array n t) := ⟨fun xs => C.arrayView (s.loc C xs)⟩
+    Value C τ (C.Local σ (.array n t)) (.array n t) := ⟨fun xs => C.arrayView (s.loc C xs)⟩
 
 private instance (C : Cde) {σ τ : Region} {t : Ty} [s : Scope σ τ] : Value C τ (C.Exp σ t) t :=
   ⟨s.exp C⟩

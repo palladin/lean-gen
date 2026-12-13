@@ -1,8 +1,8 @@
 import LeanGen.Kraken.Compiler
-import LeanGen.Examples.Strymonas.RunLengthEncoding.Spec
+import LeanGen.Examples.Strymonas.RunLengthEncoding.Correctness
 import LeanGen.Examples.Strymonas.Benchmarks.Correctness
 
-/-! Strymonas v2.1.1 microbenchmarks.
+/-! Strymonas v2.1.1 microbenchmarks and run-length encoding.
 The decoding benchmark uses the run-length codec in `RunLengthEncoding.Spec`. -/
 
 set_option autoImplicit false
@@ -41,7 +41,15 @@ def wordPairs : Array (PairExample .i32 .i64) :=
 def bytePairs : Array (PairExample .i32 .i64 UInt8) :=
   #[⟨"decoding", Benchmarks.Spec.decoding, Benchmarks.Kernel.decoding⟩]
 
-/-- Compile all runnable kernels with their native ABI signatures. -/
+/-- Compile the byte codec and the adjacent-run counter as three separate functions. -/
+def RunLengthEncoding.compileModule (g : Native.Generator) : Except String (Native.Module g.D) := do
+  let C := g.top
+  g.verify id #[
+    ← g.compileProc "rle_encode" (RunLengthEncoding.Kernel.encodeProc C),
+    ← g.compileProc "rle_decode" (RunLengthEncoding.Kernel.decodeProc C),
+    ← g.compileProc "rle_apples" (RunLengthEncoding.Kernel.applesProc C)]
+
+/-- Compile the eleven microbenchmarks with their native ABI signatures. -/
 def compileModule (g : Native.Generator) : Except String (Native.Module g.D) := do
   let unary ← (arrayExamples g).mapM fun e => g.compileArray .i32 .i64 e.name e.program
   let words ← wordPairs.mapM fun e => g.compileArrays .i32 .i32 .i64 e.name (e.program g.backend)

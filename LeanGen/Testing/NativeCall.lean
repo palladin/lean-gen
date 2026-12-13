@@ -413,28 +413,38 @@ private def encodeFields : (ps : List CdeTop.Param) → ProcArgs ps → String
 private def encodeProc (ps : List CdeTop.Param) (cases : Array (ProcArgs ps)) : String :=
   cases |>.toList |>.map (fun xs => "0" ++ encodeFields ps xs ++ "\n") |> String.join
 
+private def procArguments (ps : List CdeTop.Param) : List Argument :=
+  ps.map fun p => match p with
+    | .base k => .scalar k
+    | .array k => .buffer (.scalar k)
+
 /-- Compile all definitions and invoke the entry returned by the module builder. -/
 def compileModule {ps : List CdeTop.Param} {r : Cde.Scalar} (directory : System.FilePath)
     (runner : Runner) (program : runner.compiler.top.Module (CdeTop.Ref runner.compiler.top ps r)) :
     IO (Compiled (ProcArgs ps) r.denote) := do
   let (entry, fs) ← IO.ofExcept (runner.compiler.moduleEntry program)
-  let args := ps.map fun p => match p with
-    | .base k => Argument.scalar k
-    | .array k => Argument.buffer (.scalar k)
-  compileProgram r directory runner fs #[entry] args (encodeProc ps) (decodeScalar r)
+  compileProgram r directory runner fs #[entry] (procArguments ps) (encodeProc ps) (decodeScalar r)
 
-/-- Call the compiled entry with writable storage and decode the entire buffer after it returns. -/
+abbrev CompiledProc (ps : List CdeTop.Param) (r : Cde.Scalar) : Option Cde.Scalar → Type
+  | none => Compiled (ProcArgs ps) r.denote
+  | some k => Compiled (ProcArgs (ps ++ [.array k])) (r.denote × Array k.denote)
+
+/-- On a write, pass the caller's final array and observe its entire contents on return. -/
+def compileProc {ps : List CdeTop.Param} {r : Cde.Scalar} {w : Option Cde.Scalar}
+    (directory : System.FilePath) (runner : Runner) (name : String)
+    (p : runner.compiler.top.Proc ps r w) :
+    IO (CompiledProc ps r w) := do
+  match (dependent := true) w with
+  | none => compileModule directory runner (runner.compiler.top.define name p)
+  | some k =>
+    let f ← IO.ofExcept (runner.compiler.compileProc name p)
+    compileProgram r directory runner #[f] #[name] (procArguments ps ++ [.buffer (.scalar k) true])
+      (encodeProc (ps ++ [.array k])) (decodeMutArray k r)
+
+/-- A checked single-buffer procedure has no inputs before the writable argument. -/
 def compileMutArray {k r : Cde.Scalar} (directory : System.FilePath) (runner : Runner)
     (name : String) (p : CdeTop.MutArrayKernel k r) :
-    IO (Compiled (Array k.denote) (r.denote × Array k.denote)) := do
-  let f ← IO.ofExcept (runner.compiler.compileMutArray name p)
-  compileProgram r directory runner #[f] #[name] [.buffer (.scalar k) true]
-    (encodeProc [.array k]) (decodeMutArray k r)
-
-/-- Compile a standalone procedure as a single-entry module. -/
-def compileProc {ps : List CdeTop.Param} {r : Cde.Scalar} (directory : System.FilePath)
-    (runner : Runner) (name : String) (p : runner.compiler.top.Proc ps r) :
-    IO (Compiled (ProcArgs ps) r.denote) :=
-  compileModule directory runner (runner.compiler.top.define name p)
+    IO (Compiled (Array k.denote) (r.denote × Array k.denote)) :=
+  compileProc directory runner name (p.proc runner.compiler.top)
 
 end LeanGen.Testing.NativeCall

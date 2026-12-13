@@ -70,9 +70,47 @@ private def namedEcho (C : CdeTop) : C.Module (CdeTop.Ref C [.base .f64] .f64) :
 
 #guard (checkProc "DECIMAL_DIG" (floatEcho AArch64Cde.top)).isOk
 #guard (Semantics.runProc "DECIMAL_DIG" floatEcho).isOk
-#guard !(checkProc "bad_capture" <| AArch64Cde.top.argArray (k := .u32) "xs" fun xs =>
+#guard !(checkProc "bad_capture" <| AArch64Cde.top.argArray .read (k := .u32) "xs" fun xs =>
   let free := CdeTop.Link.external "unbound" (xs.lower {})
   AArch64Cde.top.procBody (AArch64Cde.top.ret (AArch64Cde.top.getAtIndex free (AArch64Cde.top.index 0)))).isOk
+
+-- A scalar between two arrays consumes an argument word but no dimension slot.
+private def addFirst (C : CdeTop) : C.Proc [.array .u32, .base .u32] .u32 (some .u32) :=
+  C.argArray .read "xs" fun xs => C.argBase "bias" fun bias =>
+    C.argArray .write "ys" fun {m} ys =>
+      let i := C.checkFin m (C.index 0)
+      let v := C.add (C.getAtIndex (C.weaken xs) (C.index 0)) (C.weaken bias)
+      C.seq (C.arraySet ys i v) (C.ret (C.arrayGet' (C.arrayView ys) i))
+
+example : ((Semantics.runProc "add_first" addFirst).map (fun f => f #[7] 5 #[0, 9])) =
+    .ok (.ok (12, #[12, 9])) := by rfl'
+
+example (C : CdeTop) : C.Proc [.array .u32, .base .u32] .u32 (some .u32) := by
+  fail_if_success have _ : C.Proc [.array .u32, .base .u32] .u32 := addFirst C
+  exact addFirst C
+
+private def badDimension (C : CdeTop) : C.Proc [] .u64 (some .u32) :=
+  C.argArray .write "ys" fun _ => C.ret (C.sizeOps.toUInt64 (C.dim (.param 1)))
+
+#guard !(Semantics.runProc "bad_dimension" badDimension).isOk
+#guard !(AArch64Cde.compileProc "bad_dimension" (badDimension AArch64Cde.top)).isOk
+#guard !(X64Cde.compileProc "bad_dimension" (badDimension X64Cde.top)).isOk
+
+#guard !(AArch64Cde.compileProc "bad_write" (show AArch64Cde.Proc [] .u32 (some .u32) from
+  AArch64Cde.top.argArray .write "ys" fun ys =>
+    let C := AArch64Cde.top
+    let free := CdeTop.Link.external "unbound" (ys.pointer.lower {})
+    C.ret (C.getAtIndex (C.arrayView { ys with pointer := free }) (C.index 0)))).isOk
+
+private def checkWritable (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
+  let entry ← NativeCall.compileProc dir runner "add_first" (addFirst runner.compiler.top)
+  let inputs : Array (Array UInt32 × UInt32 × Array UInt32) :=
+    #[(#[7], 5, #[0, 9]), (#[0xffffffff, 7], 1, #[1])]
+  unless (← entry.invokeMany inputs) == #[(12, #[12, 9]), (0, #[0])] do
+    throw (IO.userError s!"Incorrect scalar or writable array result ({runner.name})")
+  checkRejected entry "empty_input" (#[], 5, #[0])
+  checkRejected entry "empty_destination" (#[1], 5, #[])
+  return inputs.size + 2
 
 -- Keep hosted runtime symbols available for linking.
 private def plusTwo (C : CdeTop) : C.Proc [.base .i32] .i32 :=
@@ -96,14 +134,14 @@ private def mixed (C : CdeTop) : C.Module (CdeTop.Ref C Mixed .u64) := do
   let sum ← C.define "acc" (Kernel.sumOfSquares C square)
   let bias ← C.define "bias" (C.procBody (C.ret (C.lit (k := .u64) 3)))
   let combine ← C.define "combine" <|
-    C.argBase "x" fun offset => C.argArray "n" fun left =>
-      C.argBase "gain" fun gain => C.argArray "acc" fun right =>
+    C.argBase "x" fun offset => C.argArray .read "n" fun left =>
+      C.argBase "gain" fun gain => C.argArray .read "acc" fun right =>
         C.procBody <| cde {
           return sum left - sum right + C.cast .u64 offset + C.cast .u64 gain + bias.invoke (σ := .empty)
         }
   C.define "forward" <|
-    C.argBase "offset" fun offset => C.argArray "left" fun left =>
-      C.argBase "gain" fun gain => C.argArray "right" fun right =>
+    C.argBase "offset" fun offset => C.argArray .read "left" fun left =>
+      C.argBase "gain" fun gain => C.argArray .read "right" fun right =>
         C.procBody (C.ret (combine offset left gain right))
 
 #guard ((Semantics.runModule mixed).toOption.bind fun f =>
@@ -126,7 +164,7 @@ private def nestedPair : CdeTop.Prototype := ⟨"nested_pair", [], .u64⟩
 /-- Two array arguments alias one caller allocation across a nullary call chain. -/
 private def aliasModule : CdeTop.KernelModule [nestedPair,localPair,pairRead] :=
   .define pairRead (.of fun C _ =>
-    C.argArray "left" fun left => C.argBase "bias" fun bias => C.argArray "right" fun right =>
+    C.argArray .read "left" fun left => C.argBase "bias" fun bias => C.argArray .read "right" fun right =>
       C.procBody <| C.ret <| C.add (C.getAtIndex left (C.index 0)) (C.add bias (C.getAtIndex right (C.index 1)))) <|
   .define localPair (.of fun C refs => C.procBody <|
     C.newArray (.array fun i : Fin 2 => .value (C.lit (k := .u64) (i.val.toUInt64 + 2))) fun p =>
@@ -193,7 +231,7 @@ example {fs : AArch64.Module} (h : AArch64Cde.compileModule (procedures AArch64C
 private def checkedCall (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u64] .u64) := do
   let ignoreArg ← C.define "ignore_arg" <| C.argBase (k := .u64) "x" fun _ =>
     C.procBody (C.ret (C.lit (k := .u64) 0))
-  C.define "checked_call" <| C.argArray "xs" fun xs =>
+  C.define "checked_call" <| C.argArray .read "xs" fun xs =>
     C.procBody (C.ret (ignoreArg (C.getAtIndex xs (C.index 0))))
 
 example : ((Semantics.runModule checkedCall).map (·.symbol #[])) = .ok (.error .outOfBounds) := by
@@ -217,8 +255,8 @@ private def shapeDecl : CdeTop.Prototype := ⟨"shape", [.array .u8, .base .u32,
 private def swapDecl : CdeTop.Prototype := ⟨"swapped_dimensions", [.array .u8, .array .u8], .u64⟩
 
 private def shapeKernel : CdeTop.Kernel shapeDecl.params .u64 :=
-  .of (fun C => C.argArray (k := .u8) "xs" fun {n} _ => C.argBase (k := .u32) "padding" fun _ =>
-      C.argArray (k := .u8) "ys" fun {m} _ =>
+  .of (fun C => C.argArray .read (k := .u8) "xs" fun {n} _ => C.argBase (k := .u32) "padding" fun _ =>
+      C.argArray .read (k := .u8) "ys" fun {m} _ =>
         C.procBody <| if n == .param 0 && m == .param 1 then
           C.withAccumulator (C.lit (k := .u64) 0) fun acc =>
             C.seq (C.forFin (.param 0) fun _ => C.addAssign acc (C.lit 100))
@@ -238,7 +276,7 @@ private def shapeKernel : CdeTop.Kernel shapeDecl.params .u64 :=
 private def swapModule : CdeTop.KernelModule [swapDecl,shapeDecl] :=
   .define shapeDecl (shapeKernel.openIn []) <|
   .define swapDecl (.of fun C refs =>
-    C.argArray "first" fun xs => C.argArray "second" fun ys =>
+    C.argArray .read "first" fun xs => C.argArray .read "second" fun ys =>
       C.procBody (C.ret (C.call (refs .here) ys (C.lit 0) xs))) .done
 
 private def swappedDimensions (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8, .array .u8] .u64) :=
@@ -253,7 +291,7 @@ private theorem swapped_source : ((Semantics.runModule swappedDimensions).map
 private def independentModule (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8] .u64) := do
   let zero := C.procBody (C.ret (C.u32 0))
   let _ ← C.define "first" zero
-  C.define "probe" <| C.argArray "xs" fun _ =>
+  C.define "probe" <| C.argArray .read "xs" fun _ =>
     let linked := (C.define "standalone" zero).run.isOk
     let reserved := (C.define "abs" (plusTwo C)).run.isOk
     C.procBody (C.ret (C.lit (if linked && !reserved then 7 else 9)))
@@ -267,7 +305,7 @@ example (C : Cde) (n : Cde.Dim) : C.Exp .empty .index := by
   exact C.dim n
 
 private def arrayLength (C : CdeTop) : C.Proc [.array .u8] .u64 :=
-  C.argArray "xs" fun xs => C.procBody (C.ret (C.sizeOps.toUInt64 (C.arrayLen xs)))
+  C.argArray .read "xs" fun xs => C.procBody (C.ret (C.sizeOps.toUInt64 (C.arrayLen xs)))
 
 private def exportedLength (C : CdeTop) : C.Module (CdeTop.Ref C [.array .u8] .u64) := do
   let decl := C.define "array_length" (arrayLength C)
@@ -294,7 +332,7 @@ private def sharedLength (C : CdeTop) :
   let localLength ← C.define "local_length" <| C.procBody <|
     C.newArray (.array fun _ : Fin 2 => .value (C.lit (k := .u8) 0)) fun p =>
       C.ret (copy (C.load p))
-  C.define "shared_length" <| C.argArray "first" fun _ => C.argArray "second" fun ys =>
+  C.define "shared_length" <| C.argArray .read "first" fun _ => C.argArray .read "second" fun ys =>
     C.procBody (C.ret (C.add (localLength.invoke (σ := .empty)) (copy ys)))
 
 example : ((Semantics.runModule sharedLength).map (fun f => f.symbol #[0] #[2, 4, 6])) =
@@ -447,6 +485,7 @@ def check (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configu
   let wide ← checkWide dir runner
   let cycles ← While.check dir runner
   let copies ← checkCopies dir runner
+  let writes ← checkWritable dir runner
   let echo ← NativeCall.compileModule dir runner (namedEcho runner.compiler.top)
   let floating := #[0.0, -0.0, 7.5]
   unless (← echo.invokeMany floating).map Float.toBits == floating.map Float.toBits do
@@ -491,6 +530,7 @@ def check (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configu
       (offset, left.toArray, gain.toUInt32.toFloat32, right_.toArray))
     (#[(0, [], 0, []), (-3, [2, 3], 5, []), (7, [], 2, [0xffffffffffffffff])]
       : Array (Int16 × List UInt64 × UInt8 × List UInt64))
-  return wide + cycles + copies + floating.size + sq + plus + sum + localArray + aliases + slots + probe + lengths + shared + mixedCases
+  return wide + cycles + copies + writes + floating.size + sq + plus + sum + localArray +
+    aliases + slots + probe + lengths + shared + mixedCases
 
 end LeanGenTests.Procedures
