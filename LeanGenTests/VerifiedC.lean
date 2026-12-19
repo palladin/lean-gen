@@ -1,4 +1,5 @@
 import LeanGenTests.VerifiedC.Runner
+import LeanGenTests.Effects
 import LeanGen.VerifiedCCde.Viewer
 import LeanGenTests.Fixtures.Memory.Spec
 import LeanGenTests.Fixtures.SumOfSquares.Kernel
@@ -39,10 +40,10 @@ def boundaryInputs : Array (List Int32) := #[
   List.range 65 |>.map Int32.ofNat,
   List.range 100 |>.map (fun i => Int32.ofNat (i % 10))]
 
-abbrev Input := List Int32 × List Int32
+abbrev Input := List Int32 × List Int32 × UInt32
 
 private def expected (input : Input) : Array UInt64 := Id.run do
-  let (xs, ys) := input
+  let (xs, ys, seed) := input
   let mut out := #[Benchmarks.Spec.sumOfSquares xs, Benchmarks.Spec.sum xs,
     Benchmarks.Spec.sumOfSquaresEven xs] |>.map Int64.toUInt64
   for e in wordPairs do out := out.push (e.spec xs ys).toUInt64
@@ -50,16 +51,19 @@ private def expected (input : Input) : Array UInt64 := Id.run do
   let (count, squares) := Fixtures.Memory.Spec.squareInPlace (xs.toArray.map Int32.toUInt32)
   out := (out.push norm.toUInt64).push count.toUInt64 ++ squares.map UInt32.toUInt64
   let bytes := squares.toList.map UInt32.toUInt8
-  return out.push (Benchmarks.Spec.decoding bytes (ys.map fun x => x.toUInt32.toUInt8)).toUInt64
+  out := out.push (Benchmarks.Spec.decoding bytes (ys.map fun x => x.toUInt32.toUInt8)).toUInt64
+  let (sum, printed) := Effects.Spec.runSeeded seed
+  return out.push sum ++ printed.map UInt32.toUInt64
 
 -- Use a printable, fixed-width encoding across process pipes, including zero and sign bits.
 private def encode (xs : Array Input) : IO String := do
   let mut words := #[xs.size.toUInt64]
-  for (left, right) in xs do
+  for (left, right, seed) in xs do
     for input in [left, right] do
       unless input.length ≤ capacity do throw (IO.userError "Test input exceeds runner capacity")
       words := words.push input.length.toUInt64
       for x in input do words := words.push x.toUInt32.toUInt64
+    words := words.push seed.toUInt64
   let mut data := ByteArray.emptyWithCapacity (16 * words.size)
   for v in words do
     for i in [0:16] do
@@ -72,7 +76,8 @@ private def decode (xs : Array Input) (s : String) : IO (Array (Array UInt64)) :
   let mut results := #[]
   for (left, _) in xs do
     let mut row := #[]
-    for _ in [0:3 + wordPairs.size + 3 + left.length] do
+    -- The effect kernel returns a sum followed by two ordered print events.
+    for _ in [0:3 + wordPairs.size + 3 + left.length + 3] do
       let mut v : UInt64 := 0
       for i in [0:16] do
         let some c := data[off]? | throw (IO.userError "Truncated native result")
@@ -89,12 +94,14 @@ private def native (cmd : IO.Process.SpawnArgs) (config : Configuration) : IO Un
     spec := expected
     adapter := ⟨id, Except.ok⟩
     invokeMany := fun xs => do decode xs (← IO.Process.run cmd (some (← encode xs))) }
-  let _ : Plausible.Arbitrary Input := ⟨do return (← inputGenerator, ← inputGenerator)⟩
-  let fixed := boundaryInputs.mapIdx fun i xs => (xs, boundaryInputs[boundaryInputs.size - 1 - i]!)
-  let result ← test.run config (fixed ++ #[([], []), ([1, 2, 3], [4, 5, 6])])
+  let _ : Plausible.Arbitrary Input := ⟨do return (← inputGenerator, ← inputGenerator, ← word)⟩
+  let seeds := Effects.boundarySeeds
+  let fixed := boundaryInputs.mapIdx fun i xs =>
+    (xs, boundaryInputs[boundaryInputs.size - 1 - i]!, seeds[i % seeds.size]!)
+  let result ← test.run config (fixed ++ #[([], [], 0), ([1, 2, 3], [4, 5, 6], 42)])
   if let some failure := result.failure then
     throw (IO.userError s!"Native mismatch after {result.shrinks} shrinks: {repr failure}")
-  IO.println s!"x86-64 Linux: {result.checked} input pairs passed all 11 benchmarks, record and in-place checks"
+  IO.println s!"x86-64 Linux: {result.checked} cases passed all 11 benchmarks, record, in-place and effects checks"
 
 private def emit (dir : System.FilePath) (name : String) (p : Except String VerifiedCCde.Checked) :
     IO System.FilePath := do

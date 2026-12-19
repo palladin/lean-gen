@@ -2,6 +2,7 @@ import LeanGen.Cde.C32
 import LeanGen.Cde.Notation
 import LeanGen.CdeTop.Kernel
 import LeanGen.Examples.Mandelbrot.Support.Scene
+import LeanGen.Examples.Mandelbrot.Effects
 
 /-! # Mandelbrot kernels
 
@@ -22,6 +23,32 @@ open scoped LeanGen.Cde
 variable {σ : Region} {cap : Cde.Dim}
 
 abbrev Inner (σ : Region) := Region.local .u32 (.local .c32 σ)
+
+abbrev ReadMs (C : Cde) (σ : Region) :=
+  {t : Cde.Ty} → (C.Exp σ .u64 → C.Stm σ t) → C.Stm σ t
+
+abbrev Surface (C : Cde) (σ : Region) :=
+  Canvas (C.Exp σ .index) (C.Exp σ .u32) (C.Stm σ .unit)
+
+structure Ctx (C : Cde) (σ : Region) where
+  clock : Clock (ReadMs C σ)
+  canvas : Surface C σ
+
+/-- Each pixel write is a checked store in the caller's framebuffer. -/
+def bufferCanvas (C : Cde) (out : C.Local σ (.array cap .u32)) : Surface C σ where
+  putPixel i rgb := C.arraySet out (C.checkFin cap i) rgb
+
+/-- The viewer supplies elapsed time as a scalar argument and owns the framebuffer. -/
+def handlers (C : Cde) (ms : C.Exp σ .u64) (out : C.Local σ (.array cap .u32)) : Ctx C σ where
+  clock := ⟨fun use => C.letL ms use⟩
+  canvas := bufferCanvas C out
+
+def phaseAt (C : Cde) (ms : C.Exp σ .u64) : C.Exp σ .f64 :=
+  C.div (C.cast .f64 (C.mod ms (C.lit periodMs))) (C.lit periodMs.toFloat)
+
+/-- The reference kernel writes while the orbit and counter are still in scope. -/
+def orbitCanvas (C : Cde) (out : C.Local σ (.array cap .u32)) : Surface C (Inner σ) :=
+  bufferCanvas C (C.weakenLocal (C.weakenLocal out))
 
 /-- Run the orbit once. The result consumer can return the count alone or
 use the final complex value to color a pixel and store it in the frame. -/
@@ -83,7 +110,7 @@ def color (C : Cde) (phase : C.Exp σ .f64) (n : C.Exp σ .u32) (z : C.C32 σ)
       C.letL (C.cast .u8 (C.cast .u64 (u * C.lit 256))) fun slot =>
         write (C.staticGet (⟨palette⟩ : Cde.StaticArray .u32 256) (C.byteIndex slot))
 
-def pixel (C : Cde) (out : C.Local σ (.array cap .u32))
+def pixel (C : Cde) (canvas : Surface C (Inner σ))
     (phase centerX centerY dx dy : C.Exp σ .f64) (i : C.Exp σ .index) : C.Stm σ .unit :=
   let coord := fun j => C.cast .f64 (C.sizeOps.toUInt64 j)
   C.letL (coord (C.indexMod i (C.dim (.fixed width))) + C.lit 0.5 -
@@ -94,13 +121,14 @@ def pixel (C : Cde) (out : C.Local σ (.array cap .u32))
   C.letL (C.cast .f32 (centerY + dy * x + dx * y)) fun cy =>
     orbit C cx cy (C.u32 limit) fun n z =>
       color C (C.weaken (C.weaken phase)) n z fun rgb =>
-        C.arraySet (C.weakenLocal (C.weakenLocal out)) (C.checkFin cap (C.weaken (C.weaken i))) rgb
+        canvas.putPixel (C.weaken (C.weaken i)) rgb
 
 /-- Write one packed 0x00RRGGBB word per pixel in row-major order. -/
 def frame (C : Cde) (phase : C.Exp σ .f64) (out : C.Local σ (.array cap .u32)) : C.Stm σ .u64 :=
   withView C phase fun x y dx dy =>
     let size := C.dim (.fixed (width * height))
-    C.seq (C.for_ (C.index 0) size (pixel C out phase x y dx dy)) (C.ret (C.sizeOps.toUInt64 size))
+    C.seq (C.for_ (C.index 0) size (pixel C (orbitCanvas C out) phase x y dx dy))
+      (C.ret (C.sizeOps.toUInt64 size))
 
 def frameProc (C : CdeTop) : C.Proc [.base .f64] .u64 (some .u32) :=
   C.argBase "phase" fun phase =>
@@ -111,6 +139,8 @@ end LeanGen.Examples.Mandelbrot.Kernel
 /-! ## Optimized kernel -/
 
 namespace LeanGen.Examples.Mandelbrot.Optimized
+
+open scoped LeanGen.Cde
 
 abbrev params : List CdeTop.Param :=
   [.base .f64, .base .f64, .base .f64, .base .f64, .base .f64, .base .u64]
@@ -124,7 +154,7 @@ def lookup (C : Cde) (slot : C.Exp σ .u64) : C.Exp σ .u32 :=
 /-- A word from the helper contains four palette indices. Read and store
 them in order so a short buffer fails at precisely the original pixel. -/
 def pixels (C : CdeTop.Operations) (fn : C.Symbol params .u64)
-    (out : C.Local σ (.array cap .u32)) (phase x y dx dy : C.Exp σ .f64)
+    (canvas : Kernel.Surface C σ) (phase x y dx dy : C.Exp σ .f64)
     (i : C.Exp σ .index) : C.Stm σ .unit :=
   let size := C.dim (.fixed (width * height))
   C.letL (C.sizeOps.mul i (C.index 4) size .clamp) fun j =>
@@ -133,19 +163,32 @@ def pixels (C : CdeTop.Operations) (fn : C.Symbol params .u64)
       let shift := C.mul (C.sizeOps.toUInt64 offset) (C.lit 16)
       let slot := C.logAnd (C.bitwise .shr slots shift) (C.lit 65535)
       let pos := C.sizeOps.add j offset size .clamp
-      C.letL slot fun k => C.arraySet out (C.checkFin cap pos) (lookup C k)
+      C.letL slot fun k => canvas.putPixel pos (lookup C k)
 
 /-- The frame has no partial group. Changing the dimensions must preserve this invariant. -/
 abbrev groupCount := width * height / 4
 
 /-- The viewer renders four adjacent pixels per iteration. The imported function
 computes their palette indices. Cde does the lookups and checked writes. -/
-def frame (C : CdeTop.Operations) (fn : C.Symbol params .u64)
-    (phase : C.Exp σ .f64) (out : C.Local σ (.array cap .u32)) : C.Stm σ .u64 :=
+def paint (C : CdeTop.Operations) (fn : C.Symbol params .u64)
+    (canvas : Kernel.Surface C σ) (phase : C.Exp σ .f64) : C.Stm σ .u64 :=
   Kernel.withView C phase fun x y dx dy =>
     let groups := C.dim (.fixed groupCount)
     let size := C.dim (.fixed (width * height))
-    C.seq (C.for_ (C.index 0) groups (pixels C fn out phase x y dx dy))
+    C.seq (C.for_ (C.index 0) groups (pixels C fn canvas phase x y dx dy))
       (C.ret (C.sizeOps.toUInt64 size))
+
+def frame (C : CdeTop.Operations) (fn : C.Symbol params .u64)
+    (phase : C.Exp σ .f64) (out : C.Local σ (.array cap .u32)) : C.Stm σ .u64 :=
+  paint C fn (Kernel.bufferCanvas C out) phase
+
+/-- Sample the clock once, then emit the entire image through the canvas. -/
+def drawFrame (C : CdeTop.Operations) (fn : C.Symbol params .u64)
+    (ctx : Kernel.Ctx C σ) : C.Stm σ .u64 :=
+  cde {
+    let ms ← ctx.clock.elapsedMs
+    let phase := Kernel.phaseAt C ms
+    paint C fn ctx.canvas phase
+  }
 
 end LeanGen.Examples.Mandelbrot.Optimized

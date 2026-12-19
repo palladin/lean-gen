@@ -1,4 +1,5 @@
 import LeanGen.VerifiedCCde.Examples
+import LeanGenTests.Effects.Kernel
 import LeanGenTests.Fixtures.Memory.Kernel
 import LeanGenTests.Fixtures.Procedures.Kernel
 
@@ -54,6 +55,19 @@ private def lowBytes (n p : Expr) : Build Unit :=
     let cell ← ofExcept (deref (← element p i))
     emit (assign cell (cast cell.ty (arith .bitAnd (read cell) (literal 255))))
 
+private def runEffects : Build Unit := do
+  let t := scalar .u32
+  let seed := cast t (← getWord)
+  let buf ← declare (qual (.array t (.fixed 2))) #[] true
+  let p := value (ptr t) (.conv .arrayDecay buf false false)
+  let first ← ofExcept (deref (← element p (literal 0)))
+  let second ← ofExcept (deref (← element p (literal 1)))
+  emit (assign first (cast t (literal 0)))
+  emit (assign second (cast t (literal 0xffffffff)))
+  invoke "draw_and_sum" #[seed, literal 2, p]
+  putWord (read first)
+  putWord (read second)
+
 private def runCase : Build Unit := do
   let (n, xs) ← getArray
   let (m, ys) ← getArray
@@ -68,6 +82,7 @@ private def runCase : Build Unit := do
     putWord (read (← ofExcept (deref (← element xs i))))
   lowBytes n xs
   invoke "decoding" #[n, xs, m, ys]
+  runEffects
 
 private def entry : Build Unit := do
   let count ← getWord
@@ -79,7 +94,8 @@ def testProgram : Except String Checked := do
     (top.argBase "x" fun x => top.argBase "y" fun y =>
       top.procBody (Fixtures.Memory.Kernel.pointNorm top x y))
   let squares ← procedure "square_in_place" (Fixtures.Memory.Kernel.squareInPlace.proc top)
-  let p ← translate ((← benchmarkFunctions) ++ #[point, squares])
+  let effects ← procedure "draw_and_sum" (Effects.Kernel.proc top)
+  let p ← translate ((← benchmarkFunctions) ++ #[point, squares, effects])
   check (← addEntry p "main" flag entry)
 
 end LeanGenTests.VerifiedC

@@ -5,7 +5,8 @@ import LeanGen.Examples.Mandelbrot.Proofs.Grouping
 
 `escape_correct` and `frame_correct` relate the reference Cde kernel to `Spec`.
 `Optimized.evaluation_eq` proves that grouping four pixels preserves its behavior.
-`optimized_frame_correct` gives the resulting image for the viewer's kernel.
+`drawFrame_correct` gives the resulting image for every timestamp.
+`drawFrame_eq_capture` relates the optimized kernel to the recording canvas.
 -/
 
 set_option autoImplicit false
@@ -64,5 +65,65 @@ theorem optimized_frame_correct (phase : Float) (xs : Array UInt32)
       .ok ((width * height).toUInt64,
         ((Spec.frame phase).toList ++ xs.toList.drop (width * height)).toArray) := by
   rw [Optimized.evaluation_eq, Optimized.reference_result phase xs fits]
+
+private theorem record_pixels (xs : Array (UInt32 × Nat)) (s : Spec.Trace) :
+    ((forM xs fun (rgb, i) => Spec.recordPixel i rgb).run s).2 =
+      { s with pixels := s.pixels ++ xs.map Prod.swap } := by
+  obtain ⟨xs⟩ := xs
+  change ((forM xs.toArray fun (rgb, i) => Spec.recordPixel i rgb).run s).2 =
+    { s with pixels := s.pixels ++ xs.toArray.map Prod.swap }
+  rw [List.forM_toArray, List.map_toArray]
+  induction xs generalizing s with
+  | nil => simp; rfl
+  | cons p xs ih =>
+    rw [List.forM_eq_forM, List.forM_cons]
+    rw [List.map_cons, List.toArray_cons, ← Array.append_assoc, Array.append_singleton]
+    exact ih { s with pixels := s.pixels.push p.swap }
+
+private theorem capture_image (image : Float → Array UInt32) (ms : UInt64) :
+    Spec.capture (fun ctx => do
+      let t ← ctx.clock.elapsedMs
+      let pixels := image (Spec.phaseAt t)
+      forM pixels.zipIdx fun (rgb, i) => ctx.canvas.putPixel i rgb) ms =
+        ⟨1, (image (Spec.phaseAt ms)).zipIdx.map Prod.swap⟩ := by
+  have h := record_pixels (image (Spec.phaseAt ms)).zipIdx { clockReads := 1 }
+  rw [Array.empty_append] at h
+  exact h
+
+/-- Drawing samples the clock once and writes each pixel exactly once in order. -/
+theorem capture_correct (ms : UInt64) :
+    Spec.capture Spec.drawFrame ms = ⟨1, (Spec.frame (Spec.phaseAt ms)).zipIdx.map Prod.swap⟩ :=
+  capture_image Spec.frame ms
+
+private theorem sample_clock (env : Cde.Dim.Env) (ms : UInt64)
+    (out : (kernelOperations env).Local Reference.σ Reference.element)
+    (paint : (kernelOperations env).Exp Reference.σ .f64 →
+      (kernelOperations env).Stm Reference.σ .u64) :
+    (Kernel.handlers (kernelOperations env) (fun _ => .ok ms) out).clock.elapsedMs
+      (fun t => (kernelOperations env).letL (Kernel.phaseAt (kernelOperations env) t) paint) =
+    paint (fun _ => .ok (Spec.phaseAt ms)) := by rfl
+
+/-- The viewer's Cde kernel produces the specified frame at every clock reading.
+The capacity beyond the last pixel is unchanged. -/
+theorem drawFrame_correct (ms : UInt64) (xs : Array UInt32)
+    (fits : width * height ≤ xs.size) :
+    Optimized.runKernel ms xs = .ok ((width * height).toUInt64,
+      ((Spec.frame (Spec.phaseAt ms)).toList ++ xs.toList.drop (width * height)).toArray) := by
+  rw [← optimized_frame_correct _ _ fits]
+  unfold Optimized.runKernel Optimized.drawFrame
+  dsimp only
+  rw [sample_clock]
+  rfl
+
+/-- With an exact-size buffer, the two interpretations observe the same pixels. -/
+theorem drawFrame_eq_capture (ms : UInt64) (xs : Array UInt32)
+    (size : xs.size = width * height) :
+    Optimized.runKernel ms xs =
+      .ok ((width * height).toUInt64, (Spec.capture Spec.drawFrame ms).pixels.map Prod.snd) := by
+  rw [drawFrame_correct ms xs (Nat.le_of_eq size.symm), capture_correct]
+  dsimp only
+  rw [Array.map_map, show (Prod.snd ∘ Prod.swap : UInt32 × Nat → UInt32) = Prod.fst from rfl,
+    Array.zipIdx_map_fst]
+  rw [List.drop_eq_nil_of_le (by simp [size]), List.append_nil, Array.toArray_toList]
 
 end LeanGen.Examples.Mandelbrot

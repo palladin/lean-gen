@@ -13,6 +13,9 @@ open LeanGen.Examples.Mandelbrot
 @[extern "mandelbrot"]
 private opaque escape (x y limit : UInt32) : UInt32
 
+@[extern "test_mandelbrot_frame"]
+private opaque referenceFrame (phaseBits : UInt64) (output : ByteArray) : ByteArray
+
 @[extern "test_guard"] private opaque guardLoop (x : UInt64) : UInt64
 @[extern "test_div"] private opaque quotient (x y : UInt64) : UInt64
 @[extern "test_rem"] private opaque remainder (x y : UInt64) : UInt64
@@ -50,21 +53,25 @@ private def checkWords : IO Unit := do
         throw (IO.userError s!"Nested record mismatch at {x}, {y}")
   IO.println "Signed arithmetic, shifts, linked calls, nested storage and aliasing checks passed"
 
-private def checkFrame (phase : Float) : IO Unit := do
+private def checkFrame (ms : UInt64) : IO Unit := do
   let count := width * height
   let original := ByteArray.mk (Array.replicate (4 * count + 4) 0x7f)
-  let pixels ← Frames.render phase original
+  let phase := Spec.phaseAt ms
   let expected := Spec.frame phase
-  unless expected.size == count && pixels.size == original.size do
-    throw (IO.userError "Unexpected frame size")
-  for i in [0:count] do
-    let x := expected[i]!
-    for j in [0:4] do
-      unless pixels[4 * i + j]! == (x >>> (8 * j).toUInt32).toUInt8 do
-        throw (IO.userError s!"Frame differs at phase {phase}, pixel {i}, byte {j}")
-  unless pixels.extract (4 * count) pixels.size == original.extract (4 * count) original.size &&
-      original.data.all (· == 0x7f) do
-    throw (IO.userError "Renderer wrote past the frame or modified a shared buffer")
+  let reference := referenceFrame phase.toBits original.markLinear
+  let optimized ← Frames.render ms original
+  for (name, pixels) in #[("reference", reference), ("optimized", optimized)] do
+    unless expected.size == count && pixels.size == original.size do
+      throw (IO.userError s!"Unexpected {name} frame size")
+    for i in [:count] do
+      let x := expected[i]!
+      for j in [:4] do
+        unless pixels[4 * i + j]! == (x >>> (8 * j).toUInt32).toUInt8 do
+          throw (IO.userError s!"{name} frame differs at {ms} ms, pixel {i}, byte {j}")
+    unless pixels.extract (4 * count) pixels.size == original.extract (4 * count) original.size do
+      throw (IO.userError s!"The {name} renderer wrote past the frame")
+  unless original.data.all (· == 0x7f) do
+    throw (IO.userError "A renderer modified a shared buffer")
 
 def main : IO Unit := do
   checkWords
@@ -76,5 +83,5 @@ def main : IO Unit := do
   for (x, y, limit) in points do
     unless escape x.toBits y.toBits limit == Spec.escape x y limit do
       throw (IO.userError s!"Mandelbrot mismatch at {x}, {y} with limit {limit}")
-  for phase in #[0.0, 0.375] do checkFrame phase
-  IO.println "Mandelbrot point queries and two complete optimized frames agree with their specs"
+  for ms in #[0, 5625, 15001] do checkFrame ms
+  IO.println "Mandelbrot points, reference and optimized frames agree with the spec across a clock wrap"

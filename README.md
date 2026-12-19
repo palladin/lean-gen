@@ -25,5 +25,5 @@ Differential tests compare the native result with the specification on generated
 | --- | --- |
 | [Strymonas benchmarks](LeanGen/Examples/Strymonas/Benchmarks) | [11 microbenchmarks](LeanGenTests/Strymonas.lean) with signed 32-bit terms and 64-bit accumulators. |
 | [Run-length encoding](LeanGen/Examples/Strymonas/RunLengthEncoding) | Encode and decode Boolean runs or count consecutive equal values. |
-| [Mandelbrot set](LeanGen/Examples/Mandelbrot) | [Spec](LeanGen/Examples/Mandelbrot/Spec.lean) · [Cde kernels](LeanGen/Examples/Mandelbrot/Kernel.lean) · [Theorems](LeanGen/Examples/Mandelbrot/Correctness.lean) · Run `lake exe mandelbrot` with `ffplay` installed. |
+| [Mandelbrot set](LeanGen/Examples/Mandelbrot) | [Effects](LeanGen/Examples/Mandelbrot/Effects.lean) · [Spec](LeanGen/Examples/Mandelbrot/Spec.lean) · [Cde kernels](LeanGen/Examples/Mandelbrot/Kernel.lean) · [Theorems](LeanGen/Examples/Mandelbrot/Correctness.lean) · Run `lake exe mandelbrot` on x86-64 Linux with SDL3 development files and `pkg-config`. |
 | [Software-defined radio](LeanGen/Examples/SDR) | [AM radio](LeanGen/Examples/SDR/AmRadio), [sliding windows](LeanGen/Examples/SDR/SlidingWindow), [StreamIt FM](LeanGen/Examples/SDR/StreamItFm) and [GNU Radio FM](LeanGen/Examples/SDR/GnuRadioFm). |

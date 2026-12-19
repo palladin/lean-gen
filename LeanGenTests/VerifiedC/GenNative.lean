@@ -1,4 +1,5 @@
 import LeanGen.VerifiedCCde.Examples
+import LeanGen.VerifiedCCde.Viewer
 import LeanGenTests.Fixtures.Procedures.Kernel
 import LeanGenTests.Fixtures.SumOfSquares.Kernel
 
@@ -79,6 +80,7 @@ def nativeFixtures : Except String Checked := do
     if f.body.isSome then
       unit ← addEntry unit ("test_" ++ f.name) (ptr word) (adapter f)
   unit ← ((← fractalFunctions) ++ (← fixtures)).foldlM addFunction unit
+  unit ← addEntry unit "test_mandelbrot_frame" (ptr (scalar .u32)) (frameWrapper "mandelbrot_frame")
   for name in #["direct_sum", "sum_of_squares"] do
     unit ← addEntry unit ("test_" ++ name) word (reduction name)
   check unit

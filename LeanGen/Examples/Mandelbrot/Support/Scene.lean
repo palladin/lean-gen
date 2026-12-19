@@ -8,6 +8,7 @@ namespace LeanGen.Examples.Mandelbrot
 def width : Nat := 512
 def height : Nat := 320
 def limit : UInt32 := 128
+def periodMs : UInt64 := 15000
 
 private def ramp : Array (Float × UInt32) :=
   #[(0, 0x071129), (0.065, 0x0b1957), (0.165, 0x1145a0), (0.258, 0x027fa9),

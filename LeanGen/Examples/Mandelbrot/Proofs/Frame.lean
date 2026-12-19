@@ -31,18 +31,19 @@ private def step (cx cy : Float32) : Stm (State α) .unit := fun s =>
   .ok ((), s.1 + 1, (x * x - y * y + cx, x * y + y * x + cy, ()), s.2.2)
 
 private theorem test_eq (s : α) (limit i : UInt32) (x y : Float32) :
-    test limit (i, (x,y,()), s) = .ok (decide (i < limit) && Spec.inside x y) := by
-  simp only [test, Spec.inside]
-  cases decide (i < limit) <;> cases decide (x * x + y * y < 4) <;> rfl
+    test limit (i, (x,y,()), s) = .ok (decide (i < limit) && (⟨x, y⟩ : Spec.Complex).inDisk) := by
+  by_cases count : i < limit <;> by_cases inside : x * x + y * y < 4 <;>
+    simp [test, Spec.Complex.inDisk, Spec.Complex.normSq, count, inside]
 
-private def finished (z : Spec.Orbit) (s : α) : State α := (z.count, (z.x, z.y, ()), s)
+private def finished (state : Spec.Orbit) (s : α) : State α :=
+  (state.count, (state.z.re, state.z.im, ()), s)
 
 /-- The remaining budget plus the counter is the limit. In particular every
 taken step increments the unsigned counter without wrapping. -/
 private theorem orbit (s : α) (cx cy : Float32) (limit : UInt32) (fuel : Nat)
     (x y : Float32) (i : UInt32) (h : i.toNat + fuel = limit.toNat) :
     whileLoop (test limit) (step cx cy) (i, (x,y,()), s) =
-      .ok ((), finished (Spec.iterate cx cy fuel x y i) s) := by
+      .ok ((), finished (Spec.iterate ⟨cx, cy⟩ fuel ⟨i, ⟨x, y⟩⟩) s) := by
   induction fuel generalizing x y i with
   | zero =>
     have done : ¬ i < limit := by rw [UInt32.lt_iff_toNat_lt]; omega
@@ -50,6 +51,7 @@ private theorem orbit (s : α) (cx cy : Float32) (limit : UInt32) (fuel : Nat)
   | succ fuel ih =>
     have more : i < limit := by rw [UInt32.lt_iff_toNat_lt]; omega
     rw [Spec.iterate]
+    dsimp only
     split
     next inside =>
       have next : (i + 1).toNat + fuel = limit.toNat := by
@@ -75,7 +77,7 @@ private theorem orbit_correct [Cde.Live σ r] (cx cy : Float32) (budget : UInt32
     Kernel.orbit backend (fun _ => .ok cx) (fun _ => .ok cy) (fun _ => .ok budget) finish s =
       (do
         let p ← finish (number (σ := σ)) (point σ)
-          (finished (Spec.iterate cx cy budget.toNat 0 0 0) s)
+          (finished (Spec.orbit ⟨cx, cy⟩ budget) s)
         pure (p.1, p.2.2.2)) := by
   change (do
     let out ← (do
@@ -84,9 +86,9 @@ private theorem orbit_correct [Cde.Live σ r] (cx cy : Float32) (budget : UInt32
         finish (number (σ := σ)) (point σ) l.2)
       pure (out.1, out.2.2))
     pure (out.1, out.2.2)) = _
-  rw [orbit s cx cy budget budget.toNat 0 0 0 (by simp), bind_ok]
+  rw [orbit s cx cy budget budget.toNat 0 0 0 (by simp), bind_ok, ← Spec.orbit]
   cases finish (number (σ := σ)) (point σ)
-    (finished (Spec.iterate cx cy budget.toNat 0 0 0) s) <;> rfl
+    (finished (Spec.orbit ⟨cx, cy⟩ budget) s) <;> rfl
 
 theorem escape_eval (cx cy : Float32) (limit : UInt32) :
     Kernel.escape backend (fun _ => .ok cx) (fun _ => .ok cy) (fun _ => .ok limit) () =
@@ -145,16 +147,13 @@ private theorem color_correct (phase : Float) (z : Spec.Orbit) (dst : Vector UIn
 
 theorem pixel_correct (phase : Float) (v : Spec.View)
     (dst : Vector UInt32 cap) (i : Nat) :
-    Kernel.pixel backend (buffer .u32 cap) (fun _ => .ok phase)
+    Kernel.pixel backend (Kernel.orbitCanvas backend (buffer .u32 cap)) (fun _ => .ok phase)
       (fun _ => .ok v.x) (fun _ => .ok v.y) (fun _ => .ok v.dx) (fun _ => .ok v.dy)
       (fun _ => .ok i) (dst, ()) =
       (if hi : i < cap then .ok ((), dst.set i (Spec.pixel v phase i) hi, ()) else .error .outOfBounds) := by
-  let x := (i % width).toUInt64.toFloat + 0.5 - width.toUInt32.toFloat / 2
-  let y := height.toUInt32.toFloat / 2 - (i / width).toUInt64.toFloat - 0.5
-  let cx := (v.x + v.dx * x - v.dy * y).toFloat32
-  let cy := (v.y + v.dy * x + v.dx * y).toFloat32
-  change Kernel.orbit (σ := region .u32 cap) (r := .unit) backend (fun _ => .ok cx)
-    (fun _ => .ok cy) (fun _ => .ok limit)
+  let c := v.point i
+  change Kernel.orbit (σ := region .u32 cap) (r := .unit) backend (fun _ => .ok c.re)
+    (fun _ => .ok c.im) (fun _ => .ok limit)
     (fun n z => Kernel.color backend (fun _ => .ok phase) n z (storePixel i)) (dst, ()) = _
   rw [orbit_correct, color_correct]
   split <;> rfl
@@ -183,12 +182,14 @@ theorem view_correct (phase : Float) (s : σ.denote)
 theorem render_correct (phase : Float) (n : Nat) (fits : n ≤ cap) :
     Writes (Kernel.withView backend (σ := region .u32 cap) (fun _ => .ok phase) fun x y dx dy =>
       let size := backend.dim (.fixed n)
-      let body := Kernel.pixel backend (buffer .u32 cap) (fun _ => .ok phase) x y dx dy
+      let canvas := Kernel.orbitCanvas backend (buffer .u32 cap)
+      let body := Kernel.pixel backend canvas (fun _ => .ok phase) x y dx dy
       backend.seq (backend.for_ (backend.index 0) size body) (backend.ret (backend.sizeOps.toUInt64 size)))
       (Array.ofFn fun i : Fin n => Spec.pixel (Spec.view phase) phase i.val).toList := by
   let v := Spec.view phase
   let pixels := Array.ofFn fun i : Fin n => Spec.pixel v phase i.val
-  let body := fun i : Nat => Kernel.pixel backend (buffer .u32 cap) (fun _ => .ok phase)
+  let canvas := Kernel.orbitCanvas backend (buffer .u32 cap)
+  let body := fun i : Nat => Kernel.pixel backend canvas (fun _ => .ok phase)
     (fun _ => .ok v.x) (fun _ => .ok v.y) (fun _ => .ok v.dx) (fun _ => .ok v.dy)
     (fun _ => .ok i)
   have size : pixels.toList.length = n := by simp [pixels]

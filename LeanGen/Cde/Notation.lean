@@ -226,6 +226,8 @@ private partial def sequence (statements : List DoElem) (mayReturn : Bool) : Mac
       `(Cde.withLocal _ $(← initializer ty v) fun $x => $(← sequence rest mayReturn))
     | `(doElem| let $x:ident $[: $ty]? := $v) =>
       `(Cde.letL _ $(← initializer ty v) fun $x => $(← sequence rest mayReturn))
+    | `(doElem| let $x:ident ← $action:term) =>
+      `($(← arguments action) fun $x => $(← sequence rest mayReturn))
     | `(doElem| $xs:ident[$i] := $v) =>
       let idx ← match i with
         | `($n:num) => `(Cde.fin _ ⟨$n, by decide⟩)
@@ -258,8 +260,9 @@ private partial def sequence (statements : List DoElem) (mayReturn : Bool) : Mac
 
 end Block
 
-/-- Imperative kernel notation. Local bindings, loops, writes and reads elaborate directly to `Cde`.
-The expected statement type selects the backend. -/
+/-- Imperative kernel notation. The expected statement type selects the backend.
+`let x := e` snapshots an expression with `letL`. For a continuation-taking operation,
+`let x ← op` passes the rest of the block to `op` as `fun x => …`. -/
 scoped syntax (name := cdeBlock) "cde" "{" (Lean.Parser.Term.doSeqIndent)? "}" : term
 
 open Lean Elab Term in

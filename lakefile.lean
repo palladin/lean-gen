@@ -31,9 +31,28 @@ target mandelbrotKernel pkg : System.FilePath := do
       cmd := exe.toString, args := #["--examples", "viewer", dir.toString] }
   buildO (dir / "viewer.o") asm
 
+-- Only the interactive viewer and its headless window check need SDL3.
+private def sdlDir (name : String) : IO System.FilePath := do
+  let dir ← IO.Process.run {cmd := "pkg-config", args := #["--variable=" ++ name, "sdl3"]}
+  return System.FilePath.mk dir.trimAscii.toString
+
+target sdlBinding pkg : System.FilePath := do
+  let src ← inputTextFile (pkg.dir / "LeanGen" / "Examples" / "Mandelbrot" / "Viewer" / "sdl3.c")
+  let sdl ← sdlDir "includedir"
+  buildO (pkg.irDir / "mandelbrot" / "sdl3.o") src
+    #["-I" ++ (← getLeanIncludeDir).toString, "-I" ++ sdl.toString] #["-O2"]
+
+target sdlLibrary : System.FilePath := do
+  let dir ← sdlDir "libdir"
+  inputBinFile (dir / nameToSharedLib "SDL3")
+
 lean_exe mandelbrot where
   root := `LeanGen.Examples.Mandelbrot.Viewer.Live
-  moreLinkObjs := #[mandelbrotKernel]
+  moreLinkObjs := #[mandelbrotKernel, sdlBinding, sdlLibrary]
+
+lean_exe sdlSmoke where
+  root := `LeanGenTests.SDL
+  moreLinkObjs := #[sdlBinding, sdlLibrary]
 
 lean_exe generateNativeTests where
   root := `LeanGenTests.VerifiedC.GenNative

@@ -29,7 +29,7 @@ private def encode (phase : Float) (z : Spec.Orbit) : UInt64 :=
 private theorem orbit_eq (phase : Float) (cx cy : Float32) (fuel : Nat)
     (x y : Float32) (n : UInt32) :
     Numeric.orbit phase cx cy fuel x y n =
-      encode phase (Spec.iterate cx cy fuel x y n) := by
+      encode phase (Spec.iterate ⟨cx, cy⟩ fuel ⟨n, ⟨x, y⟩⟩) := by
   induction fuel generalizing x y n with
   | zero => rfl
   | succ fuel ih =>
@@ -40,7 +40,6 @@ private theorem orbit_eq (phase : Float) (cx cy : Float32) (fuel : Nat)
     · rename_i h hn; exact (hn h).elim
     · rename_i hn h; exact (hn h).elim
     · rfl
-
 
 private theorem pair_eq (phase : Float) (cx0 cy0 cx1 cy1 : Float32) (fuel : Nat)
     (x y u v : Float32) (n : UInt32) :
@@ -110,8 +109,7 @@ private theorem fields (a b c d : UInt64) (ha : a < 65536) (hb : b < 65536)
       apply above <;> first | assumption | omega
 
 private def atPoint (v : Spec.View) (i : Nat) : Spec.Orbit :=
-  let c := Numeric.point v.x v.y v.dx v.dy i
-  Spec.iterate c.1 c.2 limit.toNat 0 0 0
+  Spec.orbit (v.point i) limit
 
 private theorem fits (phase : Float) (z : Spec.Orbit) : encode phase z < 65536 := by
   unfold encode
@@ -166,10 +164,10 @@ private def atView {cap : Nat} (phase : Float) (a : Pixel cap) (i : Nat) :=
     (fun _ => .ok i)
 
 private def referencePixel (phase : Float) (cap : Nat) : Pixel cap :=
-  Kernel.pixel backend (buffer .u32 cap) (fun _ => .ok phase)
+  Kernel.pixel backend (Kernel.orbitCanvas backend (buffer .u32 cap)) (fun _ => .ok phase)
 
 private def pixelGroup (phase : Float) (cap : Nat) : Pixel cap :=
-  pixels ops scalar (buffer .u32 cap) (fun _ => .ok phase)
+  pixels ops scalar (Kernel.bufferCanvas ops (buffer .u32 cap)) (fun _ => .ok phase)
 
 private def write {cap : Nat} (i : Nat) (k : UInt64) : backend.Stm (region .u32 cap) .unit :=
   backend.arraySet (buffer .u32 cap) (backend.checkFin (.fixed cap) (fun _ => .ok i))

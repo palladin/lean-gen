@@ -1,41 +1,23 @@
 import LeanGen.Examples.Mandelbrot.Viewer.Frames
 import LeanGen.Examples.Mandelbrot.Viewer.Fps
+import LeanGen.Examples.Mandelbrot.Viewer.SDL
 
-/-! Feed one complete frame at a time to ffplay. -/
+/-! Single-threaded SDL3 viewer for the optimized Cde kernel. -/
 
 set_option autoImplicit false
 
-open LeanGen.Examples.Mandelbrot in
-def main : IO UInt32 := do
-  let args := #["-loglevel", "error", "-nostats", "-autoexit", "-an",
-    "-sync", "video", "-noframedrop",
-    -- Closing the window can interrupt ffplay partway through a frame on the pipe.
-    "-fflags", "+discardcorrupt",
-    "-window_title", s!"Mandelbrot · {width}×{height}", "-x", "1024", "-y", "640",
-    "-f", "rawvideo", "-pixel_format", "bgr0", "-video_size", s!"{width}x{height}",
-    "-framerate", "60", "-probesize", "32", "-i", "pipe:0"]
-  let (input, player) ← try
-      (← IO.Process.spawn { cmd := "ffplay", args, stdin := .piped }).takeStdin
-    catch err =>
-      throw <| IO.userError s!"Cannot start ffplay. Install FFmpeg with ffplay enabled.\n{err}"
-  IO.println "Mandelbrot · Optimized Cde · Press Q to quit"
-  let frameBytes := 4 * width * height
-  let periodMs := 15000
-  let start ← IO.monoMsNow
-  let mut fps : Fps := { startMs := start }
-  try
+open LeanGen.Examples.Mandelbrot
+
+def main : IO Unit := do
+  let title := s!"Mandelbrot · {width}×{height} · Q to quit"
+  SDL.withWindow title fun window => do
+    let start ← IO.monoMsNow
+    let clock : Clock (IO UInt64) := ⟨do return ((← IO.monoMsNow) - start).toUInt64⟩
+    let mut fps : Fps := { startMs := start }
+    let mut pixels := Frames.empty
     repeat
-      let now ← IO.monoMsNow
-      let elapsed := now - start
-      let phase := (elapsed % periodMs).toUInt32.toFloat / periodMs.toUInt32.toFloat
-      let pixels ← Frames.frame phase
-      unless pixels.size == frameBytes do
-        throw <| IO.userError s!"Received {pixels.size} bytes, expected {frameBytes} per frame"
-      fps := fps.tick (← IO.monoMsNow)
-      input.write (fps.overlay width pixels)
-      input.flush
-      let remaining := now + 17 - (← IO.monoMsNow)
-      if remaining > 0 then IO.sleep remaining.toUInt32
-  catch err =>
-    unless err matches .resourceVanished .. do throw err
-  player.wait
+      let some frame ← window.step clock Frames.render pixels | break
+      pixels := frame
+      let next := fps.tick (← IO.monoMsNow)
+      if next.label != fps.label then SDL.setTitle s!"{title} · {next.label}"
+      fps := next

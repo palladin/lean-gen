@@ -248,13 +248,4 @@ private def wideProduct (C : CdeTop) : C.Proc [.base .u32] .u32 :=
 example : ((Semantics.runProc "wide_product" wideProduct).map (fun f => (f 0, f 1))) =
     .ok (.ok 2, .ok 3) := by rfl'
 
-section
-open Examples.Mandelbrot
-#guard Spec.escape 0 0 24 == 24
-#guard Spec.escape (-2) 0 24 == 24
-#guard Spec.escape 1 0 24 == 3
-#guard Spec.escape 2 0 24 == 2
-#guard Spec.escape 3 0 24 == 1
-end
-
 end LeanGen.Tests
