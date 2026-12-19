@@ -21,6 +21,7 @@ jobs:
       - run: lake build
       - run: lake exe lean-gen-demo
       - run: cc -c build/example/kernel.s -o build/example/kernel.o
+      - run: lake test
       - uses: libsdl-org/setup-sdl@afd98199e97f9c2aa739474be7e0886d149a5e47
         id: sdl
         with:
@@ -31,6 +32,8 @@ jobs:
         env:
           SDL_VIDEODRIVER: dummy
           SDL_RENDER_DRIVER: software
+          # Check all SDL imports against the runner's glibc at process startup.
+          LD_BIND_NOW: "1"
         run: |
           export PKG_CONFIG_PATH="${{ steps.sdl.outputs.prefix }}/lib/pkgconfig:$PKG_CONFIG_PATH"
           export LD_LIBRARY_PATH="$(pkg-config --variable=libdir sdl3):$LD_LIBRARY_PATH"
@@ -38,5 +41,4 @@ jobs:
           lake exe sdlSmoke
           # SDL translates SIGTERM to a quit event. Require the viewer to exit cleanly.
           timeout --preserve-status --kill-after=10s 5s .lake/build/bin/mandelbrot
-      - run: lake test
       - run: git diff --check

@@ -46,13 +46,21 @@ target sdlLibrary : System.FilePath := do
   let dir ← sdlDir "libdir"
   inputBinFile (dir / nameToSharedLib "SDL3")
 
+-- A system SDL3 can use glibc symbols newer than Lean's bundled sysroot.
+-- Resolve the shared library's own dependencies with the host loader.
+-- References from the executable and our SDL binding are still checked at link time.
+private def sdlLinkArgs : Array String :=
+  if nativeHost then #["-Wl,--allow-shlib-undefined"] else #[]
+
 lean_exe mandelbrot where
   root := `LeanGen.Examples.Mandelbrot.Viewer.Live
   moreLinkObjs := #[mandelbrotKernel, sdlBinding, sdlLibrary]
+  moreLinkArgs := sdlLinkArgs
 
 lean_exe sdlSmoke where
   root := `LeanGenTests.SDL
   moreLinkObjs := #[sdlBinding, sdlLibrary]
+  moreLinkArgs := sdlLinkArgs
 
 lean_exe generateNativeTests where
   root := `LeanGenTests.VerifiedC.GenNative
