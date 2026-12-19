@@ -1,26 +1,20 @@
-import LeanGenTests.Fixtures.SumOfSquares.Kraken
+import LeanGenTests.Fixtures.SumOfSquares.Correctness
+import LeanGen.VerifiedCCde.KernelCorrectness
 
 /-!
 # Reading the sum-of-squares diagram
 
-Follow the three equality signs in the README from left to right.
-
-1. `sumOfSquaresProc_correct` connects the Lean specification to the Cde evaluator.
-2. `AArch64.compileKernel_correct` connects that evaluator to the generated Kraken
-   program for every successfully compiled kernel under its call assumptions.
-3. `sumOfSquares_optimization_correct` relates the generated program to a handwritten
-   Kraken loop. The optimization proof compares two machine programs directly.
-
-The dotted arrow is a separate check. On AArch64, `lake test` assembles both
-programs and compares each native result with the specification on the same inputs.
-The code below uses the actual definitions from this directory.
+The top box shows one Cde kernel in two forms. The left column evaluates
+it in Lean. The right column compiles it through a checked C syntax tree
+to x86-64 Linux. Both columns use the same unsigned 64-bit arithmetic.
 -/
 
 set_option autoImplicit false
 
 namespace LeanGenTests.Fixtures.SumOfSquares.Walkthrough
 open LeanGen
-open LeanGen.AArch64 (ArrayKernelCorrect ArrayRefinement)
+open LeanGen.Semantics (Fault)
+open LeanGen.VerifiedCCde
 
 /-! ## Specification and kernel
 
@@ -59,65 +53,90 @@ example (C : Cde) {n : Cde.Dim} (xs : C.Exp .empty (.array n .u64)) :
               C.store p (C.add (C.load p) (C.mul x x)))
           (C.ret (C.load p)) := rfl
 
-/-! ## Evaluation and compilation
+/-! ## Lean semantics and specification
 
-`Correctness.lean` proves that every input array succeeds with the specified sum.
-The compiler receives only the exported name and the kernel. `Reference.lean`
-extracts the instruction list from the compiled module.
+The green equality is `sumOfSquares64_correct`. The two sides agree
+for every list of 64-bit words, including when a product or sum wraps.
 -/
+
+def runLean (xs : List UInt64) :
+    Except Fault UInt64 :=
+  xs
+    |>.toArray
+    |> Semantics.array (t := .u64)
+    |> Kernel.sumOfSquares Semantics.backend
+    |> Semantics.execute
+
+example (xs : List UInt64) : runLean xs = .ok (Spec.sumOfSquares xs) :=
+  sumOfSquares64_correct xs
 
 example (xs : Array UInt64) :
     Semantics.evalKernel Kernel.sumOfSquaresProc xs = .ok (Spec.sumOfSquares xs.toList) :=
   sumOfSquaresProc_correct xs
 
-example : AArch64Cde.compileKernel "sum_squares_u64" Kernel.sumOfSquaresProc =
-    .ok KrakenProof.reference :=
-  KrakenProof.compiled_module
+#guard (runLean [1, 2, 3]).toOption == some 14
 
-/-!
-The model starts with the length in x0 and the address of the first word in x1.
-The execution budget below is for this concrete input. The proof in `Kraken.lean`
-covers arbitrary valid inputs without fixing a step count.
+/-! ## Checked C and the middle equality
+
+`Kernel.sumOfSquaresProc` binds the array parameter. The compiler checks
+the generated C tree for typing and for the fragment it supports.
+`cSemantics` gives the C transition system for that tree in environment `E`.
+
+The middle equality follows from `VerifiedCCde.compileKernel_correct`.
+The proof below combines it with `sumOfSquaresProc_correct` through
+`compileKernel_spec`. It also checks that compilation succeeds and the
+loop has no runtime imports.
 -/
 
-private def runThree : Except String UInt64 := do
-  let bytes := ([1, 2, 3] : List UInt64).flatMap UInt64.toBytes
-  let start := AArch64.machine { X0 := 3, X1 := 0x100 } (bytes.At 0x100)
-  let final ← KrakenProof.reference.execute "sum_squares_u64" start 300
-  return final.regs.X0
+def checkedC : Except String Checked :=
+  let name := "sum_squares"
+  Kernel.sumOfSquaresProc
+    |> VerifiedCCde.compileKernel name
 
-#guard runThree.toOption == some 14
+def cSemantics (E : VerifiedCC.C.EnvSpec) :=
+  checkedC.map fun p =>
+    VerifiedCC.C.openLTS p.source E
 
-example : ArrayKernelCorrect Kernel.sumOfSquaresProc "sum_squares_u64" 96 :=
-  KrakenProof.sumOfSquares_kernel_correct
+open VerifiedCC.C Preservation in
+set_option maxHeartbeats 6500000 in
+theorem checkedC_correct :
+    ∃ (u : Checked) (c : Context), checkedC = .ok u ∧
+      u.ast = program (c.imports.push (entry "sum_squares" word c)) c.composites ∧
+      ∀ (xs : Array UInt64) (E : EnvSpec) (f : Store), f.act.body = functionBody c →
+        f.act.unit = 0 → Activation f.mem.next f → Inputs f 0 [.array .u64 xs] →
+        BodyRuns ⟨u.source,E⟩ (functionBody c) f (.ok (Spec.sumOfSquares xs.toList)) .u64 id
+          (fun _ g => Inputs g 0 [.array .u64 xs]) := by
+  have success : (checkedC.map (fun u => u.ast.functions.size)).toOption = some 1 := by
+    decide +kernel
+  cases h : checkedC with
+  | error _ => rw [h] at success; contradiction
+  | ok u =>
+    rw [h] at success
+    have single : u.ast.functions.size = 1 := Option.some.inj success
+    obtain ⟨c,tree,proof⟩ := VerifiedCCde.compileKernel_spec (p := Kernel.sumOfSquaresProc)
+      (name := "sum_squares") h (fun xs => Spec.sumOfSquares xs.toList) sumOfSquaresProc_correct
+    exact ⟨u,c,rfl,tree,fun xs E f body unit act args =>
+      proof xs E f body args (.noImports single unit act)⟩
 
-/-! ## Two implementations of the loop
+/-! ## Verified C compiler
 
-The reference saves the length, base address, sum and index at stack offsets
-0, 8, 16 and 24. It exits when the index reaches the length. Otherwise it loads
-the word at base + 8 × index, squares it and adds it to the saved sum.
-
-`Optimized.lean` keeps the remaining count in x0, the next address in x1 and the
-sum in x2. The empty case skips the load. Each iteration advances x1 by eight
-bytes, updates x2 with `madd` and decrements x0. The final sum returns in x0.
-
-`Simulation.lean` pairs loop iterations at the same input index. Both sums wrap
-modulo 2^64. The reference needs 96 bytes of aligned stack space and the optimized
-loop needs none. Both preserve the caller's memory and callee-saved registers.
+`Checked.refines` relates the linked x86-64 program to the C semantics
+under the compiler's linking, loading and runtime assumptions. The object
+contains the assembly and its matching Kraken model. The diagram shows
+the multiply and accumulate instructions from the loop in `sum_squares`.
 -/
 
-example : ArrayRefinement KrakenProof.program Optimized.program 96 0 :=
-  sumOfSquares_optimization_correct
+def assembly : Except String String := do
+  let p ← checkedC
+  let obj ← (VerifiedCC.Compile.compileObj
+    options p.ast).mapError errorMessage
+  return obj.asm.print
 
-/-!
-`KrakenProof.sumOfSquares_optimized_spec` combines the three proofs.
-To inspect the current assembly in Lean, evaluate `KrakenProof.reference.render`
-and `AArch64.Module.render #[Optimized.function]` here.
+/-! ## Native differential testing
 
-The native check is `checkOptimization` in LeanGenTests/Differential.lean.
-Plausible generates and shrinks lists. The adapter passes the kernel an array
-and compares the returned word directly with `Spec.sumOfSquares`. To replay
-with a chosen seed and sample count, run `lake test -- 42 160`.
+The dotted line compares the native result with `Spec.sumOfSquares`.
+`LeanGenTests/VerifiedC/Buffers.lean` checks both the direct reduction
+and a linked version that calls a separate squaring function on each element.
 -/
 
 end LeanGenTests.Fixtures.SumOfSquares.Walkthrough

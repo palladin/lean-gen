@@ -79,7 +79,7 @@ theorem linkedAt_of_index {ps : List CdeTop.Param} {r : Cde.Scalar} {defs : Defi
     linkedAt defs slot name = .ok f := by simp [linkedAt,atSlot,pure,Except.pure]
 
 /-- Array parameters consume dimension slots in declaration order. Scalar parameters
-preserve the current slot for the next array, as in the AArch64 procedure lowering. -/
+leave the next slot available for the following array. -/
 private abbrev target (env : Cde.Dim.Env) : CdeTop where
   toCde := backendWith env
   Proc ps r w := Nat → Proc r ps w
@@ -437,5 +437,62 @@ theorem runModule_ref_of_visits {ps : List CdeTop.Param} {r : Cde.Scalar}
     rfl
   have pass := (congrArg (fun result => result >>= select) returned).trans selected
   exact (congrArg (Except.map fun v => (v.name,v.symbol.value)) pass).trans (congrArg Except.ok same)
+
+section Writable
+
+open CdeTop (Param ProcArgs BuiltWritable)
+variable {ps : List Param} {r k : Cde.Scalar} {p : (C : CdeTop) → C.Proc ps r (some k)}
+
+/-- Supply the ordinary inputs before passing the caller's writable buffer. -/
+def applyWritable : (ps : List Param) → Proc r ps (some k) → ProcArgs ps →
+    Array k.denote → Except Fault (r.denote × Array k.denote)
+  | [], f, _ => f
+  | q :: qs, f, xs =>
+    let pair := ProcArgs.uncons q qs xs
+    applyWritable qs (f pair.1) pair.2
+
+private theorem writable_sizes (ps : List Param) (xs : ProcArgs ps)
+    (ys : Array k.denote) (dims : Array Nat) (body : Cde.Dim.Env → Proc r ps (some k)) :
+    applyWritable ps (withSizes ps dims body) xs ys =
+    applyWritable ps (body fun i => ((ProcArgs.sizes ps xs dims).push ys.size)[i]?.getD 0) xs ys := by
+  induction ps generalizing dims with
+  | nil => rfl
+  | cons q qs ih =>
+    rw [applyWritable,applyWritable,ProcArgs.sizes,ProcArgs.foldl_cons]
+    cases q with
+    | base => exact ih _ dims (fun env => body env _)
+    | array => exact ih _ (dims.push _) (fun env => body env _)
+
+abbrev writableEnv (ps : List Param) (xs : ProcArgs ps) (n : Nat) : Cde.Dim.Env :=
+  fun i => ((ProcArgs.sizes ps xs).push n)[i]?.getD 0
+
+/-- A validated writable procedure opens the corresponding body on both
+sides, with one dimension slot per input array and one for the output. -/
+theorem runProc_writable (built : BuiltWritable p) {name : String}
+    {B : CdeTop} {vars : CdeTop.Link.Variables B.toCde} {link : CdeTop.Link.Bind B}
+    (valid : CdeTop.Link.validate (fun _ => false) name (ps ++ [.array k]) r
+      (p (CdeTop.Link.top B vars @link)).describe = .ok ()) :
+    ∃ f : Proc r ps (some k), runProc name p = .ok f ∧
+      ∀ (xs : ProcArgs ps) (ys : Array k.denote),
+      let env := writableEnv ps xs ys.size
+      ∀ R : CdeTop.Operations.Relation (kernelOperations env) B,
+      ∃ a : (kernelOperations env).Proc ps r (some k), CdeTop.Operations.Writes R ps a (p B) ∧
+        applyWritable ps f xs ys = applyWritable ps (a 0) xs ys := by
+  let body := fun env => (p (frame env)).lower {} 0
+  refine ⟨withSizes ps #[] body, ?_, ?_⟩
+  · have eq := CdeTop.Link.writable_same_description (A := target (fun _ => 0)) (B := B)
+      built (variables _) vars (@resolve _ #[]) @link
+    rw [← eq] at valid
+    unfold runProc
+    simp only [frame, valid, bind, Except.bind]
+    rfl
+  · intro xs ys env R
+    refine ⟨p (target env),built _ _ R,?_⟩
+    rw [writable_sizes]
+    change applyWritable ps ((p (frame env)).lower {} 0) xs ys = _
+    unfold frame
+    rw [CdeTop.Link.lower_writable built]
+
+end Writable
 
 end LeanGen.Semantics

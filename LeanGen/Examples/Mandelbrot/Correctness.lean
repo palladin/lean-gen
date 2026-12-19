@@ -6,10 +6,6 @@ import LeanGen.Examples.Mandelbrot.Proofs.Grouping
 `escape_correct` and `frame_correct` relate the reference Cde kernel to `Spec`.
 `Optimized.evaluation_eq` proves that grouping four pixels preserves its behavior.
 `optimized_frame_correct` gives the resulting image for the viewer's kernel.
-
-The machine proofs use separate Kraken environments. See `Viewer.native_eq_reference`
-in `Proofs/AArch64Machine.lean` and `X86.native_eq_reference` in
-`LeanGenX64/MandelbrotMachine.lean`.
 -/
 
 set_option autoImplicit false
@@ -35,25 +31,21 @@ theorem frame_correct {cap : Nat} (phase : Float) (fits : width * height ≤ cap
 
 namespace Optimized
 
-open Reference (reference)
-
-variable {g : Native.Generator}
-
 /-- The two kernels agree for every initial buffer, including the first failed
 write when there is too little space for the frame. -/
-theorem evaluation_eq : Reference.eval (model g) = Reference.eval (reference g) := by
+theorem evaluation_eq : Reference.run source = Reference.run Reference.source := by
   funext phase xs
-  unfold Reference.eval
+  unfold Reference.run
   rw [frame_state_eq]
 
 /-- The shared behavior is the existing Cde kernel, including its suffix
 preservation guarantee for a buffer larger than the frame. -/
 theorem reference_result (phase : Float) (xs : Array UInt32) (fits : width * height ≤ xs.size) :
-    Reference.eval (reference g) phase xs =
+    Reference.run Reference.source phase xs =
       .ok ((width * height).toUInt64,
         ((Spec.frame phase).toList ++ xs.toList.drop (width * height)).toArray) := by
   obtain ⟨dst,run,writes⟩ := frame_correct phase fits xs.toVector
-  unfold Reference.eval
+  unfold Reference.run
   rw [ref_eval, run]
   have len : (Spec.frame phase).toList.length = width * height := by simp [Spec.frame]
   rw [len] at writes
@@ -66,9 +58,9 @@ end Optimized
 
 /-- The optimized renderer returns the pixel count and the specified image.
 It leaves any pixels beyond the frame unchanged. -/
-theorem optimized_frame_correct (g : Native.Generator) (phase : Float) (xs : Array UInt32)
+theorem optimized_frame_correct (phase : Float) (xs : Array UInt32)
     (fits : width * height ≤ xs.size) :
-    Reference.eval (Optimized.model g) phase xs =
+    Reference.run Optimized.source phase xs =
       .ok ((width * height).toUInt64,
         ((Spec.frame phase).toList ++ xs.toList.drop (width * height)).toArray) := by
   rw [Optimized.evaluation_eq, Optimized.reference_result phase xs fits]

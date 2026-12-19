@@ -1,7 +1,7 @@
 # lean-gen
 
 [![CI](https://github.com/palladin/lean-gen/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/palladin/lean-gen/actions/workflows/ci.yml)
-[![Lean 4.36.0](https://img.shields.io/badge/Lean-4.36.0-blue)](lean-toolchain)
+[![Lean 4.38.0-rc1](https://img.shields.io/badge/Lean-4.38.0--rc1-blue)](lean-toolchain)
 [![MIT License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 Tagless-final low-level code generation in Lean, following
@@ -9,11 +9,13 @@ Tagless-final low-level code generation in Lean, following
 
 You write a kernel once against an abstract interface. One interpretation
 evaluates it in Lean, where you can prove that it agrees with a specification
-written as an ordinary Lean function. Two others compile the same kernel for
-AArch64 and x86-64 using [Kraken](https://github.com/AeneasVerif/kraken).
+written as an ordinary Lean function. The other builds a typed C syntax tree,
+which [lean-verified-c-compiler](https://github.com/kim-em/lean-verified-c-compiler)
+compiles to x86-64 assembly for Linux. A [Lean proof](LeanGen/VerifiedCCde/KernelCorrectness.lean)
+connects the evaluator to the C semantics of the generated kernel.
 Differential tests compare the native result with the specification on generated inputs.
 
-![Three Lean proofs connect the sum-of-squares specification, the Lean evaluator, the generated Kraken program and the optimized AArch64 implementation. Native tests compare the optimized result with the specification.](docs/lean-gen-overview-aarch64.png)
+![The sum-of-squares kernel is evaluated in Lean and compiled through a checked C syntax tree to x86-64 Linux. The Lean evaluation matches the specification. The Lean evaluation also agrees with the C semantics. Native tests compare the generated code with the specification.](docs/lean-gen-overview-verified-c.png)
 
 [How to read the sum-of-squares diagram](LeanGenTests/Fixtures/SumOfSquares/Walkthrough.lean)
 

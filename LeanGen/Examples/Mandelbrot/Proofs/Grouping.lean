@@ -1,4 +1,4 @@
-import LeanGen.Examples.Mandelbrot.Proofs.Model
+import LeanGen.Examples.Mandelbrot.Proofs.Evaluation
 import LeanGen.Examples.Mandelbrot.Proofs.Frame
 
 /-! Prove that a four-pixel iteration has the same output state and bounds
@@ -10,19 +10,17 @@ set_option maxRecDepth 8192
 
 namespace LeanGen.Examples.Mandelbrot.Optimized
 open Semantics Output
-open Reference (reference)
-variable {g : Native.Generator}
 
 theorem group_count_exact : groupCount * 4 = width * height := by decide
 
 theorem ref_eval (phase : Float) (cap : Nat) (init : Vector UInt32 cap) :
-    (reference g).source (Reference.dimensions cap) phase (init, ()) =
+    Reference.source (Reference.dimensions cap) phase (init, ()) =
       Kernel.frame backend (fun _ => .ok phase) (buffer .u32 cap) (init, ()) := by rfl'
 
 private abbrev ops := Semantics.kernelOperations (fun _ => 0)
 
 private theorem fast_eval (phase : Float) (cap : Nat) (init : Vector UInt32 cap) :
-    (model g).source (Reference.dimensions cap) phase (init, ()) =
+    source (Reference.dimensions cap) phase (init, ()) =
       frame ops scalar (fun _ => .ok phase) (buffer .u32 cap) (init, ()) := by rfl'
 
 private def encode (phase : Float) (z : Spec.Orbit) : UInt64 :=
@@ -36,6 +34,7 @@ private theorem orbit_eq (phase : Float) (cx cy : Float32) (fuel : Nat)
   | zero => rfl
   | succ fuel ih =>
     rw [Numeric.orbit, Spec.iterate]
+    dsimp only
     split <;> split
     · exact ih _ _ _
     · rename_i h hn; exact (hn h).elim
@@ -52,6 +51,7 @@ private theorem pair_eq (phase : Float) (cx0 cy0 cx1 cy1 : Float32) (fuel : Nat)
   | zero => rfl
   | succ fuel ih =>
     rw [Numeric.pair]
+    dsimp only
     split
     · rename_i h
       obtain ⟨left, right⟩ := Bool.and_eq_true_iff.mp h
@@ -68,6 +68,7 @@ private theorem four_eq (phase : Float) (cx0 cy0 cx1 cy1 cx2 cy2 cx3 cy3 : Float
   | zero => rfl
   | succ fuel ih =>
     rw [Numeric.four]
+    dsimp only
     split
     · rename_i h
       obtain ⟨left, right⟩ := Bool.and_eq_true_iff.mp h
@@ -269,8 +270,8 @@ private theorem render_eq {cap : Nat} (phase : Float) (init : Vector UInt32 cap)
 
 /-- Regrouping preserves the return value and the entire local state. -/
 theorem frame_state_eq (phase : Float) {cap : Nat} (init : Vector UInt32 cap) :
-    (model g).source (Reference.dimensions cap) phase (init, ()) =
-      (reference g).source (Reference.dimensions cap) phase (init, ()) := by
+    source (Reference.dimensions cap) phase (init, ()) =
+      Reference.source (Reference.dimensions cap) phase (init, ()) := by
   rw [ref_eval, fast_eval]
   have all := grouped (atView phase (pixelGroup phase cap)) (atView phase (referencePixel phase cap))
     (group_eq phase cap) 0 groupCount (by omega)

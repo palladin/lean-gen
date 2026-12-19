@@ -1,3 +1,4 @@
+import LeanGen.Semantics.Proc
 import LeanGen.Examples.SDR
 
 /-! Reference cases for the finite signal-processing examples, in the order of the SDR paper. -/
@@ -42,5 +43,8 @@ end
 #guard GnuRadioFm.Spec.demodQuadFm Float32.atan2 1 [(1, 0), (0, 1), (1, 0)] ==
   [Float32.atan2 1 0, Float32.atan2 (-1) 0]
 #guard [(1, 0)] |> GnuRadioFm.Spec.demodQuadFm Float32.atan2 1 |>.isEmpty
+
+#guard ((LeanGen.Semantics.runProc "fm_mono" StreamItFm.Kernel.monauralizeProc).toOption.bind fun f =>
+  (f #[1, 3] #[3, 7, 0] #[9, 9, 9, 9]).toOption) == some (2, #[2, 5, 9, 9])
 
 end LeanGenTests.SDR

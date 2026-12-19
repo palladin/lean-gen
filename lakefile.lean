@@ -8,43 +8,52 @@ package «lean-gen» where
 require plausible from git "https://github.com/leanprover-community/plausible"
   @ "054b228ce0ac61d767c6e71ba73a24728f191b72"
 
-require Kraken from git "https://github.com/AeneasVerif/kraken"
-  @ "20c0659c277f62439d9f5f1573894038138bdf46"
+require «verified-c-compiler» from git "https://github.com/kim-em/lean-verified-c-compiler"
+  @ "81c398b41a3aa6d9ef3991b43adb129c252bdd1e"
 
 @[default_target] lean_lib LeanGen
-
-lean_lib LeanGenRunner
-
--- The two Kraken ISA libraries cannot be imported into one Lean environment.
-@[default_target] lean_lib LeanGenX64
-
-@[default_target] lean_exe «lean-gen-x64» where
-  root := `LeanGenX64.Main
 
 @[default_target] lean_lib LeanGenTests
 
 @[default_target] lean_exe «lean-gen-demo» where
-  root := `Main
-  -- The Mandelbrot preview uses the same native adapter as the differential tests.
-  needs := #[`@/«lean-gen-x64», `+LeanGenRunner:o, `+LeanGen.Kraken.Runtime:o, `+LeanGen.Cde.Scalar:o]
+  root := `LeanGen.Demo
 
--- Generate for the host once and link the actual Kraken entry point into the live viewer.
+def nativeHost := System.Platform.isLinux && System.Platform.target.startsWith "x86_64"
+
+-- Generation works on any host. Linking the viewer requires the target ABI.
 target mandelbrotKernel pkg : System.FilePath := do
+  unless nativeHost do
+    error "The verified C backend currently links native code on x86-64 Linux."
   let some demo := pkg.findLeanExe? `«lean-gen-demo» | error "Missing lean-gen-demo"
   let dir := pkg.irDir / "mandelbrot"
-  let asm ← buildFileAfterDep (dir / "viewer.s") (← demo.fetch) (text := true) fun exe =>
+  let asm ← buildFileAfterDep (dir / "kernel.s") (← demo.fetch) (text := true) fun exe =>
     proc (quiet := true) {
-      cmd := exe.toString, args := #["--examples", "mandelbrot", "--viewer", dir.toString] }
+      cmd := exe.toString, args := #["--examples", "viewer", dir.toString] }
   buildO (dir / "viewer.o") asm
 
-@[default_target] lean_exe mandelbrot where
+lean_exe mandelbrot where
   root := `LeanGen.Examples.Mandelbrot.Viewer.Live
   moreLinkObjs := #[mandelbrotKernel]
 
+lean_exe generateNativeTests where
+  root := `LeanGenTests.VerifiedC.GenNative
+
+target bufferKernels pkg : System.FilePath := do
+  unless nativeHost do
+    error "Native tests require x86-64 Linux."
+  let some generator := pkg.findLeanExe? `generateNativeTests | error "Missing generateNativeTests"
+  let dir := pkg.irDir / "native"
+  let asm ← buildFileAfterDep (dir / "kernels.s") (← generator.fetch) (text := true) fun exe => do
+    IO.FS.createDirAll dir
+    proc (quiet := true) { cmd := exe.toString, args := #[(dir / "kernels.s").toString] }
+  buildO (dir / "kernels.o") asm
+
+lean_exe nativeFixtures where
+  root := `LeanGenTests.VerifiedC.Native
+  moreLinkObjs := #[mandelbrotKernel, bufferKernels]
+
 @[default_target] lean_exe leanGenTest where
-  root := `LeanGenTests.Main
-  moreLinkObjs := #[mandelbrotKernel]
-  supportInterpreter := true
-  -- Check the x86-64 proofs separately from the AArch64 test executable.
-  needs := #[`@/«lean-gen-x64», `+LeanGenTests.X64:olean,
-    `+LeanGenRunner:o, `+LeanGen.Kraken.Runtime:o, `+LeanGen.Cde.Scalar:o]
+  root := `LeanGenTests.VerifiedC
+  needs := #[`+LeanGenTests:olean] ++
+    if nativeHost then #[`@/nativeFixtures]
+    else #[`+LeanGenTests.VerifiedC.Native:olean, `@/generateNativeTests]

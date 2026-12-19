@@ -107,23 +107,23 @@ private def mixedLocals (C : Cde) : C.Stm .empty .f64 :=
   | .error _ => false
 
 section
-open AArch64Cde (backend)
+open VerifiedCCde (backend)
 
--- The native signature checks both the array element and the result against the kernel.
-example (kernel : AArch64Cde.ArrayArg 0 .u64 → backend.Stm .empty .u64) : Except String AArch64.Function := by
-  fail_if_success exact AArch64Cde.compileArray .i64 .u64 "squares" kernel
-  fail_if_success exact AArch64Cde.compileArray .u64 .i64 "squares" kernel
-  exact AArch64Cde.compileArray .u64 .u64 "squares" kernel
+-- The CdeTop signature preserves both the argument element and return types.
+example (p : CdeTop.Kernel [.array .u64] .u64) : Except String VerifiedCCde.Checked := by
+  fail_if_success exact VerifiedCCde.compileKernel (ps := [.array .i64]) "squares" p
+  fail_if_success exact VerifiedCCde.compileKernel (r := .i64) "squares" p
+  exact VerifiedCCde.compileKernel "squares" p
 
--- These conversions must stay ill-typed after specializing a kernel to the Kraken backend.
+-- These conversions must stay ill-typed after specializing a kernel to the C AST backend.
 example (_p : backend.Exp .empty .bool) (_x : backend.Exp .empty .u32)
     (_r : backend.Local .empty .u32) (_s : backend.Stm .empty .bool)
-    (_a : AArch64Cde.ArrayArg 0 .bool) : True := by
+    (_a : backend.Exp .empty (.array (.param 0) .bool)) : True := by
   fail_if_success have _ : backend.Exp .empty .u32 := _p
   fail_if_success have _ : backend.Local .empty .u32 := _x
   fail_if_success have _ : backend.Exp .empty .u32 := _r
   fail_if_success have _ : backend.Stm .empty .u32 := _s
-  fail_if_success have _ : AArch64Cde.ArrayArg 0 .u32 := _a
+  fail_if_success have _ : backend.Exp .empty (.array (.param 0) .u32) := _a
   fail_if_success have _ : backend.Exp (.local .u32 .empty) .u32 := _x
   fail_if_success have _ : backend.Local (.local .u32 .empty) .u32 := _r
   fail_if_success have _ : backend.Stm (.local .u32 .empty) .bool := _s
@@ -232,5 +232,29 @@ example : checked.while_ (σ := .empty) (checked.indexLt (checked.index 0) (chec
 
 example : Examples.Strymonas.Benchmarks.Kernel.decoding checked (n := 3) (m := 1) (fun _ => .ok #v[0, 0, 0]) (fun _ => .ok #v[2]) () =
     .ok (3, ()) := rfl
+
+example (x y : UInt32) :
+    (Semantics.backend.logAnd (σ := .empty) (Semantics.backend.u32 x) (Semantics.backend.u32 y)) () =
+      .ok (x &&& y) := rfl
+
+/-- Both a literal and a bound word must retain unsigned 32-bit arithmetic. -/
+private def wideProduct (C : CdeTop) : C.Proc [.base .u32] .u32 :=
+  C.argBase "flag" fun flag =>
+    let m := C.u32 0xffffffff
+    let chosen := C.cond (C.equal flag (C.u32 0)) m (C.u32 0xfffffffe)
+    C.procBody <| C.letL (C.mul (C.cast .u32 m) m) fun square =>
+      C.letL m fun factor => C.ret (C.add square (C.mul chosen factor))
+
+example : ((Semantics.runProc "wide_product" wideProduct).map (fun f => (f 0, f 1))) =
+    .ok (.ok 2, .ok 3) := by rfl'
+
+section
+open Examples.Mandelbrot
+#guard Spec.escape 0 0 24 == 24
+#guard Spec.escape (-2) 0 24 == 24
+#guard Spec.escape 1 0 24 == 3
+#guard Spec.escape 2 0 24 == 2
+#guard Spec.escape 3 0 24 == 1
+end
 
 end LeanGen.Tests

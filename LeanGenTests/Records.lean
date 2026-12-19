@@ -1,13 +1,13 @@
 import LeanGenTests.Fixtures.Memory.Correctness
-import LeanGenTests.NativeCall
+import LeanGen.VerifiedCCde.Compiler
 
-/-! Typed record paths, rejection of invalid initializers, and native layout checks. -/
+/-! Typed record paths, rejection of invalid initializers, and field updates. -/
 
 set_option autoImplicit false
 
 namespace LeanGenTests.Records
 
-open LeanGen LeanGen.Testing LeanGenTests.Fixtures.Memory
+open LeanGen LeanGenTests.Fixtures.Memory
 open scoped LeanGen.Cde
 
 example : Kernel.Point = Cde.Ty.record [("x", .u32), ("y", .u32)] := rfl
@@ -15,7 +15,6 @@ example : Kernel.Point.xField = .here := rfl
 example : Kernel.Point.yField = .there .here := rfl
 example : Cde.IsBase (.array 100 Kernel.Particle) := inferInstance
 example : Kernel.Particle.massField.index = 2 := rfl
-example : Kernel.Particle.massField.wordOffset = 4 := rfl
 
 /-- error: duplicate field 'x' -/
 #guard_msgs in
@@ -79,6 +78,12 @@ private def recordArray (C : Cde) (x y : C.Exp .empty .u32) : C.Stm .empty .u32 
 private def recordArrayProc : CdeTop.Kernel [.base .u32, .base .u32] .u32 := .of fun C =>
   C.argBase "x" fun x => C.argBase "y" fun y => C.procBody (recordArray C x y)
 
+-- The LP64 layout pads the byte tag before the 32-bit value and the tail after count.
+#guard match VerifiedCCde.compileKernel "record_array" recordArrayProc with
+  | .error _ => false
+  | .ok u => u.ast.composites.any fun c =>
+    c.size == 12 && c.members.map (·.offset) == #[0, 4, 8]
+
 private def arraySpec (x y : UInt32) : UInt32 := x + y * 513 + 3 + 8
 
 example (x y : UInt32) :
@@ -103,23 +108,5 @@ private def pointerField (C : Cde) : C.Stm .empty .u32 :=
   }
 
 example : Semantics.execute (pointerField Semantics.backend) = .ok 4 := rfl
-
-def check (dir : System.FilePath) (runner : NativeCall.Runner) (config : Configuration) : IO Nat := do
-  let particles ← NativeCall.compileProc dir runner "particle_moment"
-    (Kernel.particleMomentProc runner.compiler.top)
-  let particle : Differential (UInt32 × UInt32 × UInt32) Float32 (UInt32 × UInt32 × Float32) Float32 := {
-    spec := fun (x, y, mass) => Spec.particleMoment x y mass.toFloat32
-    adapter := ⟨fun (x, y, mass) => (x, y, mass.toFloat32), .ok⟩
-    invokeMany := particles.invokeMany }
-  let cases ← particle.run config #[(3, 4, 2), (0xffffffff, 0xfffffffe, 7), (0, 0xffffffff, 5),
-    (0xffffffff, 42, 0), (0xfffffffe, 0xfffffffd, 0xffffffff)]
-  let n ← checkReport "particle_moment" particles runner config particle cases
-  let entries ← NativeCall.compileProc dir runner "record_array" (recordArrayProc runner.compiler.top)
-  let arrayTest : Differential (UInt32 × UInt32) UInt32 (UInt32 × UInt32) UInt32 := {
-    spec := fun (x, y) => arraySpec x y
-    adapter := ⟨id, .ok⟩
-    invokeMany := entries.invokeMany }
-  let report ← arrayTest.run config #[(0, 0), (1, 2), (0xffffffff, 1), (0, 0xffffffff)]
-  return n + (← checkReport "record_array" entries runner config arrayTest report)
 
 end LeanGenTests.Records

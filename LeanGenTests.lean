@@ -1,4 +1,17 @@
 import LeanGenTests.Basic
+import LeanGenTests.Memory
+import LeanGenTests.Records
+import LeanGenTests.Storage
+import LeanGenTests.While
+import LeanGenTests.Fixtures.MixedScalars.Correctness
+import LeanGenTests.Procedures
 import LeanGenTests.Fixtures.SumOfSquares.Walkthrough
 import LeanGenTests.Strymonas
 import LeanGenTests.SDR
+import LeanGenTests.VerifiedC.Correctness
+import LeanGenTests.VerifiedC.Collections
+import LeanGenTests.VerifiedC.Module
+import LeanGenTests.VerifiedC.Control
+import LeanGenTests.VerifiedC.Mutation
+import LeanGenTests.VerifiedC.Lookup
+import LeanGenTests.VerifiedC.InPlace

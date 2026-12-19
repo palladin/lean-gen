@@ -95,7 +95,7 @@ theorem whileLoop_diverges_of_fixed_state (condition : Exp σ .bool) (body : Stm
   apply whileLoop.fixpoint_induct condition body (fun run => run s = .error .diverged)
   · apply admissible_apply (fun (_ : σ) (x : Except Fault (Unit × σ)) => x = .error .diverged) s
     exact admissible_flatOrder _ rfl
-  · intro run ih
+  · intro run _ ih
     simpa only [hcond, hbody] using ih
 
 end
@@ -146,7 +146,7 @@ theorem whileLoop_trace {test : Exp σ .bool} {body : Stm σ .unit} {s : σ} {re
     intro state
     apply admissible_flatOrder
     exact fun h => (h rfl).elim
-  · intro run ih state
+  · intro run _ ih state
     cases guard : test state with
     | error e => simp only [guard]; exact fun _ => .testFault guard
     | ok b => cases b with

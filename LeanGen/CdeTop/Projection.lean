@@ -1,3 +1,4 @@
+import LeanGen.CdeTop.Writable
 import LeanGen.CdeTop.Link
 import LeanGen.CdeTop.KernelModule
 
@@ -169,22 +170,6 @@ theorem lower_mutArrayBody {k r : Cde.Scalar} (p : MutArrayKernel k r)
   exact d.interpret (procedureProjection_laws C vars @link)
     (Operations.Relation.Assumptions.bind (R := R) ⟨id, id⟩ (fun _ => rfl)) scope
 
-/-- Project a statement with two already bound operands. This covers a scalar
-input and the place for a writable array, including a scalar lifted into the
-array's region. -/
-theorem lower_binary {σ : Cde.Region} {a b t : Cde.Ty}
-    (body : (A : Operations) → A.Exp σ a → A.Exp σ b → A.Stm σ t)
-    (derived : ∀ (A B : Operations) (R : Operations.Relation A B)
-      (x : A.Exp σ a) (y : B.Exp σ a) (p : A.Exp σ b) (q : B.Exp σ b),
-      Operations.Derives ((R.bind x y).bind p q) (.stm σ t) (body A x p) (body B y q))
-    (C : CdeTop) (vars : Variables C.toCde) (link : Bind C) (scope : Scope)
-    (x : Recorded (C.Exp σ a)) (y : C.Exp σ a) (p : Recorded (C.Exp σ b)) (q : C.Exp σ b)
-    (hx : ∀ s, x.lower s = y) (hp : ∀ s, p.lower s = q) :
-    (body (top C vars @link).toOperations x p).lower scope = body C.toOperations y q := by
-  let R := procedureProjection C vars @link
-  exact (derived _ _ R x y p q).interpret (procedureProjection_laws C vars @link)
-    ((Operations.Relation.Assumptions.bind (R := R) ⟨id, id⟩ hx).bind hp) scope
-
 /-- Projection also commutes with a body that calls any of the earlier definitions. -/
 theorem lower_open {scope : List Prototype} {ps : List Param} {r : Cde.Scalar} (p : OpenKernel scope ps r)
     {C : CdeTop} {vars : Variables C.toCde} {link : Bind C}
@@ -194,4 +179,34 @@ theorem lower_open {scope : List Prototype} {ps : List Param} {r : Cde.Scalar} (
   let R := procedureProjection C vars @link
   have d := p.construction _ _ R @symbols (fun {_} i => (symbols i).value) (fun _ => rfl)
   exact d.preserves (procedureProjection_laws C vars @link) atScope
+private theorem writes_lower {C : CdeTop} {vars : Variables C.toCde} {link : Bind C}
+    {R : Operations.Relation (top C vars @link) C} {ps : List Param} {k r : Cde.Scalar}
+    {a : Recorded (C.Proc ps r (some k))} {b : C.Proc ps r (some k)}
+    (d : Operations.Writes R ps a b) :
+    R.Assumptions (procedureProjection C vars @link) → Projects a b := by
+  induction d with
+  | scalar hint _ ih =>
+    intro h s
+    apply congrArg (C.argBase hint)
+    funext x
+    exact ih (h.bind (fun _ => rfl)) s.next
+  | array hint _ ih =>
+    intro h s
+    apply congrArg (fun f => C.argArray .read hint @f)
+    funext n x
+    exact ih n (h.bind (fun _ => rfl)) ⟨s.level+1,s.arrays+1⟩
+  | output hint body =>
+    intro h s
+    apply congrArg (fun f => C.argArray .write hint @f)
+    funext n x
+    exact (body n x.home x.path).interpret (procedureProjection_laws C vars @link)
+      (h.bind (fun _ => rfl)) ⟨s.level+1,s.arrays+1⟩
+
+/-- Recording a writable procedure for validation leaves its interpretation unchanged. -/
+theorem lower_writable {ps : List Param} {k r : Cde.Scalar}
+    {p : (C : CdeTop) → C.Proc ps r (some k)} (built : BuiltWritable p)
+    (C : CdeTop) (vars : Variables C.toCde) (link : Bind C) (scope : Scope) :
+    (p (top C vars @link)).lower scope = p C :=
+  writes_lower (built _ _ (procedureProjection C vars @link)) ⟨id,id⟩ scope
+
 end LeanGen.CdeTop.Link

@@ -964,7 +964,7 @@
     "Cde": "Cde",
     "Cde_ex": "Cde",
     "Cde_top": "CdeTop",
-    "C_cde": ["AArch64Cde", "X64Cde"],
+    "C_cde": ["VerifiedCCde"],
     "Pk_cde": "PkCde"
   },
   "lean_type_map": {

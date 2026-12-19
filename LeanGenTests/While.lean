@@ -1,13 +1,12 @@
-import LeanGen.Kraken.ExecutePreservation
-import LeanGen.Kraken.KernelPreservation
-import LeanGenTests.NativeCall
+import LeanGen.VerifiedCCde.KernelCorrectness
 import Std.Tactic.BVDecide
 
 set_option autoImplicit false
 
 namespace LeanGenTests.While
 
-open LeanGen LeanGen.Testing Lean.Order
+open LeanGen Lean.Order
+open LeanGen.VerifiedCCde (compileKernel compileModule top)
 
 private abbrev State := UInt8 × Unit
 private def byteGuard : Semantics.Exp State .bool := fun s => .ok (decide (0 < s.1))
@@ -25,7 +24,7 @@ private theorem stays_in_loop : ∀ s : State, odd s.1 → Semantics.whileLoop b
       odd s.1 → r = .error .diverged)
     intro s
     exact admissible_flatOrder _ (fun _ => rfl)
-  · intro run ih s hs
+  · intro run _ ih s hs
     simp only [byteGuard, step, decide_eq_true (positive_of_odd _ hs)]
     exact ih _ (add_two_odd _ hs)
 
@@ -46,7 +45,7 @@ private theorem odd_diverges :
   rfl
 
 -- A failed check must reach abort. If it passes, the odd counter can step
--- forever. Both observations are about the same compiled instructions.
+-- forever. Both observations are about the same compiled C body.
 private def checkedCycle : CdeTop.Kernel [.base .u8] .u32 := .of fun C =>
   C.argBase "x" fun x =>
     C.procBody (kernel C (C.check (C.equal x (C.lit 0)) (C.lit 1)))
@@ -66,39 +65,29 @@ private theorem checkedCycle_source : Semantics.evalKernel checkedCycle =
     rw [eq]
     rfl
 
-private theorem checkedCycle_agrees : ∃ fs, AArch64Cde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
-    AArch64.Preservation.Agrees (ps := [.base .u8]) (k := .u32) "checked_cycle" fs
-      (fun x => .error (if x = 0 then .diverged else .outOfBounds)) := by
-  have success : (AArch64Cde.compileKernel "checked_cycle" checkedCycle).isOk := by rfl'
-  cases h : AArch64Cde.compileKernel "checked_cycle" checkedCycle with
+-- A failed check aborts. Passing the check enters the divergent odd cycle.
+set_option maxHeartbeats 3200000 in
+example : ∃ (u : VerifiedCCde.Checked) (c : VerifiedCCde.Context),
+    compileKernel "checked_cycle" checkedCycle = .ok u ∧
+    VerifiedCCde.Preservation.entry "checked_cycle" (VerifiedCCde.scalar .u32) c ∈ u.ast.functions ∧
+    ∀ (x : UInt8) (E : VerifiedCC.C.EnvSpec) (f : VerifiedCCde.Preservation.Store),
+      f.act.body = VerifiedCCde.Preservation.functionBody c →
+      VerifiedCCde.Preservation.Inputs f 0 [.scalar .u8 x] → VerifiedCCde.Ready u ⟨u.source,E⟩ f →
+      VerifiedCCde.Preservation.BodyRuns ⟨u.source,E⟩ (VerifiedCCde.Preservation.functionBody c) f
+        (.error (if x = 0 then .diverged else .outOfBounds)) .u32 id
+        (fun _ g => VerifiedCCde.Preservation.Inputs g 0 [.scalar .u8 x]) := by
+  have success : (compileKernel "checked_cycle" checkedCycle).isOk := by decide +kernel
+  cases h : compileKernel "checked_cycle" checkedCycle with
   | error msg => rw [h] at success; contradiction
-  | ok fs =>
-    rw [← checkedCycle_source]
-    exact ⟨fs, rfl, AArch64.compileKernel_correct checkedCycle h⟩
-
--- The same source proof also controls the concrete runner for every fuel
--- budget. A finite failed check is distinguishable from an infinite loop.
-open AArch64 in
-example : ∃ fs, AArch64Cde.compileKernel "checked_cycle" checkedCycle = .ok fs ∧
-    ∃ bytes, ∀ (x : UInt8) (d : MachineData) (rest : DataMem),
-      let args := Preservation.actuals [.base .u8] x
-      Preservation.Passed d.regs 0 args →
-      Runner.Ready bytes (Preservation.caller d.regs rest 0 args) d →
-      if x = 0 then ∀ fuel, fs.execute "checked_cycle" d fuel = .error "out of fuel"
-      else Finishes (fs.execute "checked_cycle" d) (.error "aborted") := by
-  obtain ⟨fs, compiled, _⟩ := checkedCycle_agrees
-  obtain ⟨bytes, _, _, proof⟩ := compileKernel_execute_correct checkedCycle compiled
-  refine ⟨fs, compiled, bytes, ?_⟩
-  intro x d rest args passed stack
-  have obs := proof x d rest passed stack
-  simp only [checkedCycle_source] at obs
-  by_cases hx : x = 0
-  · rw [ite_eq_left hx]
-    rw [ite_eq_left hx] at obs
-    exact obs
-  · rw [ite_eq_right hx]
-    rw [ite_eq_right hx] at obs
-    exact obs
+  | ok u =>
+    obtain ⟨c,tree,run⟩ := VerifiedCCde.compileKernel_correct h
+    refine ⟨u,c,rfl,?_,?_⟩
+    · rw [tree]
+      exact Array.mem_push.mpr (.inr rfl)
+    intro x E f body args pre
+    have result := run x E f body args pre
+    rw [checkedCycle_source] at result
+    exact result
 
 private def loopProc (C : CdeTop) : C.Proc [.base .u8] .u32 :=
   C.argBase "x" fun x => C.procBody (kernel C x)
@@ -149,14 +138,10 @@ private def ordered (C : CdeTop) (comparison : Bool) : C.Module (CdeTop.Ref C [.
 example (comparison : Bool) : ((Semantics.runModule (fun C => ordered C comparison)).map (·.symbol 1)) =
     .ok (.error .outOfBounds) := by cases comparison <;> rfl'
 
--- One fuel budget covers all calls. Both comparisons and arithmetic evaluate left to right.
-#guard [false, true].all fun comparison => (do
-  let p ← AArch64Cde.compileModule (ordered AArch64Cde.top comparison)
-  p.execute "order_probe" (AArch64.machine { X0 := 1 }) 128) matches .error "aborted"
-
-#guard (do
-  let p ← AArch64Cde.compileModule (caller AArch64Cde.top)
-  p.execute "ignore_cycle_result" (AArch64.machine { X0 := 1 }) 128) matches .error "out of fuel"
+#guard [false, true].all fun flag =>
+  (compileModule (ordered top flag)).isOk && (compileModule (checkedStore top flag)).isOk &&
+    (compileModule (countedCaller top flag)).isOk
+#guard (compileModule (caller top)).isOk
 
 /-- The guard rereads a mutable counter. Skipped operands and branches would fault. -/
 private def guardedCalls (C : CdeTop) : C.Module (CdeTop.Ref C [.base .u32] .u32) := do
@@ -173,18 +158,8 @@ private def guardedCalls (C : CdeTop) : C.Module (CdeTop.Ref C [.base .u32] .u32
       let done_ := C.or (C.equal count count) (C.equal failed (C.u32 0))
       C.seq (C.while_ condition step) (C.ret (C.cond done_ count failed))
 
-/-- The semantic proof supplies the divergent input. Bound the executable observation
-with a child process and reap it even when the regression fails. -/
-private def checkCycle {α : Type} (compiled : NativeCall.Compiled α UInt32)
-    (even : Array α) (oddInput : α) (evenResult : UInt32) : IO Nat := do
-  unless (← compiled.invokeMany even) == Array.replicate even.size evenResult do
-    throw (IO.userError s!"Incorrect terminating byte cycle: {compiled.executable}")
-  let request := compiled.executable.withFileName "odd-cycle.txt"
-  IO.FS.writeFile request (compiled.encodeRequest #[oddInput])
-  if let some rc ← exitWithin compiled.executable request 400 then
-    throw (IO.userError s!"Divergent byte cycle exited with {rc}: {compiled.executable}")
-  IO.FS.removeFile request
-  return even.size + 1
+#guard (compileModule (guardedCalls top)).isOk
+#guard ((Semantics.runModule guardedCalls).toOption.bind fun f => (f.symbol 5).toOption) == some 3
 
 -- The guard observes the accumulated value. At 1, 4, 7 the sum reaches 12
 -- and stops before the next in-range index, 10.
@@ -208,47 +183,7 @@ private def retry : CdeTop.Kernel [.base .i32] .i32 := .of fun C =>
 #guard Semantics.evalKernel retry 2 matches .ok 2
 #guard Semantics.evalKernel retry 4 matches .ok 99
 
-private def checkControl (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
-  let loop ← NativeCall.compileProc dir runner "stepped" (stepped runner.compiler.top)
-  let inputs := #[(1, 12, 3), (-4, 3, 2), (7, 7, 1), (Int32.maxValue - 1, Int32.maxValue, 3)]
-  unless (← loop.invokeMany inputs) == #[12, -4, 0, Int32.maxValue - 1] do
-    throw <| IO.userError "Incorrect guarded, signed loop"
-  checkRejected loop "zero-step" (0, 3, 0)
-  checkRejected loop "negative-step" (0, 3, -1)
-  let again ← NativeCall.compileProc dir runner "retry" (retry runner.compiler.top)
-  unless (← again.invokeMany #[0, 1, 2, 3, 4]) == #[0, 1, 2, 99, 99] do
-    throw <| IO.userError "Incorrect continuation or retry"
-  return inputs.size + 2 + 5
-
-def check (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
-  -- A timeout and a bounds failure are distinct observations of the same code.
-  let cycle ← IO.ofExcept (X64Cde.compileKernel "checked_cycle" checkedCycle)
-  for (x, expected) in [(0, X64.Outcome.outOfFuel), (1, .aborted)] do
-    let result ← X64.execute cycle { entry := "checked_cycle", args := #[x], fuel := 256 }
-    unless result == expected do
-      throw <| IO.userError s!"Kraken x86-64 checked_cycle({x}) returned {repr result}"
-  let direct ← NativeCall.compileProc dir runner "byte_cycle" (loopProc runner.compiler.top)
-  let indirect ← NativeCall.compileModule dir runner (caller runner.compiler.top)
-  let scalar c := checkCycle c #[0, 2, 254] 1
-  let mut count := (← scalar direct 7) + (← scalar indirect 17) + (← checkControl dir runner)
-  for comparison in [false, true] do
-    let target ← NativeCall.compileModule dir runner (ordered runner.compiler.top comparison)
-    unless (← target.invokeMany #[0]) == #[10] do throw (IO.userError "Incorrect ordered call result")
-    checkRejected target "left-fault-before-right-loop" 1
-    count := count + 2
-  let guarded ← NativeCall.compileModule dir runner (guardedCalls runner.compiler.top)
-  let inputs := #[0, 1, 2, 3, 10, 0xffffffff]
-  unless (← guarded.invokeMany inputs) == inputs.map (min · 3) do
-    throw (IO.userError "Incorrect condition evaluation in guarded_calls")
-  count := count + inputs.size
-  for element in [false, true] do
-    let store ← NativeCall.compileModule dir runner (checkedStore runner.compiler.top element)
-    unless (← store.invokeMany #[0]) == #[7] do throw (IO.userError "Incorrect value in checked store")
-    checkRejected store "store-destination-before-value" 1
-    count := count + 2
-  for useFin in [false, true] do
-    let compiled ← NativeCall.compileModule dir runner (countedCaller runner.compiler.top useFin)
-    count := count + (← checkCycle compiled #[#[], #[2], #[0, 254]] #[1] 17)
-  return count
+#guard (compileKernel "stepped" stepped).isOk
+#guard (compileKernel "retry" retry).isOk
 
 end LeanGenTests.While

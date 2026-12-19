@@ -1,3 +1,4 @@
+import LeanGen.CdeTop.Writable
 import LeanGen.Cde.Relation
 import LeanGen.CdeTop.Link
 import LeanGen.CdeTop.KernelModule
@@ -177,5 +178,31 @@ theorem open_same_description {scope : List Prototype} {ps : List Param} {r : Cd
   let R := (procedureDescriptions va vb @ia @ib).operations
   have d := p.construction _ _ R @a @b (fun i => same i)
   exact d.preserves (procedureDescriptions_laws va vb @ia @ib).operations s
+
+private theorem writes_describe {A B : CdeTop}
+    {va : Variables A.toCde} {vb : Variables B.toCde} {ia : Bind A} {ib : Bind B}
+    {R : Operations.Relation (top A va @ia) (top B vb @ib)} {ps : List Param} {k r : Cde.Scalar}
+    {a : Recorded (A.Proc ps r (some k))} {b : Recorded (B.Proc ps r (some k))}
+    (d : Operations.Writes R ps a b) :
+    R.Assumptions (procedureDescriptions va vb @ia @ib).operations → SameDescription a b := by
+  induction d with
+  | scalar _ _ ih =>
+    intro h s
+    exact app_eq rfl (ih (h.bind (fun _ => rfl)) s.next)
+  | array _ _ ih =>
+    intro h s
+    exact app_eq rfl (ih (.param s.arrays) (h.bind (fun _ => rfl)) ⟨s.level+1,s.arrays+1⟩)
+  | output _ body =>
+    intro h s
+    apply app_eq rfl
+    exact (body (.param s.arrays) _ .here).interpret
+      (procedureDescriptions_laws va vb @ia @ib).operations
+      (h.bind (fun _ => rfl)) ⟨s.level+1,s.arrays+1⟩
+
+theorem writable_same_description {ps : List Param} {k r : Cde.Scalar}
+    {p : (C : CdeTop) → C.Proc ps r (some k)} (built : BuiltWritable p) {A B : CdeTop}
+    (va : Variables A.toCde) (vb : Variables B.toCde) (ia : Bind A) (ib : Bind B) :
+    (p (top A va @ia)).describe = (p (top B vb @ib)).describe :=
+  funext (writes_describe (built _ _ (procedureDescriptions va vb @ia @ib).operations) ⟨id,id⟩)
 
 end LeanGen.CdeTop.Link

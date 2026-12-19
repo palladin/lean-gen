@@ -11,9 +11,8 @@ the sample to Float32, multiplies by its gain, converts the result to UInt8,
 and adds that byte to a UInt64 accumulator.
 
 Conversion to UInt8 truncates toward zero and clamps to the byte range.
-NaN maps to zero. Both backends pass raw bits to Lean's numeric helpers.
-The native tests in LeanGenTests/Scalars.lean exercise that calling convention,
-including unequal lengths, infinities and NaN.
+NaN maps to zero. The generated C passes floating-point values to the Lean
+runtime helpers as raw bits.
 -/
 
 set_option autoImplicit false

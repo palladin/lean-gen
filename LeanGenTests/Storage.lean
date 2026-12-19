@@ -1,6 +1,5 @@
-import LeanGenTests.NativeCall
 import LeanGen.Cde.C32
-import LeanGen.CdeTop.Kernel
+import LeanGen.VerifiedCCde.Compiler
 import LeanGen.Semantics.StaticArray
 import LeanGen.Semantics.Proc
 
@@ -80,30 +79,8 @@ private def samples : CdeTop.Kernel [.base .f32, .base .f32] .f32 := .of fun C =
 
 #guard Semantics.evalKernel samples (3,4) matches .ok 25
 
-open LeanGen.Testing in
-/-- Use every valid index for each table, including an odd-sized table and
-noncanonical NaNs. Read the first invalid index in a separate process. -/
-def check (dir : System.FilePath) (runner : NativeCall.Runner) : IO Nat := do
-  let C := runner.compiler.top
-  let tables : Array (Array Float32) := #[#[], #[3], #[0, -0.0, 0.25, -2, Float32.ofBits 0x7fc00042],
-    Array.ofFn fun i : Fin 16 => i.val.toUInt32.toFloat32]
-  let mut count := 0
-  for (table, i) in tables.zipIdx do
-    let compiled ← NativeCall.compileProc dir runner s!"table_{i}" (lookup table C)
-    if !table.isEmpty then
-      let actual ← compiled.invokeMany (Array.range table.size |>.map Nat.toUInt8)
-      unless actual.map Float32.toBits == table.map Float32.toBits do
-        throw <| IO.userError s!"Static lookup failed for table {i}"
-    checkRejected compiled "past-end" table.size.toUInt8
-    count := count + table.size + 1
-  let temporary ← NativeCall.compileProc dir runner "scratch" (scratch C)
-  let inputs : Array UInt32 := #[41, 0, 0xffffffff, 7, 0]
-  unless (← temporary.invokeMany inputs) == inputs do
-    throw <| IO.userError "Scratch storage retained a value between calls"
-  let buffer ← NativeCall.compileProc dir runner "complex_buffer" (samples C)
-  let pairs : Array (Float32 × Float32) := #[(3,4), (-1,2), (0,0)]
-  unless (← buffer.invokeMany pairs) == pairs.map (fun (x,y) => x * x + y * y) do
-    throw <| IO.userError "Complex scratch array failed"
-  return count + inputs.size + pairs.size
+#guard (VerifiedCCde.compileKernel "scratch" scratch).isOk
+#guard (VerifiedCCde.compileKernel "complex_buffer" samples).isOk
+#guard (VerifiedCCde.compileKernel "lookup" (lookup #[1, 2, 3])).isOk
 
 end LeanGenTests.Storage

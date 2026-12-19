@@ -1,3 +1,4 @@
+import LeanGen.Semantics.Proc
 import LeanGen.Examples.Strymonas
 
 /-!
@@ -9,7 +10,7 @@ In LeanGen/Examples/Strymonas/Benchmarks, `Kernel.lean` implements them in Cde.
 the kernels evaluate to the specified results.
 
 The input profiles and the two omitted megamorphic workloads are listed in
-docs/strymonas-v2-examples.json. The native tests in LeanGenTests/Differential.lean
+docs/strymonas-v2-examples.json. The native tests in LeanGenTests/VerifiedC.lean
 use reduced sizes and cover unequal lengths and take limits inside a row.
 
 Upstream benchmark code and paper
@@ -85,5 +86,9 @@ example : apples [41, 41, 41, 41, 42, 42, 42, 43, 43, 41] =
 example : apples ([] : List Nat) = [] := rfl
 example : apples [41] = [(41, 1)] := rfl
 end
+
+-- Exercise the procedure binders too. Each array has a different runtime dimension.
+#guard ((LeanGen.Semantics.runProc "rle_decode" RunLengthEncoding.Kernel.decodeProc).toOption.bind fun f =>
+  (f #[2, 0] #[9, 9, 9, 9, 9]).toOption) == some (4, #[0, 0, 1, 1, 9])
 
 end LeanGenTests.Strymonas

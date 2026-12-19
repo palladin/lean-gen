@@ -76,12 +76,6 @@ instance (C : CdeTop) : CdeTop.CheckExport C (Exports C) where
   check scope e := CdeTop.CheckExport.check (C := C) scope
     (e.square, e.squarePlusOne, e.sumOfSquares, e.retarget)
 
-/-- The arithmetic procedure pair used by the linked loop and the Kraken proof. -/
-def squareProcedures (C : CdeTop) : C.Module (Unary C × Unary C) := do
-  let square ← Kernel.square.define "square" C
-  let plus ← C.define "square_plus_one" (Kernel.squarePlusOne C square)
-  return (square, plus)
-
 def squareDecl : CdeTop.Prototype := ⟨"square", [.base .u64], .u64⟩
 def plusDecl : CdeTop.Prototype := ⟨"square_plus_one", [.base .u64], .u64⟩
 def sumDecl : CdeTop.Prototype := ⟨"sum_of_squares", [.array .u64], .u64⟩

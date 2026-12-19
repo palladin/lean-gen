@@ -5,8 +5,16 @@ https://github.com/leanprover-community/plausible
 Plausible is distributed under Apache-2.0; its license is supplied with the
 fetched dependency. No Plausible implementation source is vendored here.
 
-Kraken supplies the AArch64 and x86-64 instruction models, semantics, tactics
-and assembly printers. The x86-64 proof follows Kraken’s SysVInc example.
+The verified C compiler and its C frontend, assembler and floating-point
+dependencies are distributed under Apache-2.0. Their licenses and notices
+are supplied with the fetched dependencies.
+https://github.com/kim-em/lean-verified-c-compiler
+https://github.com/kim-em/lean-c-frontend
+https://github.com/kim-em/lean-verified-asm
+https://github.com/kim-em/lean-hardware-float
+
+The verified compiler uses Kraken for the x86-64 machine model.
+https://github.com/kim-em/kraken
 https://github.com/AeneasVerif/kraken
 
 MIT License
