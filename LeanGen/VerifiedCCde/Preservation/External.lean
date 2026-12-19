@@ -84,16 +84,17 @@ private theorem ofWord_only {v : UInt64} {m' : Mem} {result : Val} (lp : LP64 w)
 def MayReturn (w : World) (name : String) : Prop :=
   ¬ ∃ d ∈ w.program.funDecls ⟨none, name⟩, d.2.noreturn = true
 
-/-- Returning a single integer word through the helper call's pending hole.
-The runtime does not perform memory operations or call back into the program. -/
-theorem word_response {fp : Footprint} {v : UInt64} {Q : Config → Prop}
-    (lp : LP64 w) (select : response name args = some (.extRet (some (abi v)) []))
+/-- A permitted word reply determines the next C state. This rule also applies
+to client imports whose reply depends on the preceding interactions. -/
+theorem word_step {fp : Footprint} {v : UInt64} (lp : LP64 w)
     (allow : Allowed w a m log name args (.extRet (some (abi v)) []))
-    (returns : MayReturn w name)
-    (post : Q (.expr (.val (.int v.toNat) fp.settleCall) c k a stk m,
-      log ++ [.extRet (some (abi v)) []])) :
-    Reaches w Q (waiting name args word (.hole fp) c k a stk m, log) := by
-  refine respond select trivial (.extRet allow .nil (ofWord lp) .here) ?_ post
+    (returns : MayReturn w name) :
+    let before := waiting name args word (.hole fp) c k a stk m
+    let after := State.expr (.val (.int v.toNat) fp.settleCall) c k a stk m
+    let move := Step w.program w.environment log before (some (.extRet (some (abi v)) []))
+    move after ∧ ∀ s, move s → s = after := by
+  dsimp only
+  refine ⟨.extRet allow .nil (ofWord lp) .here, ?_⟩
   intro s hs
   unfold waiting at hs
   cases hs with
@@ -117,5 +118,17 @@ theorem word_response {fp : Footprint} {v : UInt64} {Q : Config → Prop}
     cases ops
     exact False.elim (fail ⟨_, .nil⟩)
   | asmBad bad => simp [AsmViolation] at bad
+
+/-- Returning a single integer word through the helper call's pending hole.
+The runtime does not perform memory operations or call back into the program. -/
+theorem word_response {fp : Footprint} {v : UInt64} {Q : Config → Prop}
+    (lp : LP64 w) (select : response name args = some (.extRet (some (abi v)) []))
+    (allow : Allowed w a m log name args (.extRet (some (abi v)) []))
+    (returns : MayReturn w name)
+    (post : Q (.expr (.val (.int v.toNat) fp.settleCall) c k a stk m,
+      log ++ [.extRet (some (abi v)) []])) :
+    Reaches w Q (waiting name args word (.hole fp) c k a stk m, log) := by
+  obtain ⟨move, unique⟩ := word_step (c := c) (k := k) (stk := stk) (fp := fp) lp allow returns
+  exact respond select trivial move unique post
 
 end LeanGen.VerifiedCCde.Preservation

@@ -1,6 +1,6 @@
 import LeanGenTests.Effects.Operations
 
-/-! Draw two words, print each immediately and add them without overflow. -/
+/-! Specifications for kernels using random input and console output. -/
 
 set_option autoImplicit false
 
@@ -17,6 +17,11 @@ def drawAndSum {m : Type → Type} [Monad m] (ctx : Ctx m) : m UInt64 := do
   let y ← ctx.random.nextUInt32
   ctx.out.printInt y
   return x.toUInt64 + y.toUInt64
+
+/-- The guard sees the entire first word. The console and subsequent
+draws use UInt32. An exhausted input source supplies zero. -/
+def printUntilZero (first : UInt64) (draws : List UInt32) : UInt64 × List UInt32 :=
+  (0, if first == 0 then [] else first.toUInt32 :: draws.takeWhile (· != 0))
 
 def liveCtx : Ctx IO where
   out := ⟨IO.println⟩

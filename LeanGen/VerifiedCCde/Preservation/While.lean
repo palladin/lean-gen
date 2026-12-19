@@ -56,7 +56,7 @@ theorem Command.whileDirect
 
 /-- Leaving the guard block with a break unwinds the entire sequence without
 executing the loop body. The released identifiers come from the C continuation. -/
-private theorem break_guard {k : Cont} {stk : List Frame} {bs : List Nat} {rest : List Stmt}
+theorem break_guard {k : Cont} {stk : List Frame} {bs : List Nat} {rest : List Stmt}
     {f : Store} {Q : Config → Prop} (h : Q ((f.release bs).atStmt .null k stk)) :
     Reaches w Q (f.atStmt .break (.seq rest (.endBlock bs (.loopWhile p code k))) stk) := by
   apply Reaches.of_exec

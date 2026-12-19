@@ -1,5 +1,5 @@
-import LeanGenTests.Effects.Correctness
-import LeanGen.VerifiedCCde.Compiler
+import LeanGenTests.Effects.Control
+import LeanGenTests.Effects.While
 
 /-! Observe the sum and both print events from compiled code. -/
 

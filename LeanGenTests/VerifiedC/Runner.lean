@@ -1,5 +1,5 @@
 import LeanGen.VerifiedCCde.Examples
-import LeanGenTests.Effects.Kernel
+import LeanGenTests.Effects.External
 import LeanGenTests.Fixtures.Memory.Kernel
 import LeanGenTests.Fixtures.Procedures.Kernel
 
@@ -55,6 +55,27 @@ private def lowBytes (n p : Expr) : Build Unit :=
     let cell ← ofExcept (deref (← element p i))
     emit (assign cell (cast cell.ty (arith .bitAnd (read cell) (literal 255))))
 
+-- The test host is compiled separately from the kernel. A draw consumes one
+-- input word and emits a marker outside the UInt32 range. Both operations
+-- use the same UInt32 conversion as Effects.External.handler.
+private def service (op : LeanGenTests.Effects.External.Op) : Function :=
+  ⟨LeanGenTests.Effects.External.sig.name op, .u64, do
+    let x ← parameter word
+    let y ← parameter word
+    let z ← parameter word
+    ensure (cmp .eq y (literal 0))
+    ensure (cmp .eq z (literal 0))
+    let asUInt32 := fun x => cast word (cast (scalar .u32) x)
+    match op with
+    | .draw =>
+      ensure (cmp .eq x (literal 0))
+      let reply ← getWord
+      putWord (literal LeanGenTests.Effects.External.drawMarker.toNat)
+      emit (.ret (some (asUInt32 reply)))
+    | .print =>
+      putWord (asUInt32 x)
+      emit (.ret (some (literal 0)))⟩
+
 private def runEffects : Build Unit := do
   let t := scalar .u32
   let seed := cast t (← getWord)
@@ -67,6 +88,10 @@ private def runEffects : Build Unit := do
   invoke "draw_and_sum" #[seed, literal 2, p]
   putWord (read first)
   putWord (read second)
+  requireFunction "draw_print_sum" (FunType.mk word [] false true)
+  invoke "draw_print_sum" #[]
+  requireFunction "print_until_zero" (FunType.mk word [word] false true)
+  invoke "print_until_zero" #[← getWord]
 
 private def runCase : Build Unit := do
   let (n, xs) ← getArray
@@ -94,8 +119,8 @@ def testProgram : Except String Checked := do
     (top.argBase "x" fun x => top.argBase "y" fun y =>
       top.procBody (Fixtures.Memory.Kernel.pointNorm top x y))
   let squares ← procedure "square_in_place" (Fixtures.Memory.Kernel.squareInPlace.proc top)
-  let effects ← procedure "draw_and_sum" (Effects.Kernel.proc top)
-  let p ← translate ((← benchmarkFunctions) ++ #[point, squares, effects])
+  let effects ← procedure "draw_and_sum" (LeanGenTests.Effects.Kernel.proc top)
+  let p ← translate ((← benchmarkFunctions) ++ #[point, squares, effects, service .draw, service .print])
   check (← addEntry p "main" flag entry)
 
 end LeanGenTests.VerifiedC

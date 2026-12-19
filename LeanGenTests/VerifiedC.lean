@@ -42,6 +42,31 @@ def boundaryInputs : Array (List Int32) := #[
 
 abbrev Input := List Int32 × List Int32 × UInt32
 
+-- Supply independent words through the process pipe. The ordinary specification
+-- determines the expected interleaving and returned sum.
+private def externalResult (first second : UInt32) : Array UInt64 :=
+  let (sum, _, log) := (Effects.Spec.drawAndSum (Effects.External.replay second)).run (first, #[])
+  log.push sum
+
+-- Sign extension exercises the full first argument, including bits the
+-- UInt32 console must discard. Later words are replies to draw requests.
+private def loopInput (xs : List Int32) : UInt64 × List UInt32 :=
+  ((xs.headD 0).toInt64.toUInt64, xs.drop 1 |>.take 7 |>.map Int32.toUInt32)
+
+-- Send only replies the kernel will read, so the next case stays aligned.
+private def loopWords (xs : List Int32) : Array UInt64 := Id.run do
+  let (first, draws) := loopInput xs
+  if first == 0 then return #[0]
+  let replies := draws.takeWhile (· != 0) |>.toArray |>.map UInt32.toUInt64
+  -- Upper bits on the wire must disappear when draw returns its UInt32 zero.
+  return #[first] ++ replies ++ #[0x100000000]
+
+private def loopResult (xs : List Int32) : Array UInt64 :=
+  let (first, draws) := loopInput xs
+  let (result, printed) := Effects.Spec.printUntilZero first draws
+  let log := printed.flatMap fun x => [x.toUInt64, Effects.External.drawMarker]
+  log.toArray.push result
+
 private def expected (input : Input) : Array UInt64 := Id.run do
   let (xs, ys, seed) := input
   let mut out := #[Benchmarks.Spec.sumOfSquares xs, Benchmarks.Spec.sum xs,
@@ -53,7 +78,8 @@ private def expected (input : Input) : Array UInt64 := Id.run do
   let bytes := squares.toList.map UInt32.toUInt8
   out := out.push (Benchmarks.Spec.decoding bytes (ys.map fun x => x.toUInt32.toUInt8)).toUInt64
   let (sum, printed) := Effects.Spec.runSeeded seed
-  return out.push sum ++ printed.map UInt32.toUInt64
+  return out.push sum ++ printed.map UInt32.toUInt64 ++ externalResult seed (xs.headD 0).toUInt32 ++
+    loopResult xs
 
 -- Use a printable, fixed-width encoding across process pipes, including zero and sign bits.
 private def encode (xs : Array Input) : IO String := do
@@ -63,7 +89,8 @@ private def encode (xs : Array Input) : IO String := do
       unless input.length ≤ capacity do throw (IO.userError "Test input exceeds runner capacity")
       words := words.push input.length.toUInt64
       for x in input do words := words.push x.toUInt32.toUInt64
-    words := words.push seed.toUInt64
+    words := words.push seed.toUInt64 ++ #[seed.toUInt64, (left.headD 0).toUInt32.toUInt64]
+    words := words ++ loopWords left
   let mut data := ByteArray.emptyWithCapacity (16 * words.size)
   for v in words do
     for i in [0:16] do
@@ -76,8 +103,10 @@ private def decode (xs : Array Input) (s : String) : IO (Array (Array UInt64)) :
   let mut results := #[]
   for (left, _) in xs do
     let mut row := #[]
-    -- The effect kernel returns a sum followed by two ordered print events.
-    for _ in [0:3 + wordPairs.size + 3 + left.length + 3] do
+    -- The buffered example contributes three words. The external one contributes
+    -- four events followed by the sum. The loop prints and draws once per entry.
+    let loopOutput := 2 * ((loopWords left).size - 1) + 1
+    for _ in [0:3 + wordPairs.size + 3 + left.length + 3 + 5 + loopOutput] do
       let mut v : UInt64 := 0
       for i in [0:16] do
         let some c := data[off]? | throw (IO.userError "Truncated native result")
@@ -125,6 +154,8 @@ def run (config : Configuration) : IO Unit := do
     "particle_moment" Fixtures.Memory.Kernel.particleMomentProc))
   paths := paths.push (← emit dir "squares" (VerifiedCCde.compileKernel
     "sum_squares" Fixtures.SumOfSquares.Kernel.sumOfSquaresProc))
+  let external ← emit dir "effects" Effects.External.checked
+  let loop ← emit dir "loop" Effects.While.checked
   let runner ← emit dir "runner" testProgram
   let nativeHost := System.Platform.isLinux && System.Platform.target.startsWith "x86_64"
   unless nativeHost do
@@ -135,16 +166,20 @@ def run (config : Configuration) : IO Unit := do
     for path in paths do
       discard <| IO.Process.run {cmd := "cc", args := #["-c", path.toString, "-o", (path.withExtension "o").toString]}
     let exe := (dir / "runner").toString
-    discard <| IO.Process.run {cmd := "cc", args := #[runner.toString, "-o", exe]}
+    discard <| IO.Process.run {cmd := "cc", args := #[runner.toString, external.toString, loop.toString, "-o", exe]}
     native {cmd := exe} config
     let fixtures := (← IO.appDir) / "nativeFixtures"
     IO.print (← IO.Process.run {cmd := fixtures.toString})
   else if (← IO.getEnv "LEAN_GEN_TEST_DOCKER") == some "1" then
     IO.println "Docker runs the integer batch. The Lean runtime fixtures require x86-64 Linux."
     let path ← IO.FS.realPath runner
+    let effects ← IO.FS.realPath external
+    let whilePath ← IO.FS.realPath loop
     native {cmd := "docker", args := #["run", "--rm", "-i", "--network=none",
       "--platform=linux/amd64", "--mount", s!"type=bind,src={path},dst=/runner.s,readonly",
-      "gcc:14-bookworm", "sh", "-ec", "cc /runner.s -o /tmp/runner && exec /tmp/runner"]} config
+      "--mount", s!"type=bind,src={effects},dst=/effects.s,readonly",
+      "--mount", s!"type=bind,src={whilePath},dst=/loop.s,readonly",
+      "gcc:14-bookworm", "sh", "-ec", "cc /runner.s /effects.s /loop.s -o /tmp/runner && exec /tmp/runner"]} config
   else
     IO.println "Native execution skipped on this host. Run on x86-64 Linux for the complete suite."
 

@@ -7,6 +7,7 @@ import LeanGen.Semantics.StaticArray
 import LeanGen.VerifiedCCde.Arithmetic
 import LeanGen.VerifiedCCde.Preservation.SingleLocal
 import LeanGen.VerifiedCCde.KernelCorrectness
+import LeanGen.VerifiedCCde.Effects.Correctness
 import LeanGen.VerifiedCCde.WritableCorrectness
 import LeanGen.VerifiedCCde.ModuleCorrectness
 import LeanGen.VerifiedCCde.CollectionCorrectness
