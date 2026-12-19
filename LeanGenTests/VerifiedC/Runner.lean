@@ -1,5 +1,6 @@
 import LeanGen.VerifiedCCde.Examples
 import LeanGenTests.Effects.External
+import LeanGenTests.Effects.Mixed
 import LeanGenTests.Fixtures.Memory.Kernel
 import LeanGenTests.Fixtures.Procedures.Kernel
 
@@ -55,26 +56,28 @@ private def lowBytes (n p : Expr) : Build Unit :=
     let cell ← ofExcept (deref (← element p i))
     emit (assign cell (cast cell.ty (arith .bitAnd (read cell) (literal 255))))
 
--- The test host is compiled separately from the kernel. A draw consumes one
--- input word and emits a marker outside the UInt32 range. Both operations
--- use the same UInt32 conversion as Effects.External.handler.
-private def service (op : LeanGenTests.Effects.External.Op) : Function :=
-  ⟨LeanGenTests.Effects.External.sig.name op, .u64, do
-    let x ← parameter word
-    let y ← parameter word
-    let z ← parameter word
-    ensure (cmp .eq y (literal 0))
-    ensure (cmp .eq z (literal 0))
-    let asUInt32 := fun x => cast word (cast (scalar .u32) x)
-    match op with
-    | .draw =>
-      ensure (cmp .eq x (literal 0))
-      let reply ← getWord
-      putWord (literal LeanGenTests.Effects.External.drawMarker.toNat)
-      emit (.ret (some (asUInt32 reply)))
-    | .print =>
-      putWord (asUInt32 x)
-      emit (.ret (some (literal 0)))⟩
+-- The host is compiled separately from the kernel. Only the test pipe
+-- uses whole words. The imports have their own argument and result types.
+private def draw : Build Unit := do
+  let reply ← getWord
+  putWord (literal LeanGenTests.Effects.External.drawMarker.toNat)
+  emit (.ret (some (cast (scalar .u32) reply)))
+
+private def printInt : Build Unit := do
+  putWord (← parameter (scalar .u32))
+  emit (.ret none)
+
+private def update : Build Unit := do
+  let x ← parameter word
+  let i ← parameter word
+  let bias ← parameter (scalar .i16)
+  let delta ← parameter (scalar .u8)
+  let adjust := arith .add (signExtend .i16 bias) delta
+  emit (.ret (some (arith .add (arith .add x i) adjust)))
+
+private def echo : Build Unit := do
+  let x ← parameter (scalar .f64)
+  emit (.ret (some x))
 
 private def runEffects : Build Unit := do
   let t := scalar .u32
@@ -92,6 +95,11 @@ private def runEffects : Build Unit := do
   invoke "draw_print_sum" #[]
   requireFunction "print_until_zero" (FunType.mk word [word] false true)
   invoke "print_until_zero" #[← getWord]
+  requireFunction "update_twice" (FunType.mk word [word] false true)
+  invoke "update_twice" #[cast word seed]
+  -- Use the random seed for the low mantissa bits of a negative binary64 value.
+  requireFunction "echo_float" (FunType.mk word [word] false true)
+  invoke "echo_float" #[arith .bitOr (literal 0xbff0000000000000) seed]
 
 private def runCase : Build Unit := do
   let (n, xs) ← getArray
@@ -120,7 +128,13 @@ def testProgram : Except String Checked := do
       top.procBody (Fixtures.Memory.Kernel.pointNorm top x y))
   let squares ← procedure "square_in_place" (Fixtures.Memory.Kernel.squareInPlace.proc top)
   let effects ← procedure "draw_and_sum" (LeanGenTests.Effects.Kernel.proc top)
-  let p ← translate ((← benchmarkFunctions) ++ #[point, squares, effects, service .draw, service .print])
+  let p ← translate ((← benchmarkFunctions) ++ #[point, squares, effects])
+  let sig := LeanGenTests.Effects.External.sig
+  let p ← addEntry p (sig.name .draw) (scalar .u32) draw
+  let p ← addEntry p (sig.name .printInt) (qual .void) printInt
+  let mixed := LeanGenTests.Effects.Mixed.sig
+  let p ← addEntry p (mixed.name .update) word update
+  let p ← addEntry p (mixed.name .echo) (scalar .f64) echo
   check (← addEntry p "main" flag entry)
 
 end LeanGenTests.VerifiedC

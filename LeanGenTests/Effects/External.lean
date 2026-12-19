@@ -8,21 +8,30 @@ set_option autoImplicit false
 namespace LeanGenTests.Effects.External
 open LeanGen LeanGen.Effects LeanGen.VerifiedCCde.Effects
 
-inductive Op where
-  | draw
-  | print
-  deriving BEq, Repr
+inductive Op : List Cde.Scalar → Cde.Ty → Type where
+  | draw : Op [] .u32
+  | printInt : Op [.u32] .unit
 
 def sig : Signature Op where
   name
     | .draw => "lean_gen_draw"
-    | .print => "lean_gen_print"
-  distinct := by intro a b; cases a <;> cases b <;> simp
-  fresh := by intro op args; cases op <;> rfl
+    | .printInt => "lean_gen_print"
+  distinct := by intro _ _ _ _ a b; cases a <;> cases b <;> simp
+  fresh := by intro _ _ op args; cases op <;> rfl
 
 def context (C : Cde) (send : Perform Op C) {σ : Cde.Region} : Kernel.Ctx C σ where
-  random := ⟨fun use => send .draw (C.lit 0) (C.lit 0) (C.lit 0) fun x => use (C.cast .u32 x)⟩
-  out := ⟨fun x => send .print (C.cast .u64 x) (C.lit 0) (C.lit 0) fun _ => C.unit⟩
+  random := ⟨fun use => send.call .draw args[] use⟩
+  out := ⟨fun x => send.emit .printInt args[x]⟩
+
+-- Wrong arity, argument width and result usage must fail before lowering.
+example (C : Cde) (send : Perform Op C) {σ : Cde.Region}
+    (x : C.Exp σ .u32) (_wide : C.Exp σ .u64) : C.Stm σ .unit := by
+  fail_if_success exact send.emit .printInt args[]
+  fail_if_success exact send.emit .printInt args[_wide]
+  fail_if_success exact send.call .draw args[x] fun _ => C.unit
+  fail_if_success exact send.emit .draw args[]
+  fail_if_success exact send.call .printInt args[x] fun _ => C.unit
+  exact send.emit .printInt args[x]
 
 def kernel : VerifiedCCde.Effects.Kernel Op [] .u64 where
   build C send := Kernel.drawAndSum C (context C send)
@@ -32,24 +41,13 @@ def kernel : VerifiedCCde.Effects.Kernel Op [] .u64 where
     effect_derivation
 
 def handler {S : Type} (ctx : Spec.Ctx (StateM S)) : Handler Op S
-  | .draw, _, s =>
-    let (x,s') := ctx.random.nextUInt32.run s
-    (x.toUInt64,s')
-  | .print, args, s => (0,((ctx.out.printInt args.x.toUInt32).run s).2)
+  | _, _, .draw, args[], s => ctx.random.nextUInt32.run s
+  | _, _, .printInt, args[x], s => (ctx.out.printInt x).run s
 
 def checked := compile "draw_print_sum" sig kernel
 
 theorem eval_eq_spec {S : Type} (ctx : Spec.Ctx (StateM S)) (s : S) (fuel : Nat) :
-    (eval (handler ctx) kernel () s fuel).out = .ok ((Spec.drawAndSum ctx).run s) := by
-  let draw := fun s =>
-    let (x,s') := ctx.random.nextUInt32.run s
-    (x.toUInt64.toUInt32,s')
-  let print := fun (x : UInt32) s => ((ctx.out.printInt x.toUInt64.toUInt32).run s).2
-  change Except.ok (ε := Semantics.Fault) (let (x,s') := draw s
-    let (y,s'') := draw (print x s')
-    (x.toUInt64 + y.toUInt64,print y s'')) = _
-  simp [draw,print]
-  <;> rfl
+    (eval (handler ctx) kernel () s fuel).out = .ok ((Spec.drawAndSum ctx).run s) := rfl
 
 -- The Lean specification appends to an array. A host may keep the same
 -- observations as a reversed list, with one marker for each draw.
@@ -65,36 +63,57 @@ def replay (second : UInt32) : Spec.Ctx (StateM (UInt32 × Array UInt64)) where
 private def recorder (second : UInt32) : Host Op (UInt32 × List UInt64) where
   sig := sig
   handle
-    | .draw, _, (x, log) => (x.toUInt64, second, drawMarker :: log)
-    | .print, args, (x, log) => (0, x, args.x.toUInt32.toUInt64 :: log)
+    | .draw, args[], (x, log) => (x, second, drawMarker :: log)
+    | .printInt, args[v], (x, log) => ((), x, v.toUInt64 :: log)
 
 private def records (s : UInt32 × Array UInt64) (h : UInt32 × List UInt64) :=
   s.1 = h.1 ∧ s.2.toList.reverse = h.2
 
 private theorem replay_agrees (second : UInt32) :
     HandlersAgree (handler (replay second)) (recorder second).handle records := by
-  rintro op args ⟨x,log⟩ ⟨y,hist⟩ ⟨rfl,rfl⟩
+  rintro _ _ op args ⟨x,log⟩ ⟨y,hist⟩ ⟨rfl,rfl⟩
   have push (v : UInt64) : (log.push v).toList.reverse = v :: log.toList.reverse := by simp
   cases op with
-  | draw => exact ⟨rfl,rfl,push drawMarker⟩
-  | print => exact ⟨rfl,rfl,push args.x.toUInt32.toUInt64⟩
+  | draw => cases args; exact ⟨rfl,rfl,push drawMarker⟩
+  | printInt =>
+    cases args with
+    | cons v rest => cases rest; exact ⟨rfl,rfl,push v.toUInt64⟩
 
 theorem correct {S : Type} (ctx : Spec.Ctx (StateM S)) {u : VerifiedCCde.Checked}
     (ok : checked = .ok u) :
     ∀ fuel, Agrees fuel "draw_print_sum" kernel (handler ctx) ⟨sig, handler ctx⟩ Eq u :=
-  compile_correct (.refl _) ok
+  compile_correct (HandlersAgree.refl (handler ctx)) ok
 
 example (second : UInt32) {u : VerifiedCCde.Checked} (ok : checked = .ok u) :
     ∀ fuel, Agrees fuel "draw_print_sum" kernel (handler (replay second)) (recorder second) records u :=
   compile_correct (replay_agrees second) ok
 
-#guard checked.isOk
+-- Compare the emitted declarations directly with the host's C prototypes.
+#guard checked.toOption.any fun u =>
+  let imports := u.ast.functions.filter (·.body.isNone)
+  let t := VerifiedCCde.scalar .u32
+  imports.size == 2 &&
+    imports.any (fun f => f.name == "lean_gen_draw" && f.type.same (.mk t [] false true)) &&
+    imports.any (fun f => f.name == "lean_gen_print" &&
+      f.type.same (.mk (VerifiedCCde.qual .void) [t] false true))
+
 #guard (eval (handler Spec.seededCtx) kernel () {seed := 42} 0).out.toOption ==
   some (1462308461, {seed := 378494188, printed := #[1083814273,378494188]})
 
+inductive Action where
+  | drew (x : UInt32)
+  | printed (x : UInt32)
+  deriving BEq
+
+/-- Read the returned draw or the printed argument from a typed event. -/
+def observation (e : Event Op) : Action :=
+  match e with
+  | @Event.mk _ _ (some _) .draw .nil x => .drew x
+  | @Event.mk _ _ none .printInt (.cons x .nil) _ => .printed x
+
 #guard
   let r := eval (handler Spec.seededCtx) kernel () {seed := 42} 0
-  r.events.map (fun x => (x.op,x.args.x,x.reply)) ==
-    [(.draw,0,1083814273),(.print,1083814273,0),(.draw,0,378494188),(.print,378494188,0)]
+  r.events.map observation ==
+    [.drew 1083814273,.printed 1083814273,.drew 378494188,.printed 378494188]
 
 end LeanGenTests.Effects.External

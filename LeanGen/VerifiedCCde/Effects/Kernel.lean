@@ -10,27 +10,55 @@ set_option autoImplicit false
 
 namespace LeanGen.VerifiedCCde.Effects
 open LeanGen.Effects Preservation
+open LeanCFrontend.Ast (Expr QualType FunType)
 open Cde (Region Ty Dim ByValue IsBase Live)
 open CdeTop.Operations (Derives)
 open CdeTop (Param ProcArgs)
 
-variable {E S : Type}
+variable {E : Family} {S : Type}
 
 /-- Each operation has its own import and cannot shadow a built-in runtime helper. -/
-structure Signature (E : Type) where
-  name : E → String
-  distinct : Function.Injective name
-  fresh : ∀ op args, response (name op) args = none
+structure Signature (E : Family) where
+  name : ∀ {ps t}, E ps t → String
+  distinct : ∀ {ps t qs u} (a : E ps t) (b : E qs u),
+    name a = name b → ps = qs ∧ t = u ∧ HEq a b
+  fresh : ∀ {ps t} (op : E ps t) args, response (name op) args = none
 
-/-- Evaluate the arguments in order and bind one external call's result to a
-temporary. Reusing the value in the continuation never repeats the call. -/
-def lower (sig : Signature E) : Perform E backend :=
-  fun op a b c use => ⟨do
-    let x ← a.run
-    let y ← b.run
-    let z ← c.run
-    let r ← helper (sig.name op) x y z
+def retType : Option Cde.Scalar → QualType
+  | none => qual .void
+  | some k => scalar k
+
+/-- Import exactly the declared parameters. Signed values and floats use the same
+unsigned bit representation as ordinary Cde procedure arguments. -/
+def prototype (ps : List Cde.Scalar) (r : Option Cde.Scalar) : FunType :=
+  .mk (retType r) (ps.map scalar) false true
+
+def buildArgs {ρ : Region} : {ps : List Cde.Scalar} → Operands backend ρ ps → Build (List Expr)
+  | _, .nil => pure []
+  | _, .cons x rest => do return (← x.run) :: (← buildArgs rest)
+
+/-- Bind each scalar reply once. Void calls need no temporary. -/
+def lower (sig : Signature E) : Perform E backend where
+  call {_ _ ps k} op xs use := ⟨do
+    let es ← buildArgs xs
+    let ty := prototype ps (some k)
+    requireFunction (sig.name op) ty
+    let r ← snapshot (callExpr (sig.name op) ty es.toArray)
     (use ⟨pure r⟩).run⟩
+  emit {_ ps} op xs := ⟨do
+    let es ← buildArgs xs
+    let ty := prototype ps none
+    requireFunction (sig.name op) ty
+    VerifiedCCde.emit (.expr (callExpr (sig.name op) ty es.toArray))⟩
+
+inductive ArgumentsBuilt {env : Dim.Env} (R : Relation env) (ρ : Region) :
+    {ps : List Cde.Scalar} → Operands (Semantics.backendWith env) ρ ps →
+      Operands backend ρ ps → Prop where
+  | nil : ArgumentsBuilt R ρ .nil .nil
+  | cons {k ks a b} {xs : Operands (Semantics.backendWith env) ρ ks}
+      {ys : Operands backend ρ ks} :
+      Derives R (.exp ρ (.scalar k)) a b → ArgumentsBuilt R ρ xs ys →
+      ArgumentsBuilt R ρ (.cons a xs) (.cons b ys)
 
 /-- Only derivations using these rules can inhabit a kernel. The core rule
 embeds an ordinary proved Cde statement. The recursive rules may perform
@@ -83,13 +111,15 @@ inductive Built (src : Handler E S) (sig : Signature E) {env : Dim.Env} :
       {g : Exp ρ (.fin n) → Stm ρ .unit} :
       (∀ {x y}, Built src sig (R.bind x y) (f x) (g y)) →
       Built src sig R ((evaluator E S env).forFin n f) (backend.forFin n g)
-  | request {R : Relation env} {ρ t} (op : E) {a b c a' b' c'}
-      {f : (evaluator E S env).Exp ρ .u64 → LeanGen.Effects.Stmt E S env ρ t}
-      {g : Exp ρ .u64 → Stm ρ t} :
-      Derives R (.exp ρ .u64) a a' → Derives R (.exp ρ .u64) b b' →
-      Derives R (.exp ρ .u64) c c' →
+  | call {R : Relation env} {ρ t ps k} (op : E ps (.scalar k)) {xs ys}
+      {f : (evaluator E S env).Exp ρ (.scalar k) → LeanGen.Effects.Stmt E S env ρ t}
+      {g : Exp ρ (.scalar k) → Stm ρ t} :
+      ArgumentsBuilt R ρ xs ys →
       (∀ {x y}, Built src sig (R.bind x y) (f x) (g y)) →
-      Built src sig R (perform env src op a b c f) (lower sig op a' b' c' g)
+      Built src sig R ((perform env src).call op xs f) ((lower sig).call op ys g)
+  | emit {R : Relation env} {ρ ps} (op : E ps .unit) {xs ys} :
+      ArgumentsBuilt R ρ xs ys →
+      Built src sig R ((perform env src).emit op xs) ((lower sig).emit op ys)
 
 /-- Scalar and read-only array binders, in the same order as `CdeTop.ProcArgs`. -/
 abbrev Body (C : Cde) (r : Cde.Scalar) : List Param → Type
@@ -109,7 +139,7 @@ def Constructed (src : Handler E S) (sig : Signature E) (env : Dim.Env) (r : Cde
 
 /-- A final program with evidence that the two interpretations use the same
 Cde operations and requests. Use `effect_derivation` for direct kernels. -/
-structure Kernel (E : Type) (ps : List Param) (r : Cde.Scalar) where
+structure Kernel (E : Family) (ps : List Param) (r : Cde.Scalar) where
   build : (C : Cde) → Perform E C → Body C r ps
   construction : ∀ (S : Type) (src : Handler E S) (sig : Signature E) (env : Dim.Env),
     Constructed src sig env r ps (empty env)
@@ -121,7 +151,10 @@ macro "effect_derivation" : tactic =>
     repeat' first
       | rw [Constructed]
       | exact Built.core .unit
-      | apply Built.request
+      | apply Built.call
+      | apply Built.emit
+      | exact ArgumentsBuilt.nil
+      | apply ArgumentsBuilt.cons
       | apply Built.seq
       | apply Built.branch
       | apply Built.letL

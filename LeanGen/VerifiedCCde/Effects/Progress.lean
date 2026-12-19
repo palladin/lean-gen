@@ -10,26 +10,29 @@ namespace LeanGen.VerifiedCCde.Effects
 
 open LeanGen.Effects Preservation VerifiedCC.C VerifiedCC.Sem
 
-variable {E H α : Type} {w : World} {host : Host E H} {h : H} {c : Config}
+variable {E : Family} {H α : Type} {w : World} {host : Host E H} {h : H} {c : Config}
 
-private theorem abi_injective : Function.Injective abi := by
+private theorem output_injective : Function.Injective output := by
   intro x y eq
-  unfold abi at eq
-  injection eq with _ bits
-  exact UInt64.toBitVec_inj.mp bits
+  cases x <;> cases y <;> simp_all [output]
 
-private theorem Reply.same {sig : Signature E} {x y : LeanGen.Effects.Event E} {p q : Config}
-    (a : Reply w sig x c p) (b : Reply w sig y c q) :
-    x.op = y.op ∧ x.args = y.args := by
-  obtain ⟨⟨_,_,_,_,_,_,_,rfl⟩,_⟩ := a
-  obtain ⟨⟨_,_,_,_,_,_,_,eq⟩,_⟩ := b
+private theorem Reply.same {x y : LeanGen.Effects.Event E} {p q : Config}
+    (a : Reply w host.sig x c p) (b : Reply w host.sig y c q)
+    (left : (host.handle x.op x.args h).1 = x.reply)
+    (right : (host.handle y.op y.args h).1 = y.reply) : x = y := by
+  obtain @⟨ps,r,op,xs,u⟩ := x
+  obtain @⟨qs,t,op',ys,v⟩ := y
+  obtain ⟨⟨bits,dx,_,_,_,_,_,_,_,rfl⟩,_⟩ := a
+  obtain ⟨⟨bits',dy,_,_,_,_,_,_,_,eq⟩,_⟩ := b
   have wait := congrArg Prod.fst eq
   simp only [waiting,State.wait.injEq,List.cons.injEq,Frame.pending.injEq] at wait
   obtain ⟨⟨⟨name,args,_⟩,_⟩,_⟩ := wait
-  refine ⟨sig.distinct name,?_⟩
-  simp only [abiArgs,words,List.map_cons,List.map_nil,List.cons.injEq] at args
-  change Args.mk _ _ _ = Args.mk _ _ _
-  rw [abi_injective args.1,abi_injective args.2.1,abi_injective args.2.2.1]
+  obtain ⟨rfl,ty,same⟩ := host.sig.distinct op op' name
+  obtain rfl := output_injective ty
+  obtain rfl := eq_of_heq same
+  obtain rfl := encoded_injective args
+  dsimp only at dx dy left right
+  rw [← left, ← right, ← dx, ← dy]
 
 /-- One real C transition, with the host state threaded across client calls. -/
 inductive Move (w : World) (host : Host E H) :
@@ -38,7 +41,7 @@ inductive Move (w : World) (host : Host E H) :
       Move w host (h,c) l (h,d)
   | reply {h c d} {x : LeanGen.Effects.Event E}
       (ok : (host.handle x.op x.args h).1 = x.reply) (rep : Reply w host.sig x c d) :
-      Move w host (h,c) (some (.extRet (some (abi x.reply)) [])) ((host.handle x.op x.args h).2,d)
+      Move w host (h,c) (some (.extRet (replyAbi x.result x.reply) [])) ((host.handle x.op x.args h).2,d)
 
 theorem Move.step {s t : H × Config} {l} (mv : Move w host s l t) :
     (openLTS w.program w.environment).step s.2 l t.2 := by
@@ -84,11 +87,8 @@ private theorem safe_reply {x : LeanGen.Effects.Event E} {d : Config}
   cases mv with
   | internal step _ => exact False.elim (rep.no_step step)
   | @reply _ _ q y other response =>
-    obtain ⟨op,args⟩ := response.same rep
-    rw [op,args] at other ⊢
-    have eq := response.2.1
-    rw [← other,ok] at eq
-    rw [rep.2.2 q eq]
+    obtain rfl := response.same rep other ok
+    rw [rep.2.2 q response.2.1]
     exact post
 
 /-- Each observed body entry guarantees at least one transition on every path. -/

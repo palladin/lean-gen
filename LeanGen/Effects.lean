@@ -1,53 +1,76 @@
 import LeanGen.Semantics
 
-/-! Synchronous effects. The operation type belongs to the client. A call exchanges
-three words and one reply, using the same scalar ABI as the runtime helpers. -/
+/-! Synchronous operations indexed by their scalar inputs and Cde result.
+An interpretation can return a scalar to a continuation or perform a unit action. -/
 
 set_option autoImplicit false
 
 namespace LeanGen.Effects
 
-structure Args where
-  x : UInt64
-  y : UInt64
-  z : UInt64
-  deriving BEq, Repr
+open Cde (Scalar Ty Region)
 
-structure Event (E : Type) where
-  op : E
-  args : Args
-  reply : UInt64
-  deriving BEq, Repr
+/-- Clients declare operations with their own arities, argument types and results. -/
+abbrev Family := List Scalar → Ty → Type
+
+/-- The same argument list shape carries expressions or their Lean values. -/
+inductive Args (F : Scalar → Type) : List Scalar → Type where
+  | nil : Args F []
+  | cons {k ks} : F k → Args F ks → Args F (k :: ks)
+
+abbrev Values := Args Scalar.denote
+abbrev Operands (C : Cde) (σ : Region) := Args (fun k => C.Exp σ (.scalar k))
+
+scoped syntax "args[" term,* "]" : term
+macro_rules
+  | `(args[]) => `(Args.nil)
+  | `(args[$x]) => `(Args.cons $x Args.nil)
+  | `(args[$x, $xs,*]) => `(Args.cons $x args[$xs,*])
+
+/-- Only scalar and unit results cross the external call boundary. -/
+abbrev output : Option Scalar → Ty
+  | none => .unit
+  | some k => .scalar k
+
+/-- A completed operation with exactly the arguments and reply its type specifies. -/
+structure Event (E : Family) where
+  {params : List Scalar}
+  {result : Option Scalar}
+  op : E params (output result)
+  args : Values params
+  reply : (output result).denote
 
 /-- A handler can consume input, record output and change the next reply. -/
-abbrev Handler (E S : Type) := E → Args → S → UInt64 × S
+abbrev Handler (E : Family) (S : Type) :=
+  ∀ {ps t}, E ps t → Values ps → S → t.denote × S
 
-/-- A result is bound once. In particular `use` can discard it or reuse it. -/
-abbrev Perform (E : Type) (C : Cde) :=
-  {σ : Cde.Region} → {t : Cde.Ty} → E →
-    C.Exp σ .u64 → C.Exp σ .u64 → C.Exp σ .u64 → (C.Exp σ .u64 → C.Stm σ t) → C.Stm σ t
+/-- A kernel can bind a scalar result or sequence a unit action in the current region. -/
+structure Perform (E : Family) (C : Cde) where
+  /-- Bind the result once, even when the continuation reuses or ignores it. -/
+  call : ∀ {σ t ps k}, E ps (.scalar k) → Operands C σ ps →
+    (C.Exp σ (.scalar k) → C.Stm σ t) → C.Stm σ t
+  /-- Execute a void call as a statement, without a result cell. -/
+  emit : ∀ {σ ps}, E ps .unit → Operands C σ ps → C.Stm σ .unit
 
-variable {E S H α β γ : Type}
+variable {E : Family} {S H α β γ : Type}
 
 /-- The two handlers may represent state differently. Only a single operation
 at a time is compared, on every related pair of states. -/
 def HandlersAgree (src : Handler E S) (host : Handler E H) (rel : S → H → Prop) : Prop :=
-  ∀ op args s h, rel s h →
+  ∀ {ps t} (op : E ps t) args s h, rel s h →
     (src op args s).1 = (host op args h).1 ∧ rel (src op args s).2 (host op args h).2
 
 theorem HandlersAgree.refl (src : Handler E S) : HandlersAgree src src Eq := by
-  rintro op args s _ rfl
+  rintro _ _ op args s _ rfl
   exact ⟨rfl,rfl⟩
 
 /-- A loop entry is a proof checkpoint. Only calls cross the host ABI. -/
-inductive Observation (E : Type) where
+inductive Observation (E : Family) where
   | call (event : Event E)
   | enter
-  deriving BEq, Repr
 
 /-- A finite observation. As in `Semantics.checkedWhile`, `.timeout` means
 that a true guard needs another iteration. It is distinct from divergence. -/
-structure Result (E α : Type) where
+structure Result (E : Family) (α : Type) where
   path : List (Observation E)
   out : Except Semantics.Fault α
 
@@ -84,7 +107,7 @@ end Result
 
 /-- All nested and sequential while loops draw from one budget. The fuel
 is internal to this interpreter. Neither user handlers nor C code see it. -/
-structure Computation (E α : Type) where
+structure Computation (E : Family) (α : Type) where
   run : Nat → Result E α
 
 namespace Computation
@@ -106,7 +129,7 @@ open Semantics
 
 /-- The extra state belongs to the handler. Expressions can only inspect ordinary
 Cde storage, so reading a bound result cannot run the effect again. -/
-abbrev Stmt (E S : Type) (env : Cde.Dim.Env) (σ : Cde.Region) (t : Cde.Ty) :=
+abbrev Stmt (E : Family) (S : Type) (env : Cde.Dim.Env) (σ : Cde.Region) (t : Cde.Ty) :=
   σ.denoteIn env × S → Computation E (t.denoteIn env × (σ.denoteIn env × S))
 
 def liftStmt (p : α → Except Fault (β × α)) (s : α × S) : Computation E (β × (α × S)) :=
@@ -136,7 +159,7 @@ def runWhile (test : α → Except Fault Bool)
 termination_by fuel
 decreasing_by exact Nat.lt_succ_of_le (Nat.sub_le ..)
 
-abbrev evaluator (E S : Type) (env : Cde.Dim.Env) : Cde :=
+abbrev evaluator (E : Family) (S : Type) (env : Cde.Dim.Env) : Cde :=
   { backendWith env with
     Stm := Stmt E S env
     unit := fun s => pure ((), s)
@@ -163,11 +186,21 @@ abbrev evaluator (E S : Type) (env : Cde.Dim.Env) : Cde :=
         else Computation.lift (.error .outOfBounds)) 0 (n.eval env) s
     while_ := fun p a s => ⟨fun fuel => runWhile p a fuel s⟩ }
 
-def perform (env : Cde.Dim.Env) (src : Handler E S) : Perform E (evaluator E S env) :=
-  fun op a b c use s => do
-    let args ← Computation.lift (do return Args.mk (← a s.1) (← b s.1) (← c s.1))
+/-- Evaluate left to right. A failed argument suppresses the call. -/
+def evalArgs {env : Cde.Dim.Env} {σ : Region} (st : σ.denoteIn env) :
+    {ps : List Scalar} → Operands (Semantics.backendWith env) σ ps → Except Fault (Values ps)
+  | _, .nil => .ok .nil
+  | _, .cons a rest => do return .cons (← a st) (← evalArgs st rest)
+
+def perform (env : Cde.Dim.Env) (src : Handler E S) : Perform E (evaluator E S env) where
+  call {σ _ _ k} op xs use s := do
+    let args ← Computation.lift (evalArgs (σ := σ) (env := env) s.1 xs)
     let (reply, next) := src op args s.2
     let r := use (fun _ => .ok reply) (s.1, next)
-    r.record ⟨op, args, reply⟩
+    r.record (Event.mk (result := some k) op args reply)
+  emit {σ _} op xs s := do
+    let args ← Computation.lift (evalArgs (σ := σ) (env := env) s.1 xs)
+    let (reply, next) := src op args s.2
+    Computation.record (Event.mk (result := none) op args reply) (pure ((),s.1,next))
 
 end LeanGen.Effects

@@ -10,54 +10,62 @@ set_option autoImplicit false
 namespace LeanGen.VerifiedCCde.Effects
 open LeanGen.Effects Preservation LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Logic
 
-variable {E H α : Type} {host : Host E H} {w : World} {f : Store}
+variable {E : Family} {H α : Type} {host : Host E H} {w : World} {f : Store}
 
-def Permitted (w : World) (f : Store) (home : Nat) (name : String)
-    (xs : List UInt64) (reply : UInt64) : Prop :=
-  Allowed w f.act (bindImport w f name helperType home)
-    (f.log ++ [.extCall name (abiArgs xs)]) name (abiArgs xs) (.extRet (some (abi reply)) [])
+variable {ps : List Cde.Scalar} {r : Option Cde.Scalar} {home : Nat}
+
+structure Linked (w : World) (f : Store) (home : Nat) (name : String)
+    (p : Packed ps) (r : Option Cde.Scalar) (reply : (output r).denote) : Prop where
+  linked : ∃ addr, ImportLink w f name (prototype ps r) (cTypes ps) (rawValues p) addr home
+  returns : MayReturn w name
+  allowed : Allowed w f.act (bindImport w f name (prototype ps r) home)
+    (f.log ++ [.extCall name (encoded p)]) name (encoded p) (.extRet (replyAbi r reply) [])
 
 /-- Only imports used by the compiled function need to be available.
 Every reply selected by the host must be allowed by the C environment. -/
 def Services (w : World) (base : Nat) (root : Store) (final : Context) (host : Host E H) : Prop :=
-  ∀ op, Uses final (host.sig.name op) → ∀ f, Working w base root f →
-    ∀ args h, ∃ home,
-      Available w f (host.sig.name op) (words args) home ∧
-      Permitted w f home (host.sig.name op) (words args) (host.handle op args h).1
+  ∀ {ps} (r : Option Cde.Scalar) (op : E ps (output r)), Uses final (host.sig.name op) →
+    ∀ f, Working w base root f → ∀ (p : Packed ps) h, ∃ home,
+      Linked w f home (host.sig.name op) p r (host.handle op (decode p) h).1
 
-theorem invoke {op : E} {args : Args} {h : H} {v : LocalVar} {b home : Nat}
+def received (w : World) (f : Store) (home : Nat) (name : String) (p : Packed ps)
+    (r : Option Cde.Scalar) (reply : (output r).denote) : Store :=
+  { f with mem := bindImport w f name (prototype ps r) home
+           log := f.log ++ [.extCall name (encoded p)] ++ [.extRet (replyAbi r reply) []] }
+
+theorem Linked.restores {name : String} {p : Packed ps} {reply : (output r).denote}
+    (link : Linked w f home name p r reply) (ready : ReadyMemory f.mem) :
+    Restores w f (received w f home name p r reply) := by
+  obtain ⟨_,imp⟩ := link.linked
+  refine ⟨rfl,⟨⟨ready.bounded,ready.died,?_⟩,ready.prior⟩,.respond imp,fun _ _ => rfl⟩
+  obtain ⟨pl,ok⟩ := ready.consistent
+  exact ⟨pl,ok⟩
+
+theorem invoke {op : E ps (output r)} {p : Packed ps} {h : H} {ec : ExprCont}
     {es : Array Expr} {k : Cont} {stk : List Frame} {a : Computation E α}
-    {Q : α → H → Config → Prop} {reply : UInt64}
-    (link : Available w f (host.sig.name op) (words args) home)
-    (actual : RuntimeArgs w f es (words args))
-    (eq : (host.handle op args h).1 = reply)
-    (allow : Permitted w f home (host.sig.name op) (words args) (host.handle op args h).1)
-    (slot : Slot w f v b 8 8)
-    (next : Checks w host (host.handle op args h).2 a Q
-      ((f.snapshotResult w (host.sig.name op) home (words args) b reply).atStmt .null k stk)) :
-    Checks w host h (a.record ⟨op,args,reply⟩) Q
-      (f.atStmt (.init v.name #[.store #[] (callExpr (host.sig.name op) helperType es)]) k stk) := by
-  subst reply
+    {Q : α → H → Config → Prop} {reply : (output r).denote}
+    (link : Linked w f home (host.sig.name op) p r reply)
+    (actual : CallArgs w f es (cTypes ps) (rawValues p) (encoded p))
+    (eq : (host.handle op (decode p) h).1 = reply) (hc : NotAsm ec)
+    (next : ∀ fp : Footprint, Checks w host (host.handle op (decode p) h).2 a Q
+      (let g := received w f home (host.sig.name op) p r reply
+       (State.expr (.val (replyVal r reply) fp.settleCall) ec k f.act stk g.mem, g.log))) :
+    Checks w host h (a.record (Event.mk (result := r) op (decode p) reply)) Q
+      (.expr (.src (callExpr (host.sig.name op) (prototype ps r) es)) ec k f.act stk f.mem, f.log) := by
   obtain ⟨addr, imp⟩ := link.linked
   intro fuel
-  refine ⟨(next fuel).bound,(next fuel).exhausted,?_⟩
+  refine ⟨(next [] fuel).bound,(next [] fuel).exhausted,?_⟩
   simp only [Computation.record, Result.prepend, List.singleton_append, Walk]
-  apply slot.initPrefix (out := .ok ()) (post := fun _ => _)
-  apply imp.call actual notAsm_init
+  apply imp.call actual hc
   intro fp
   apply Reaches.done
-  let r := host.handle op args h
-  let g := f.responded w (host.sig.name op) home (words args) r.1
-  let q := (State.expr (.val (.int r.1.toNat) fp.settleCall) (.init b 0 v.type)
-    (.initRest b v.type [] k) f.act stk g.mem, g.log)
-  obtain ⟨move, unique⟩ := word_step (c := .init b 0 v.type) (k := .initRest b v.type [] k)
-    (stk := stk) (fp := fp) imp.target allow link.returns
-  refine ⟨trivial,q,⟨⟨f.log,fp,_,_,_,_,_,rfl⟩,⟨move,rfl⟩,?_⟩,?_⟩
-  · rintro ⟨s,tr⟩ ⟨step,hist⟩
-    exact Prod.ext (unique s step) hist
-  · have cell := slot.afterResponse (name := host.sig.name op) (home := home)
-      (xs := words args) (result := r.1)
-    exact (Checks.pre (fun _ => cell.initFinish (fp := fp.settleCall) (x := r.1.toNat)
-      (k := k) (stk := stk)) next fuel).walk
+  let g := received w f home (host.sig.name op) p r reply
+  let q := (State.expr (.val (replyVal r reply) fp.settleCall) ec k f.act stk g.mem, g.log)
+  obtain ⟨value,only⟩ := reply_conversion (f := g) r reply imp.target
+  obtain ⟨move,unique⟩ := return_step (a := f.act) (c := ec) (k := k) (stk := stk) (fp := fp)
+    (rt := retType r) value only link.allowed link.returns
+  refine ⟨eq,q,⟨⟨p,rfl,f.log,fp,_,_,_,_,_,rfl⟩,⟨move,rfl⟩,?_⟩,(next fp fuel).walk⟩
+  rintro ⟨s,tr⟩ ⟨step,hist⟩
+  exact Prod.ext (unique s step) hist
 
 end LeanGen.VerifiedCCde.Effects

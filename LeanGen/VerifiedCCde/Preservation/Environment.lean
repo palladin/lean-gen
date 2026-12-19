@@ -104,6 +104,8 @@ theorem Future.changes (h : Future w base root f) (lo : base ≤ root.mem.next) 
   | release _ _ privateIds ih => exact ih.trans (.release _ _ privateIds)
   | write _ privateId _ _ ih => exact ih.trans (.write _ privateId _ _)
   | numeric _ bound kind _ _ plain ih => exact ih.trans (.numeric _ bound kind _ _ plain)
-  | respond _ _ imp _ ih => exact ih.trans (.respond imp)
+  | respond _ _ imp _ ih =>
+    obtain ⟨_, link⟩ := imp.linked
+    exact ih.trans (.respond link)
 
 end LeanGen.VerifiedCCde.Preservation

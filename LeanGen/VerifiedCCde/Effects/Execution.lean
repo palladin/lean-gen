@@ -1,5 +1,4 @@
-import LeanGen.VerifiedCCde.Effects.Kernel
-import LeanGen.VerifiedCCde.Preservation.Helper
+import LeanGen.VerifiedCCde.Effects.ABI
 
 /-! A trace of client calls interleaved with ordinary C execution. A request
 ends in VerifiedCC's pending external call state. The selected reply must be
@@ -11,24 +10,21 @@ namespace LeanGen.VerifiedCCde.Effects
 open LeanGen.Effects Preservation VerifiedCC.C VerifiedCC.Logic VerifiedCC.Sem
 open LeanGen.Semantics (Fault)
 
-variable {E H α β : Type}
+variable {E : Family} {H α β : Type}
 
 /-- The selected host maps each imported operation to a state transition. -/
-structure Host (E H : Type) where
+structure Host (E : Family) (H : Type) where
   sig : Signature E
   handle : Handler E H
-
-def words (args : Args) := [args.x, args.y, args.z]
 
 /-- Every visible exchange starts at the matching call. The reply does not
 touch the kernel's memory. Its logical state belongs to the handler. -/
 def Reply (w : World) (sig : Signature E) (x : LeanGen.Effects.Event E)
     (p q : Config) : Prop :=
-  let args := abiArgs (words x.args)
-  let label := some (Event.extRet (some (abi x.reply)) [])
-  (∃ log fp ec k a stk m,
-    p = (waiting (sig.name x.op) args word (.hole fp) ec k a stk m,
-      log ++ [.extCall (sig.name x.op) args])) ∧
+  let label := some (Event.extRet (replyAbi x.result x.reply) [])
+  (∃ (bits : Packed x.params), decode bits = x.args ∧ ∃ log fp ec k a stk m,
+    p = (waiting (sig.name x.op) (encoded bits) (retType x.result) (.hole fp) ec k a stk m,
+      log ++ [.extCall (sig.name x.op) (encoded bits)])) ∧
   (openLTS w.program w.environment).step p label q ∧
   ∀ d, (openLTS w.program w.environment).step p label d → d = q
 
@@ -82,7 +78,7 @@ variable {w : World} {host : Host E H} {h : H} {c : Config} {fuel : Nat}
 /-- Built-in steps cannot cross a pending client request. -/
 theorem Reply.no_step {x : LeanGen.Effects.Event E} {sig : Signature E} {q : Config}
     (reply : Reply w sig x c q) {l d} (step : w.next c l d) : False := by
-  obtain ⟨⟨log,fp,ec,k,act,stk,mem,rfl⟩,_⟩ := reply
+  obtain ⟨⟨_,_,log,fp,ec,k,act,stk,mem,rfl⟩,_⟩ := reply
   obtain ⟨_,some,eq⟩ := step
   rw [sig.fresh] at eq
   subst l

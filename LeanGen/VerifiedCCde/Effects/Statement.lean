@@ -11,7 +11,7 @@ open LeanGen.Effects Preservation LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Logi
 open Cde (Region Ty Dim)
 open CdeTop.Operations (Derives)
 
-variable {E S H : Type} {host : Host E H} {rel : S → H → Prop}
+variable {E : Family} {S H : Type} {host : Host E H} {rel : S → H → Prop}
     {env : Dim.Env} {R : Relation env} {ρ : Region} {t : Ty}
 
 structure Valid (host : Host E H) (rel : S → H → Prop) {env : Dim.Env}

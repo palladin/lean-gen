@@ -25,9 +25,9 @@ inductive Changes (w : World) (base : Nat) : Mem → Mem → Prop where
       (bound : m.blocks b = some blk) (kind : blk.kind = .object true)
       (off : Nat) (bytes : List AByte) (plain : NumericBytes bytes) :
       Changes w base m (writeBytes m b off bytes)
-  | respond {f : Store} {name : String} {home : Nat} {xs : List UInt64}
-      (imported : Available w f name xs home) :
-      Changes w base f.mem (bindImport w f name helperType home)
+  | respond {f : Store} {name : String} {home b : Nat} {ty ts vs}
+      (imported : ImportLink w f name ty ts vs b home) :
+      Changes w base f.mem (bindImport w f name ty home)
 
 variable {w : World} {base b : Nat} {m d : Mem}
 

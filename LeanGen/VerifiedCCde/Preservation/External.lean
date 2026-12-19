@@ -84,23 +84,27 @@ private theorem ofWord_only {v : UInt64} {m' : Mem} {result : Val} (lp : LP64 w)
 def MayReturn (w : World) (name : String) : Prop :=
   ¬ ∃ d ∈ w.program.funDecls ⟨none, name⟩, d.2.noreturn = true
 
-/-- A permitted word reply determines the next C state. This rule also applies
-to client imports whose reply depends on the preceding interactions. -/
-theorem word_step {fp : Footprint} {v : UInt64} (lp : LP64 w)
-    (allow : Allowed w a m log name args (.extRet (some (abi v)) []))
+/-- A permitted reply with a unique ABI decoding determines the next C state.
+The reply may depend on preceding interactions and may carry no value. -/
+theorem return_step {fp : Footprint} {v : Val} {ret : Option AbiVal}
+    (decode : OfAbiRet w.program (w.program.comps a.unit) (w.program.enums a.unit)
+      m rt.ty.nonAtomic ret m v)
+    (unique : ∀ {mem result}, OfAbiRet w.program (w.program.comps a.unit)
+      (w.program.enums a.unit) m rt.ty.nonAtomic ret mem result → mem = m ∧ result = v)
+    (allow : Allowed w a m log name args (.extRet ret []))
     (returns : MayReturn w name) :
-    let before := waiting name args word (.hole fp) c k a stk m
-    let after := State.expr (.val (.int v.toNat) fp.settleCall) c k a stk m
-    let move := Step w.program w.environment log before (some (.extRet (some (abi v)) []))
+    let before := waiting name args rt (.hole fp) c k a stk m
+    let after := State.expr (.val v fp.settleCall) c k a stk m
+    let move := Step w.program w.environment log before (some (.extRet ret []))
     move after ∧ ∀ s, move s → s = after := by
   dsimp only
-  refine ⟨.extRet allow .nil (ofWord lp) .here, ?_⟩
+  refine ⟨.extRet allow .nil decode .here, ?_⟩
   intro s hs
   unfold waiting at hs
   cases hs with
   | extRet _ ops val plug =>
     cases ops
-    obtain ⟨rfl, rfl⟩ := ofWord_only lp val
+    obtain ⟨rfl, rfl⟩ := unique val
     cases plug
     rfl
   | extRetNoreturnUB _ _ _ noreturn => exact absurd noreturn returns
@@ -113,11 +117,20 @@ theorem word_step {fp : Footprint} {v : UInt64} (lp : LP64 w)
     · exact False.elim (missing _ _ _ _ _ _ _ _ _ rfl)
     · exact absurd allow denied
     · cases eq
-      exact False.elim (noValue ⟨_, _, ofWord lp⟩)
+      exact False.elim (noValue ⟨_, _, decode⟩)
   | envPlaceUB ops _ _ _ fail =>
     cases ops
     exact False.elim (fail ⟨_, .nil⟩)
   | asmBad bad => simp [AsmViolation] at bad
+
+theorem word_step {fp : Footprint} {v : UInt64} (lp : LP64 w)
+    (allow : Allowed w a m log name args (.extRet (some (abi v)) []))
+    (returns : MayReturn w name) :
+    let before := waiting name args word (.hole fp) c k a stk m
+    let after := State.expr (.val (.int v.toNat) fp.settleCall) c k a stk m
+    let move := Step w.program w.environment log before (some (.extRet (some (abi v)) []))
+    move after ∧ ∀ s, move s → s = after :=
+  return_step (rt := word) (ofWord lp) (fun h => ofWord_only lp h) allow returns
 
 /-- Returning a single integer word through the helper call's pending hole.
 The runtime does not perform memory operations or call back into the program. -/

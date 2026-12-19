@@ -14,7 +14,7 @@ open LeanGen.Effects Preservation VerifiedCC.C VerifiedCC.Logic
 open CdeTop (Param ProcArgs)
 open Native (actuals dimensions)
 
-variable {E S H : Type} {src : Handler E S} {host : Host E H} {rel : S → H → Prop}
+variable {E : Family} {S H : Type} {src : Handler E S} {host : Host E H} {rel : S → H → Prop}
     {env : Cde.Dim.Env} {ps : List Param} {r : Cde.Scalar}
     {name : String} {p : Kernel E ps r} {u : Checked}
 
@@ -33,7 +33,8 @@ theorem Built.correct {R : Relation env} {ρ : Cde.Region} {t : Cde.Ty}
   | while_ p _ step => exact .whileLoop p step
   | for_ l r _ body => exact .for_ l r body
   | forFin _ body => exact .forFin body
-  | request op l m r _ body => exact .request agree op l m r body
+  | call op args _ body => exact .call agree op args body
+  | emit op args => exact .emit agree op args
 
 private theorem specialize_args {sig : Signature E} (ps : List Param) (xs : ProcArgs ps)
     (initial : Array Nat) {s : Context} (dims : s.dimensions.size = initial.size)

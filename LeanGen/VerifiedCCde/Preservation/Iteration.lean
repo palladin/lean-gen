@@ -28,11 +28,11 @@ theorem Domain.later (h : Domain M Γ ρ R s names P) (pre : P f)
   obtain ⟨_,le,_,eq⟩ := id
   exact (h.workspace.working f pre).act.fresh lo le (eq ▸ bound)
 
-theorem Domain.setCounter (h : Domain M Γ ρ R s names P)
+theorem Domain.writeFresh (h : Domain M Γ ρ R s names P)
     (pre : HoldsState env M Γ ρ P st f) (lo : M.base ≤ ib)
-    (fresh : ¬Protected M.base s.locals.size f ib) (y : Int) :
-    HoldsState env M Γ ρ P st (f.write ib 8 y) := by
-  have eq : f.write ib 8 y = f.replace ib ((bytesOfInt 8 y).map AByte.int) :=
+    (fresh : ¬Protected M.base s.locals.size f ib) (width : Nat) (y : Int) :
+    HoldsState env M Γ ρ P st (f.write ib width y) := by
+  have eq : f.write ib width y = f.replace ib ((bytesOfInt width y).map AByte.int) :=
     congrArg (fun m => {f with mem := m}) Store.write_mem
   rw [eq]
   exact ⟨h.change pre.1 lo fresh _, h.keep pre (Keeps.replace fresh)⟩
@@ -99,7 +99,7 @@ theorem Statement.iteration (dom : Domain M Γ ρ R s names P) (grow : Growth s 
     have right := occ.separate act cnt.limit.bound (fun mem =>
       (gen.captured.fresh _ mem).excludes cells.right.prior)
     have fresh := dom.later (i := i) (d := d) pre cells.left cells.cursor cnt.cursor.bound
-    have after := dom.setCounter (st := st) ⟨pre,stack⟩ cells.cursor fresh (j+1 : Nat)
+    have after := dom.writeFresh (st := st) ⟨pre,stack⟩ cells.cursor fresh 8 (j+1 : Nat)
     refine ⟨left,right,(dom.advance grow).leave gen area ⟨⟨after.1,?_⟩,after.2⟩⟩
     have eq : f.write ib 8 (j+1 : Nat) =
         f.replace ib ((bytesOfInt 8 (j+1 : Nat)).map AByte.int) :=

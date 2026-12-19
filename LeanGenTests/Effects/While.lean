@@ -9,9 +9,8 @@ open LeanGen LeanGen.Effects LeanGen.VerifiedCCde.Effects LeanGenTests.Effects.E
 
 private def printAndDraw (C : Cde) (send : Perform Op C) {σ : Cde.Region}
     (x : C.Local σ .u64) : C.Stm σ .unit :=
-  send .print (C.dref x) (C.lit 0) (C.lit 0) fun _ =>
-    send .draw (C.lit 0) (C.lit 0) (C.lit 0) fun next =>
-      C.assign x next
+  C.seq (send.emit .printInt args[C.cast .u32 (C.dref x)]) <|
+    send.call .draw args[] fun next => C.assign x (C.cast .u64 next)
 
 /-- Each draw supplies the next guard value. The native test feeds a stream
 of nonzero words followed by a zero sentinel. -/
@@ -30,7 +29,7 @@ def checked := compile "print_until_zero" sig untilZero
 theorem correct {S : Type} (ctx : Spec.Ctx (StateM S)) {u : VerifiedCCde.Checked}
     (ok : checked = .ok u) :
     ∀ fuel, Agrees fuel "print_until_zero" untilZero (handler ctx) ⟨sig, handler ctx⟩ Eq u :=
-  compile_correct (.refl _) ok
+  compile_correct (HandlersAgree.refl (handler ctx)) ok
 
 /-- Draw from a list, returning zero at the end, and record the UInt32 output. -/
 def scripted : Spec.Ctx (StateM (List UInt32 × List UInt32)) where
@@ -102,7 +101,7 @@ theorem eval_eq_spec (first : UInt64) (draws log : List UInt32) (fuel : Nat)
 #guard
   let r := eval (handler (replay 0)) untilZero 7 (3, #[]) 1
   match r.out with
-  | .error .timeout => r.events.map (fun x => (x.op,x.args.x,x.reply)) == [(.print,7,0),(.draw,0,3)]
+  | .error .timeout => r.events.map observation == [.printed 7,.drew 3]
   | _ => false
 #guard
   let r := eval (handler (replay 0)) untilZero 7 (3, #[]) 2
@@ -116,9 +115,9 @@ theorem eval_eq_spec (first : UInt64) (draws log : List UInt32) (fuel : Nat)
 -- The prelude of a failing guard aborts even without any fuel for the body.
 private def badGuard : VerifiedCCde.Effects.Kernel Op [] .u64 where
   build C send :=
-    send .print (C.lit 7) (C.lit 0) (C.lit 0) fun _ =>
+    C.seq (send.emit .printInt args[C.lit 7]) <|
       C.seq (C.while_ (C.check (C.bool false) (C.bool true)) <|
-        send .print (C.lit 9) (C.lit 0) (C.lit 0) fun _ => C.unit)
+        send.emit .printInt args[C.lit 9])
         (C.ret (C.lit 1))
   construction := by effect_derivation
 
@@ -126,7 +125,7 @@ private def badGuard : VerifiedCCde.Effects.Kernel Op [] .u64 where
 #guard
   let r := eval (handler Spec.seededCtx) badGuard () {seed := 0} 0
   match r.out with
-  | .error .outOfBounds => r.events.map (·.args.x) == [7]
+  | .error .outOfBounds => r.events.map observation == [.printed 7]
   | _ => false
 
 -- Two entries of the outer loop, each with a single nested entry.
@@ -136,16 +135,16 @@ private def nested : VerifiedCCde.Effects.Kernel Op [] .u64 where
       C.seq (C.while_ (C.check (C.bool true) (C.gt (C.dref n) (C.lit 0))) <|
         C.seq (C.withLocal (C.dref n) fun x =>
           C.while_ (C.gt (C.dref x) (C.lit 0)) <|
-            send .print (C.dref x) (C.lit 0) (C.lit 0) fun _ => C.assign x (C.lit 0))
+            C.seq (send.emit .printInt args[C.cast .u32 (C.dref x)]) (C.assign x (C.lit 0)))
           (C.assign n (C.sub (C.dref n) (C.lit 1))))
-        (send .print (C.lit 10) (C.lit 0) (C.lit 0) fun _ => C.ret (C.dref n))
+        (C.seq (send.emit .printInt args[C.lit 10]) (C.ret (C.dref n)))
   construction := by effect_derivation
 
 #guard (compile "nested" sig nested).isOk
 #guard
   let r := eval (handler Spec.seededCtx) nested () {seed := 0} 3
   match r.out with
-  | .error .timeout => r.events.map (·.args.x) == [2] && Result.ticks r.path == 3
+  | .error .timeout => r.events.map observation == [.printed 2] && Result.ticks r.path == 3
   | _ => false
 #guard
   let r := eval (handler Spec.seededCtx) nested () {seed := 0} 4
@@ -154,7 +153,7 @@ private def nested : VerifiedCCde.Effects.Kernel Op [] .u64 where
 private def spin (silent : Bool) : VerifiedCCde.Effects.Kernel Op [] .u64 where
   build C send :=
     C.seq (C.while_ (C.bool true) <|
-      if silent then C.unit else send .print (C.lit 42) (C.lit 0) (C.lit 0) fun _ => C.unit)
+      if silent then C.unit else send.emit .printInt args[C.lit 42])
       (C.ret (C.lit 99))
   construction := by cases silent <;> simp only [Bool.false_eq_true,↓reduceIte] <;> effect_derivation
 
@@ -163,7 +162,8 @@ private def spin (silent : Bool) : VerifiedCCde.Effects.Kernel Op [] .u64 where
 #guard
   let r := eval (handler Spec.seededCtx) (spin false) () {seed := 0} 3
   match r.out with
-  | .error .timeout => r.events.map (·.args.x) == [42,42,42] && Result.ticks r.path == 3
+  | .error .timeout =>
+    r.events.map observation == [.printed 42,.printed 42,.printed 42] && Result.ticks r.path == 3
   | _ => false
 #guard
   let r := eval (handler Spec.seededCtx) (spin true) () {seed := 0} 11
@@ -171,18 +171,22 @@ private def spin (silent : Bool) : VerifiedCCde.Effects.Kernel Op [] .u64 where
   | .error .timeout => r.events.isEmpty && Result.ticks r.path == 11
   | _ => false
 
-private def sink : Handler Op Unit := fun _ _ _ => (0, ())
+private def sink : Handler Op Unit
+  | _, _, .draw, _, _ => (0, ())
+  | _, _, .printInt, _, _ => ((), ())
+
+private def printEvent : Event Op := Event.mk (result := none) .printInt args[42] ()
 
 private def marks (silent : Bool) : Nat → List (Observation Op)
   | 0 => []
-  | n+1 => .enter :: (if silent then [] else [.call ⟨.print,⟨42,0,0⟩,0⟩]) ++ marks silent n
+  | n+1 => .enter :: (if silent then [] else [.call printEvent]) ++ marks silent n
 
 /-- Both loops exhaust every budget. The complete finite prefix records
 exactly one body entry per unit, with one optional print for each entry. -/
 private theorem spin_prefix (silent : Bool) (n : Nat) :
     eval sink (spin silent) () () n = ⟨marks silent n, .error .timeout⟩ := by
   let body : Unit × Unit → Computation Op (Unit × Unit × Unit) := fun s =>
-    if silent then pure ((),s) else (Computation.record ⟨.print,⟨42,0,0⟩,0⟩ (pure ((),s)))
+    if silent then pure ((),s) else (Computation.record printEvent (pure ((),s)))
   let test : Unit → Except Semantics.Fault Bool := fun _ => .ok true
   have loop : runWhile test body n ((),()) = ⟨marks silent n, .error .timeout⟩ := by
     induction n with

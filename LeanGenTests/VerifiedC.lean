@@ -78,8 +78,9 @@ private def expected (input : Input) : Array UInt64 := Id.run do
   let bytes := squares.toList.map UInt32.toUInt8
   out := out.push (Benchmarks.Spec.decoding bytes (ys.map fun x => x.toUInt32.toUInt8)).toUInt64
   let (sum, printed) := Effects.Spec.runSeeded seed
+  let sample := Float.ofBits (0xbff0000000000000 ||| seed.toUInt64)
   return out.push sum ++ printed.map UInt32.toUInt64 ++ externalResult seed (xs.headD 0).toUInt32 ++
-    loopResult xs
+    loopResult xs ++ #[Effects.Mixed.updateTwice seed.toUInt64, sample.toBits]
 
 -- Use a printable, fixed-width encoding across process pipes, including zero and sign bits.
 private def encode (xs : Array Input) : IO String := do
@@ -106,7 +107,8 @@ private def decode (xs : Array Input) (s : String) : IO (Array (Array UInt64)) :
     -- The buffered example contributes three words. The external one contributes
     -- four events followed by the sum. The loop prints and draws once per entry.
     let loopOutput := 2 * ((loopWords left).size - 1) + 1
-    for _ in [0:3 + wordPairs.size + 3 + left.length + 3 + 5 + loopOutput] do
+    -- The mixed-width update and float echo each return one word.
+    for _ in [0:3 + wordPairs.size + 3 + left.length + 3 + 5 + loopOutput + 2] do
       let mut v : UInt64 := 0
       for i in [0:16] do
         let some c := data[off]? | throw (IO.userError "Truncated native result")
@@ -156,7 +158,9 @@ def run (config : Configuration) : IO Unit := do
     "sum_squares" Fixtures.SumOfSquares.Kernel.sumOfSquaresProc))
   let external ← emit dir "effects" Effects.External.checked
   let loop ← emit dir "loop" Effects.While.checked
+  let mixed ← emit dir "mixed" Effects.Mixed.checked
   let runner ← emit dir "runner" testProgram
+  let sources := #[runner, external, loop, mixed]
   let nativeHost := System.Platform.isLinux && System.Platform.target.startsWith "x86_64"
   unless nativeHost do
     let generator := (← IO.appDir) / "generateNativeTests"
@@ -166,20 +170,19 @@ def run (config : Configuration) : IO Unit := do
     for path in paths do
       discard <| IO.Process.run {cmd := "cc", args := #["-c", path.toString, "-o", (path.withExtension "o").toString]}
     let exe := (dir / "runner").toString
-    discard <| IO.Process.run {cmd := "cc", args := #[runner.toString, external.toString, loop.toString, "-o", exe]}
+    discard <| IO.Process.run {cmd := "cc", args := sources.map (·.toString) ++ #["-o", exe]}
     native {cmd := exe} config
     let fixtures := (← IO.appDir) / "nativeFixtures"
     IO.print (← IO.Process.run {cmd := fixtures.toString})
   else if (← IO.getEnv "LEAN_GEN_TEST_DOCKER") == some "1" then
-    IO.println "Docker runs the integer batch. The Lean runtime fixtures require x86-64 Linux."
-    let path ← IO.FS.realPath runner
-    let effects ← IO.FS.realPath external
-    let whilePath ← IO.FS.realPath loop
-    native {cmd := "docker", args := #["run", "--rm", "-i", "--network=none",
-      "--platform=linux/amd64", "--mount", s!"type=bind,src={path},dst=/runner.s,readonly",
-      "--mount", s!"type=bind,src={effects},dst=/effects.s,readonly",
-      "--mount", s!"type=bind,src={whilePath},dst=/loop.s,readonly",
-      "gcc:14-bookworm", "sh", "-ec", "cc /runner.s /effects.s /loop.s -o /tmp/runner && exec /tmp/runner"]} config
+    IO.println "Docker runs the native batch. The Lean runtime fixtures require x86-64 Linux."
+    let mut args := #["run", "--rm", "-i", "--network=none", "--platform=linux/amd64"]
+    for path in sources do
+      let source ← IO.FS.realPath path
+      let some file := path.fileName | throw (IO.userError s!"Missing file name for {path}")
+      args := args ++ #["--mount", s!"type=bind,src={source},dst=/inputs/{file},readonly"]
+    native {cmd := "docker", args := args ++ #["gcc:14-bookworm", "sh", "-ec",
+      "cc /inputs/*.s -o /tmp/runner && exec /tmp/runner"]} config
   else
     IO.println "Native execution skipped on this host. Run on x86-64 Linux for the complete suite."
 

@@ -25,7 +25,7 @@ theorem Domain.counter (h : Domain M Γ ρ R s names P)
   obtain ⟨b,slot⟩ := h.workspace.slots f pre.1 _ mem
   have work := h.workspace.working f pre.1
   exact ⟨b,slot.1,slot.slot M.lp (s := s) (work.declared decl),
-    h.setCounter pre slot.1 (work.act.fresh slot.1 (Nat.le_refl _) slot.bound) n⟩
+    h.writeFresh pre slot.1 (work.act.fresh slot.1 (Nat.le_refl _) slot.bound) 8 n⟩
 
 theorem Domain.startLoop {lo hi : ρ.denoteIn env → Except Fault Nat}
     {body : Nat → Action (ρ.denoteIn env)}

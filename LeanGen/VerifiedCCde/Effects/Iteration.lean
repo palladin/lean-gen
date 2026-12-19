@@ -9,7 +9,7 @@ namespace LeanGen.VerifiedCCde.Effects
 open LeanGen.Effects Preservation LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Logic
 open Cde (Region Ty Dim)
 
-variable {E S H : Type} {host : Host E H} {rel : S → H → Prop}
+variable {E : Family} {S H : Type} {host : Host E H} {rel : S → H → Prop}
     {env : Dim.Env} {R : Relation env} {ρ : Region} {t : Ty}
 open VerifiedCC.Spike (AByte)
 
@@ -48,7 +48,7 @@ theorem Valid.iteration (dom : Domain M Γ ρ R s names P) (grow : Growth s d)
   have right := occ.separate act counter.limit.bound (fun mem =>
     (gen.captured.fresh _ mem).excludes cells.right.prior)
   have fresh := dom.later (i := i) (d := d) valid cells.left cells.cursor counter.cursor.bound
-  have after := dom.setCounter (st := st') ⟨valid,stack⟩ cells.cursor fresh (j+1 : Nat)
+  have after := dom.writeFresh (st := st') ⟨valid,stack⟩ cells.cursor fresh 8 (j+1 : Nat)
   have done : HoldsState env M Γ ρ P st' ((f.write ib 8 (j+1 : Nat)).release ids) := by
     refine (dom.advance grow).leave gen area ⟨⟨after.1,?_⟩,after.2⟩
     have eq : f.write ib 8 (j+1 : Nat) =
