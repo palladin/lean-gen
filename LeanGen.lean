@@ -1,7 +1,7 @@
 import LeanGen.Cde.C32
 import LeanGen.Cde.Notation
 import LeanGen.Cde.ScalarRepresentation
-import LeanGen.Cde.Uniform
+import LeanGen.Cde.Relation
 import LeanGen.Semantics.ModuleReplay
 import LeanGen.Semantics.StaticArray
 import LeanGen.VerifiedCCde.Arithmetic

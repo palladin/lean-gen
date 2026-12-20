@@ -6,7 +6,7 @@ set_option autoImplicit false
 namespace LeanGenTests.Procedures
 
 open LeanGen LeanGenTests.Fixtures.Procedures
-open LeanGen.VerifiedCCde (top compileModule compileWritable)
+open LeanGen.VerifiedCCde (top compileKernel compileModule compileWritable)
 open scoped LeanGen.Cde
 
 -- Applying a related callee to a computed scalar and a sized array preserves the relation.
@@ -41,6 +41,7 @@ private def foreignCaller : Except String VerifiedCCde.Checked := do
     top.define "caller" (Kernel.squarePlusOne top square))
 
 #guard !foreignCaller.isOk
+
 private def checkProc {ps : List CdeTop.Param} {r : Cde.Scalar} (name : String)
     (proc : top.Proc ps r) := compileModule (top.define name proc)
 
@@ -202,6 +203,28 @@ private def wrongMainResult (C : CdeTop) : C.Proc [] .u64 := C.procBody (C.ret (
 #guard !(checkProc "main" (wrongMainResult top)).isOk
 #guard !(Semantics.runProc "main" plusTwo).isOk
 #guard !(checkProc "main" (plusTwo top)).isOk
+
+-- Standalone exports follow the same ABI as linked procedures. The C storage
+-- type alone cannot distinguish Int32 from UInt32.
+private def exitCode : CdeTop.Kernel [] .i32 := .of fun C => C.procBody (C.ret (C.lit 0))
+private def echoInt : CdeTop.Kernel [.base .i32] .i32 := .of fun C =>
+  C.argBase "x" fun x => C.procBody (C.ret x)
+
+#guard (compileKernel "main" exitCode).isOk
+#guard !(compileKernel "main" Kernel.pairedCursors).isOk
+#guard !(compileKernel "main" echoInt).isOk
+#guard !(compileKernel "abs" echoInt).isOk
+#guard !(compileKernel "lean_gen_cast" echoInt).isOk
+#guard (compileKernel "abs_offset" echoInt).isOk
+
+private def dimension : Cde.Dim → CdeTop.Kernel [] .u64 := fun n =>
+  .of fun C => C.procBody (C.ret (C.sizeOps.toUInt64 (C.dim n)))
+
+-- A standalone kernel with no array parameters has no runtime dimension slots.
+#guard !(Semantics.runKernel "dimension" (dimension (.param 0))).isOk
+#guard !(compileKernel "dimension" (dimension (.param 0))).isOk
+#guard (compileKernel "dimension" (dimension (.fixed (2^64 - 1)))).isOk
+#guard !(compileKernel "dimension" (dimension (.fixed (2^64)))).isOk
 
 private def shapeDecl : CdeTop.Prototype := ⟨"shape", [.array .u8, .base .u32, .array .u8], .u64⟩
 private def swapDecl : CdeTop.Prototype := ⟨"swapped_dimensions", [.array .u8, .array .u8], .u64⟩

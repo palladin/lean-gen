@@ -172,6 +172,12 @@ example (C : Cde) (_f : C.Exp .empty .f32) (_i : C.Exp .empty .i32) : True := by
 example : execute (backend.withAccumulator (backend.int Int32.minValue) fun x =>
     backend.decr x) = .ok Int32.maxValue := rfl
 
+-- Minimum and maximum must compare in the signedness of the operands.
+example : execute (backend.ret (backend.imin (backend.int 1) (backend.int (-1)))) = .ok (-1) := rfl
+example : execute (backend.ret (backend.imax (backend.u32 0xffffffff) (backend.u32 1))) =
+    .ok 0xffffffff := rfl
+example : execute (backend.ret (backend.modConst (backend.u32 17) 5)) = .ok 2 := rfl
+
 example (x : Int32) :
     execute (backend.ret (backend.ofInt .i64 (backend.int x))) = .ok x.toInt64 := rfl
 

@@ -30,7 +30,7 @@ theorem demodQuadFm_correct (gain : Float32) (samples : List (Float32 × Float32
     have curr : i+1 < samples.length := by omega
     simp only [mul_apply, add_apply, sub_apply, lit_apply, Cde.C32.arg, Cde.C32.mulConj,
       Cde.complex, Cde.atan2,
-      Cde.MathOp.eval, getAtIndex_array,
+      Cde.MathOp.eval, Cde.MathOp.eval32, getAtIndex_array,
       indexNext_apply, indexMin_apply, Cde.Dim.eval, bind_ok, pure_eq_ok, List.size_toArray,
       List.length_map, Nat.min_self, Nat.min_eq_left (Nat.le_of_lt curr), List.getElem?_toArray,
       List.getElem?_map, List.getElem?_eq_getElem prev, List.getElem?_eq_getElem curr,

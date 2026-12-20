@@ -13,7 +13,7 @@ def scalarTag : Cde.Scalar → Nat
   | .f32 => 8 | .f64 => 9
 
 private def scalar (tag : UInt64) : Cde.Scalar :=
-  match tag.toNat with
+  match tag with
   | 0 => .u8 | 1 => .u16 | 2 => .u32 | 3 => .u64
   | 4 => .i8 | 5 => .i16 | 6 => .i32 | 7 => .i64
   | 8 => .f32 | _ => .f64
@@ -34,44 +34,42 @@ def FloatOp.tag : FloatOp → Nat
   | .math .sin => 9 | .math .cos => 10 | .math .rem => 11
   | .math .exp => 12 | .math .log => 13
 
+/-- Both floating-point widths use the same operation numbers at the ABI. -/
+@[inline] def FloatOp.ofTag (tag : UInt64) : FloatOp :=
+  match tag with
+  | 0 => .add | 1 => .sub | 2 => .mul | 3 => .div
+  | 4 => .eq | 5 => .lt
+  | 7 => .math .atan | 8 => .math .atan2
+  | 9 => .math .sin | 10 => .math .cos | 11 => .math .rem
+  | 12 => .math .exp | 13 => .math .log
+  | _ => .gt
+
 @[export lean_gen_f32]
 def f32 (op x y : UInt64) : UInt64 :=
   let a := Float32.ofBits x.toUInt32
   let b := Float32.ofBits y.toUInt32
-  match op.toNat with
-  | 0 => (a + b).toBits.toUInt64
-  | 1 => (a - b).toBits.toUInt64
-  | 2 => (a * b).toBits.toUInt64
-  | 3 => (a / b).toBits.toUInt64
-  | 7 => a.atan.toBits.toUInt64
-  | 8 => (a.atan2 b).toBits.toUInt64
-  | 9 => a.sin.toBits.toUInt64
-  | 10 => a.cos.toBits.toUInt64
-  | 12 => a.exp.toBits.toUInt64
-  | 13 => a.log.toBits.toUInt64
-  | 11 => (Cde.floatRem a.toFloat b.toFloat).toFloat32.toBits.toUInt64
-  | 4 => if a == b then 1 else 0
-  | 5 => if a < b then 1 else 0
-  | _ => if a > b then 1 else 0
+  match FloatOp.ofTag op with
+  | .add => (a + b).toBits.toUInt64
+  | .sub => (a - b).toBits.toUInt64
+  | .mul => (a * b).toBits.toUInt64
+  | .div => (a / b).toBits.toUInt64
+  | .eq => if a == b then 1 else 0
+  | .lt => if a < b then 1 else 0
+  | .gt => if a > b then 1 else 0
+  | .math fn => (fn.eval32 a b).toBits.toUInt64
 
 @[export lean_gen_f64]
 def f64 (op x y : UInt64) : UInt64 :=
   let a := Float.ofBits x
   let b := Float.ofBits y
-  match op.toNat with
-  | 0 => (a + b).toBits
-  | 1 => (a - b).toBits
-  | 2 => (a * b).toBits
-  | 3 => (a / b).toBits
-  | 7 => a.atan.toBits
-  | 8 => (a.atan2 b).toBits
-  | 9 => a.sin.toBits
-  | 10 => a.cos.toBits
-  | 12 => a.exp.toBits
-  | 13 => a.log.toBits
-  | 11 => (Cde.floatRem a b).toBits
-  | 4 => if a == b then 1 else 0
-  | 5 => if a < b then 1 else 0
-  | _ => if a > b then 1 else 0
+  match FloatOp.ofTag op with
+  | .add => (a + b).toBits
+  | .sub => (a - b).toBits
+  | .mul => (a * b).toBits
+  | .div => (a / b).toBits
+  | .eq => if a == b then 1 else 0
+  | .lt => if a < b then 1 else 0
+  | .gt => if a > b then 1 else 0
+  | .math fn => (fn.eval64 a b).toBits
 
 end LeanGen.Runtime

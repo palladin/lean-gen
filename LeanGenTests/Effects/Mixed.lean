@@ -47,6 +47,8 @@ def checked :=
   VerifiedCCde.compile #[function "update_twice" sig update, function "echo_float" sig echo]
 
 #guard checked.isOk
+#guard !(compile "lean_gen_update" sig echo).isOk
+#guard !(compile "main" sig update).isOk
 #guard (eval handler update 5 [] 0).out.toOption == some (26, [15,5])
 #guard (eval handler echo (-2.5) [] 0).out.toOption == some (-2.5, [])
 

@@ -2,6 +2,7 @@ import LeanGen.VerifiedCCde.Examples
 import LeanGen.VerifiedCCde.Viewer
 import LeanGenTests.Fixtures.Procedures.Kernel
 import LeanGenTests.Fixtures.SumOfSquares.Kernel
+import LeanGenTests.VerifiedC.Conversions
 
 /-! Generate typed C adapters for the Lean array tests. In a 64-bit Lean ByteArray
 the header takes three words. The harness stores an element count in the next word. -/
@@ -60,6 +61,18 @@ private def reduction (name : String) : Build Unit := do
   let value ← snapshot (callExpr name ty (← args buf (ptr word)))
   emit (.ret (some value))
 
+/-- Exercise the Cde cast for each type pair using raw input and output bits. -/
+private def conversion : Build Unit := do
+  let pair ← parameter word
+  let input ← parameter word
+  for (src, dst) in conversions, i in [:conversions.size] do
+    let x : Exp .empty (.scalar src) := ⟨pure (cast (scalar src) input)⟩
+    branch (cmp .eq pair (literal i)) (do
+      let value ← (backend.cast dst x).run
+      emit (.ret (some (cast word value)))) (pure ())
+  ensure (boolean false)
+  emit (.ret (some (literal 0)))
+
 private def fixtures : Except String (Array Function) := do
   return #[
     kernel "inline_matrix" inlineMatrix,
@@ -68,6 +81,8 @@ private def fixtures : Except String (Array Function) := do
     kernel "particle_moment" Fixtures.Memory.Kernel.particleMomentProc,
     ← wordPair "test_div" .i64 (fun C => C.div),
     ← wordPair "test_rem" .i64 (fun C => C.mod),
+    ← wordPair "test_rem32" .f32 (fun C => C.rem),
+    ← wordPair "test_rem64" .f64 (fun C => C.rem),
     ← wordPair "test_shl" .u64 (fun C => C.shiftLeft),
     ← wordPair "test_shr" .u64 (fun C => C.shiftRight),
     ← wordPair "test_sar" .i64 (fun C => C.shiftRight)]
@@ -80,6 +95,7 @@ def nativeFixtures : Except String Checked := do
     if f.body.isSome then
       unit ← addEntry unit ("test_" ++ f.name) (ptr word) (adapter f)
   unit ← ((← fractalFunctions) ++ (← fixtures)).foldlM addFunction unit
+  unit ← addEntry unit "test_conversion" word conversion
   unit ← addEntry unit "test_mandelbrot_frame" (ptr (scalar .u32)) (frameWrapper "mandelbrot_frame")
   for name in #["direct_sum", "sum_of_squares"] do
     unit ← addEntry unit ("test_" ++ name) word (reduction name)

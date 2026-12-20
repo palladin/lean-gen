@@ -79,6 +79,15 @@ private def samples : CdeTop.Kernel [.base .f32, .base .f32] .f32 := .of fun C =
 
 #guard Semantics.evalKernel samples (3,4) matches .ok 25
 
+-- Both components of the right-hand side must be read before the first write.
+private def rotate : CdeTop.Kernel [] .f32 := .of fun C =>
+  C.procBody <| (Cde.C32.lit C 3 4).withLocal fun p =>
+    let z := Cde.C32.read p
+    C.seq (Cde.C32.assign p ((C.complex z.imag z.real).conj.scale (C.lit 2))) <|
+      C.ret (C.add z.real z.imag)
+
+#guard Semantics.evalKernel rotate () matches .ok 2
+#guard (VerifiedCCde.compileKernel "rotate" rotate).isOk
 #guard (VerifiedCCde.compileKernel "scratch" scratch).isOk
 #guard (VerifiedCCde.compileKernel "complex_buffer" samples).isOk
 #guard (VerifiedCCde.compileKernel "lookup" (lookup #[1, 2, 3])).isOk

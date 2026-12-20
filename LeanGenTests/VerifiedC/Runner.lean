@@ -35,26 +35,29 @@ private def putWord (x : Expr) : Build Unit := do
     let digit := arith .bitAnd (arith .shr v shift) (literal 15)
     emit (.expr (callExpr "putchar" ty #[cast flag (arith .add digit (literal 65))]))
 
-private def getArray : Build (Expr × Expr) := do
-  let n ← getWord
-  ensure (cmp .le n (literal capacity))
+private def wordBuffer : Build Expr := do
   let t := scalar .u32
   let buf ← declare (qual (.array t (.fixed capacity))) #[] true
-  let p := value (ptr t) (.conv .arrayDecay buf false false)
+  return value (ptr t) (.conv .arrayDecay buf false false)
+
+-- Preserve the original low bytes for decoding even after square_in_place mutates the words.
+private def getArray : Build (Expr × Expr × Expr) := do
+  let n ← getWord
+  ensure (cmp .le n (literal capacity))
+  let words ← wordBuffer
+  let bytes ← wordBuffer
   counted (pure (literal 0)) (pure n) fun i => do
     let x ← getWord
-    emit (assign (← ofExcept (deref (← element p i))) (cast t x))
-  return (n, p)
+    let store := fun (p v : Expr) => do
+      emit (assign (← ofExcept (deref (← element p i))) (cast (scalar .u32) v))
+    store words x
+    store bytes (arith .bitAnd x (literal 255))
+  return (n, words, bytes)
 
 private def invoke (name : String) (args : Array Expr) (result := word) : Build Unit := do
   let ty := FunType.mk result (args.toList.map (·.ty)) false true
   let x ← snapshot (callExpr name ty args)
   putWord x
-
-private def lowBytes (n p : Expr) : Build Unit :=
-  counted (pure (literal 0)) (pure n) fun i => do
-    let cell ← ofExcept (deref (← element p i))
-    emit (assign cell (cast cell.ty (arith .bitAnd (read cell) (literal 255))))
 
 -- The host is compiled separately from the kernel. Only the test pipe
 -- uses whole words. The imports have their own argument and result types.
@@ -102,19 +105,16 @@ private def runEffects : Build Unit := do
   invoke "echo_float" #[arith .bitOr (literal 0xbff0000000000000) seed]
 
 private def runCase : Build Unit := do
-  let (n, xs) ← getArray
-  let (m, ys) ← getArray
+  let (n, xs, leftBytes) ← getArray
+  let (m, ys, rightBytes) ← getArray
   for name in #["sum_squares", "sum", "sum_squares_even"] do
     invoke name #[n, xs]
   for e in Examples.Strymonas.wordPairs do invoke e.name #[n, xs, m, ys]
   invoke "point_norm" #[cast (scalar .u32) n, cast (scalar .u32) m] (scalar .u32)
-  lowBytes m ys
-  -- The codec receives byte values widened to separate 32-bit cells.
   invoke "square_in_place" #[n, xs]
   counted (pure (literal 0)) (pure n) fun i => do
     putWord (read (← ofExcept (deref (← element xs i))))
-  lowBytes n xs
-  invoke "decoding" #[n, xs, m, ys]
+  invoke "decoding" #[n, leftBytes, m, rightBytes]
   runEffects
 
 private def entry : Build Unit := do

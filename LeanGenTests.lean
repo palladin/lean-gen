@@ -1,4 +1,5 @@
 import LeanGenTests.Basic
+import LeanGenTests.Differential
 import LeanGenTests.Effects
 import LeanGenTests.Mandelbrot
 import LeanGenTests.Memory

@@ -23,12 +23,6 @@ structure Mutable (f : Store) (i : Nat) (k : Cde.Scalar) (xs : Array k.denote) (
 variable {w : World} {f : Store} {k : Cde.Scalar} {xs : Array k.denote}
     {x : k.denote} {i data j z : Nat} {a idx e : Expr}
 
-theorem scalarDeref_ok (ta : a.ty = ptr (scalar k)) (idx : Expr) :
-    deref (indexed a idx k) = .ok (elementLval a idx k) := by
-  unfold elementLval indexed
-  rw [ta]
-  rfl
-
 theorem Mutable.update (h : Mutable f i k xs data) (lt : j < xs.size) (rep : Represents k x z) :
     Mutable (f.setElement data k j z) i k (xs.set j x lt) data := by
   obtain ⟨⟨fit, len, ptr, buf⟩, sepLen, sepPtr⟩ := h

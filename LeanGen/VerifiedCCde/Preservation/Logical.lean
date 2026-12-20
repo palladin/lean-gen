@@ -18,11 +18,6 @@ private theorem logical_inert (d : Bool)
   cases d <;> simp only [logical, Bool.false_eq_true, ↓reduceIte] at * <;> scalar_inert
   all_goals first | scalar_ub step | exact fun ready => step _ (ready.1 r (by simp))
 
-private theorem logical_source (d : Bool) (a b : Expr) :
-    Inert X.L X.act m (.src (value flag (logical d a b))) := by
-  cases d <;> simp only [value, logical, Bool.false_eq_true, ↓reduceIte] <;> scalar_inert
-  all_goals first | scalar_ub id | simp [RedInSlice]
-
 private theorem logical_result (d : Bool) (prior : Reads fp)
     (h : Settles X m (isValue (.int (flagValue y))) (.src b)) :
     Settles X m (isValue (.int (flagValue y))) (.seqd (logical d a b) flag fp (.src b)) := by
@@ -67,7 +62,8 @@ theorem Settles.logicalGuard (d : Bool)
     (right : x ≠ d → Settles X m (isValue (.int (flagValue y))) (.src b)) :
     Settles X m (isValue (.int (flagValue (if x = d then d else y))))
       (.src (value flag (logical d a b))) := by
-  refine source (logical_source ..) (Red.unfold (es := [a]) (by cases d <;> rfl)) ?_ ?_
+  refine source (inert_src (by cases d <;> intros <;> simp [value, logical]))
+    (Red.unfold (es := [a]) (by cases d <;> rfl)) ?_ ?_
   · intro t m' red
     cases d <;> simp only [value, logical, Bool.false_eq_true, ↓reduceIte] at red <;> cases red
     all_goals rename_i kids; simp [vmKids, kidsOf] at kids

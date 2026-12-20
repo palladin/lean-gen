@@ -185,24 +185,32 @@ def floatRem (x y : Float) : Float :=
     let result := (dividend % divisor).toUInt64.toFloat.scaleB (f - 53)
     if x < 0 then -result else result
 
+/-- Keep the binary32 implementation unboxed in the native runtime. -/
+@[inline] def MathOp.eval32 (op : MathOp) (x y : Float32) : Float32 :=
+  match op with
+  | .sin => x.sin
+  | .cos => x.cos
+  | .exp => x.exp
+  | .log => x.log
+  | .atan => x.atan
+  | .atan2 => x.atan2 y
+  | .rem => (floatRem x.toFloat y.toFloat).toFloat32
+
+/-- Keep the binary64 implementation unboxed in the native runtime. -/
+@[inline] def MathOp.eval64 (op : MathOp) (x y : Float) : Float :=
+  match op with
+  | .sin => x.sin
+  | .cos => x.cos
+  | .exp => x.exp
+  | .log => x.log
+  | .atan => x.atan
+  | .atan2 => x.atan2 y
+  | .rem => floatRem x y
+
 /-- The second operand is zero for unary calls. The arguments to atan2 are y, x. -/
 def MathOp.eval (op : MathOp) (k : Scalar) [h : IsFloat k] : k.denote → k.denote → k.denote :=
   match k, h with
-  | .f32, _ => fun x y => match op with
-    | .sin => x.sin
-    | .cos => x.cos
-    | .exp => x.exp
-    | .log => x.log
-    | .atan => x.atan
-    | .atan2 => x.atan2 y
-    | .rem => (floatRem x.toFloat y.toFloat).toFloat32
-  | .f64, _ => fun x y => match op with
-    | .sin => x.sin
-    | .cos => x.cos
-    | .exp => x.exp
-    | .log => x.log
-    | .atan => x.atan
-    | .atan2 => x.atan2 y
-    | .rem => floatRem x y
+  | .f32, _ => op.eval32
+  | .f64, _ => op.eval64
 
 end LeanGen.Cde

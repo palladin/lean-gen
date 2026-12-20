@@ -1,6 +1,7 @@
 import LeanGen.Examples.Mandelbrot.Spec
 import LeanGen.Examples.Mandelbrot.Viewer.Frames
 import LeanGenTests.VerifiedC.Buffers
+import LeanGenTests.VerifiedC.Conversions
 import LeanGenTests.Fixtures.Procedures.Spec
 import LeanGenTests.Fixtures.Memory.Spec
 
@@ -16,9 +17,12 @@ private opaque escape (x y limit : UInt32) : UInt32
 @[extern "test_mandelbrot_frame"]
 private opaque referenceFrame (phaseBits : UInt64) (output : ByteArray) : ByteArray
 
+@[extern "test_conversion"] private opaque conversion (pair bits : UInt64) : UInt64
 @[extern "test_guard"] private opaque guardLoop (x : UInt64) : UInt64
 @[extern "test_div"] private opaque quotient (x y : UInt64) : UInt64
 @[extern "test_rem"] private opaque remainder (x y : UInt64) : UInt64
+@[extern "test_rem32"] private opaque rem32 (x y : UInt32) : UInt32
+@[extern "test_rem64"] private opaque rem64 (x y : UInt64) : UInt64
 @[extern "test_shl"] private opaque shl (x y : UInt64) : UInt64
 @[extern "test_shr"] private opaque shr (x y : UInt64) : UInt64
 @[extern "test_sar"] private opaque sar (x y : UInt64) : UInt64
@@ -52,6 +56,39 @@ private def checkWords : IO Unit := do
       unless particle first second mass.toBits == (Memory.Spec.particleMoment first second mass).toBits do
         throw (IO.userError s!"Nested record mismatch at {x}, {y}")
   IO.println "Signed arithmetic, shifts, linked calls, nested storage and aliasing checks passed"
+
+open LeanGen LeanGenTests.VerifiedC in
+private def checkConversions : IO Unit := do
+  let inputs : Array UInt64 := #[0, 1, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fffffff,
+    0x80000000, 0xffffffff, 0x7fffffffffffffff, 0x8000000000000000, 0xffffffffffffffff,
+    0x3fc00000, 0xbfc00000, 0x7f800000, 0xff800000, 0x7fc00000,
+    0x3ff8000000000000, 0xbff8000000000000, 0x7ff0000000000000, 0xfff0000000000000,
+    0x7ff8000000000000]
+  for (src, dst) in conversions, i in [:conversions.size] do
+    for bits in inputs do
+      let expected := (dst.toBits (src.convert dst (src.ofBits bits.toNat))).toUInt64
+      let got := conversion i.toUInt64 bits
+      -- A precision change may canonicalize NaNs. Still distinguish the two signed zeros.
+      let isNaN := fun x : UInt64 => match dst with
+        | .f32 => (Float32.ofBits x.toUInt32).isNaN
+        | .f64 => (Float.ofBits x).isNaN
+        | .int _ => false
+      unless got == expected || (isNaN expected && isNaN got) do
+        throw (IO.userError s!"Conversion {i} of {bits} returned {got}, expected {expected}")
+  IO.println s!"{conversions.size} scalar conversions passed on {inputs.size} bit patterns"
+
+-- Exact examples distinguish truncation from rounding and preserve negative zero.
+private def checkRemainders : IO Unit := do
+  let cases : Array (Float × Float × Float) :=
+    #[(5.5, 2, 1.5), (-5.5, 2, -1.5), (5.5, -2, 1.5), (-4, 2, -0.0), (1, 1 / 0, 1)]
+  for (x, y, expected) in cases do
+    unless rem32 x.toFloat32.toBits y.toFloat32.toBits == expected.toFloat32.toBits &&
+        rem64 x.toBits y.toBits == expected.toBits do
+      throw (IO.userError s!"Floating-point remainder mismatch at {x}, {y}")
+  for (x, y) in (#[(1, 0), (1 / 0, 2), (1, 0 / 0)] : Array (Float × Float)) do
+    unless (Float32.ofBits (rem32 x.toFloat32.toBits y.toFloat32.toBits)).isNaN &&
+        (Float.ofBits (rem64 x.toBits y.toBits)).isNaN do
+      throw (IO.userError s!"Expected NaN for the remainder at {x}, {y}")
 
 private def checkPixels (name : String) (ms : UInt64) (expected : Array UInt32)
     (pixels : ByteArray) : IO Unit := do
@@ -107,6 +144,8 @@ private def checkViewer (run : Window IO ByteArray → IO Nat → IO Unit) : IO 
 
 def main : IO Unit := do
   checkWords
+  checkRemainders
+  checkConversions
   LeanGenTests.VerifiedC.Buffers.run
   let points : Array (Float32 × Float32 × UInt32) :=
     #[(0, 0, 0), (0, 0, 50), (-2, 0, 50), (1, 0, 50), (2, 0, 50),

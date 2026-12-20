@@ -26,10 +26,6 @@ def bitwise {k : Cde.IntType} (op : Cde.BitOp k) : k.denote → k.denote → k.d
 /-- A location is a state projection and update, not an object expression. -/
 abbrev Location := Cde.Location
 
-/-- Access an outer local after a new local has extended the state. -/
-abbrev Location.weaken {τ : Type} (loc : Location σ α) : Location (τ × σ) α :=
-  ⟨fun s => loc.get s.2, fun v s => (s.1, loc.set v s.2), fun v s => loc.get_set v s.2⟩
-
 /-- Faults in the semantic interpretation of a kernel. -/
 inductive Fault where
   | outOfBounds

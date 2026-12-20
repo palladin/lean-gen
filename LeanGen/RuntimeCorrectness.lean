@@ -49,19 +49,18 @@ private theorem decoded32 (x : Float32) : decode .f32 x.toBits.toUInt64 = x := b
 private theorem decoded64 (x : Float) : decode .f64 x.toBits = x := by
   simpa [Cde.Scalar.toBits] using decode_toBits .f64 x
 
+theorem FloatOp.ofTag_tag (op : FloatOp) : ofTag op.tag.toUInt64 = op := by
+  cases op <;> first | rfl | (rename_i fn; cases fn <;> rfl)
+
 theorem f32_correct (op : FloatOp) (x y : UInt64) :
     op.matches .f32 x y (f32 op.tag.toUInt64 x y) := by
-  cases op
-  case math f => cases f <;> apply decoded32
-  all_goals first | apply decoded32 | rfl | simp [FloatOp.matches, FloatOp.tag, f32]
+  rw [f32, FloatOp.ofTag_tag]
+  cases op <;> first | apply decoded32 | rfl
 
 theorem f64_correct (op : FloatOp) (x y : UInt64) :
     op.matches .f64 x y (f64 op.tag.toUInt64 x y) := by
-  cases op
-  case math f =>
-    cases f <;> simp [FloatOp.matches, FloatOp.tag, f64, decoded64, Cde.MathOp.eval] <;>
-      simp [decode, Cde.Scalar.ofBits]
-  all_goals simp [FloatOp.matches, FloatOp.tag, f64, decoded64] <;>
+  rw [f64, FloatOp.ofTag_tag]
+  cases op <;> simp [FloatOp.matches, decoded64, Cde.MathOp.eval] <;>
     simp [decode, Cde.Scalar.ofBits]
 
 end LeanGen.Runtime

@@ -49,12 +49,12 @@ private def check (name : String) (fn : ByteArray → ByteArray → ByteArray �
     (a b : Cde.Scalar) (xs : List a.denote) (expected : List b.denote)
     (ys : List a.denote := []) : IO Unit := do
   let data := encode b expected
+  let padding := fun n => ByteArray.mk (Array.replicate (n * (b.width / 8)) 0xa5)
   for extra in [0, 3] do
     let capacity := expected.length + extra
-    let out := count capacity ++
-      ByteArray.mk (Array.replicate (capacity * (b.width / 8)) 0xa5)
+    let out := count capacity ++ padding capacity
     let result := fn (encode a xs) (encode a ys) out.markLinear
-    let want := data ++ out.extract data.size out.size
+    let want := data ++ padding extra
     unless result == want do
       throw (IO.userError s!"{name} output mismatch with {xs.length} inputs, capacity {capacity}")
 
@@ -87,8 +87,9 @@ private def radio : IO Unit := do
     check "am_modulate" amModulate .f32 .f32 xs (AmRadio.Spec.amModulate 2 0.5 xs ys) ys
     let channels := xs.zip ys
     check "fm_mono" fmMono .f32 .f32 xs (StreamItFm.Spec.monauralize channels) ys
-    check "fm_quadrature" fmQuadrature .f32 .f32 (channels.map Prod.fst)
-      (GnuRadioFm.Spec.demodQuadFm Float32.atan2 1.5 channels) (channels.map Prod.snd)
+    -- Let the native kernel handle unequal lengths. Only the spec zips the planes.
+    check "fm_quadrature" fmQuadrature .f32 .f32 xs
+      (GnuRadioFm.Spec.demodQuadFm Float32.atan2 1.5 channels) ys
 
 def run : IO Unit := do
   for xs in ([[], [1,2,3], [65_536], [0xffffffffffffffff, 0x8000000000000000, 7],

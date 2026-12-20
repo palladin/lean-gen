@@ -75,8 +75,8 @@ private def expected (input : Input) : Array UInt64 := Id.run do
   let norm := Fixtures.Memory.Spec.pointNorm xs.length.toUInt32 ys.length.toUInt32
   let (count, squares) := Fixtures.Memory.Spec.squareInPlace (xs.toArray.map Int32.toUInt32)
   out := (out.push norm.toUInt64).push count.toUInt64 ++ squares.map UInt32.toUInt64
-  let bytes := squares.toList.map UInt32.toUInt8
-  out := out.push (Benchmarks.Spec.decoding bytes (ys.map fun x => x.toUInt32.toUInt8)).toUInt64
+  let bytes := fun words : List Int32 => words.map (fun x => x.toUInt32.toUInt8)
+  out := out.push (Benchmarks.Spec.decoding (bytes xs) (bytes ys)).toUInt64
   let (sum, printed) := Effects.Spec.runSeeded seed
   let sample := Float.ofBits (0xbff0000000000000 ||| seed.toUInt64)
   return out.push sum ++ printed.map UInt32.toUInt64 ++ externalResult seed (xs.headD 0).toUInt32 ++
@@ -129,7 +129,10 @@ private def native (cmd : IO.Process.SpawnArgs) (config : Configuration) : IO Un
   let seeds := Effects.boundarySeeds
   let fixed := boundaryInputs.mapIdx fun i xs =>
     (xs, boundaryInputs[boundaryInputs.size - 1 - i]!, seeds[i % seeds.size]!)
-  let result ← test.run config (fixed ++ #[([], [], 0), ([1, 2, 3], [4, 5, 6], 42)])
+  -- A 255 byte contributes only zeros. Exercise it on both sides and across a run boundary.
+  let cases : Array Input := #[([255], [255], 0), ([255, 0, 254], [254, 255, 0], 1),
+    ([], [], 0), ([1, 2, 3], [4, 5, 6], 42)]
+  let result ← test.run config (cases ++ fixed)
   if let some failure := result.failure then
     throw (IO.userError s!"Native mismatch after {result.shrinks} shrinks: {repr failure}")
   IO.println s!"x86-64 Linux: {result.checked} cases passed all 11 benchmarks, record, in-place and effects checks"

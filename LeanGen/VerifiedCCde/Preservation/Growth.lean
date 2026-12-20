@@ -1,4 +1,5 @@
-import LeanGen.VerifiedCCde.Preservation.Return
+import LeanGen.VerifiedCCde.Preservation.FunctionTable
+import LeanGen.VerifiedCCde.Preservation.Kernel
 import LeanGen.VerifiedCCde.Preservation.StorageRules
 
 /-! The static part of statement compilation. It applies also to unreachable
@@ -151,11 +152,6 @@ theorem expr {gen : Build Expr} (stable : ∀ {s t e}, gen s = .ok (e,t) → s =
 theorem liftExcept (e : Except String α) : Builds (ofExcept e) := by
   intro s a t ok
   cases (ofExcept_ok ok).1
-  exact Growth.refl _
-
-theorem getState : Builds (get : Build Context) := by
-  intro s a t ok
-  cases ok
   exact Growth.refl _
 
 theorem ofFn {n : Nat} {f : Fin n → Build α} (h : ∀ i, Builds (f i)) :

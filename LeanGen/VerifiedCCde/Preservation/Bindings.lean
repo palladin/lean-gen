@@ -169,11 +169,4 @@ theorem Formals.bindings (h : Formals env R s args S t) (lp : LP64 w)
     simp only [pushArray, pushParam, Array.size_push]
     exact (supplied f pre).2
 
-theorem Formals.noSymbols (h : Formals env R s args S t)
-    (none : ∀ {ps r a b}, R.symbol ps r a b → False) :
-    ∀ {ps r a b}, S.symbol ps r a b → False := by
-  induction h with
-  | nil => exact none
-  | scalar _ ih | array _ _ ih => exact ih none
-
 end LeanGen.VerifiedCCde.Preservation

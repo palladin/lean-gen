@@ -1,4 +1,5 @@
 import LeanGen.CdeTop.Projection
+import LeanGen.NativeABI
 import LeanGen.VerifiedCCde.Operations
 import LeanCFrontend.Check.Checker
 import VerifiedCC.Compile.Pipeline
@@ -84,8 +85,13 @@ def addEntry (p : Ast.Program) (name : String) (result : QualType) (run : Build 
     !p.functions.any (fun prev => prev.name == d.name && prev.body.isNone && prev.type.same d.type)
   return program ((p.functions ++ added).push (declaration name ty (some body))) c.composites
 
+/-- Check every Cde export, including standalone and effectful kernels. Runtime
+wrappers use `addEntry` directly and may define reserved symbols. -/
 def addFunction (p : Ast.Program) (f : Function) : Except String Ast.Program :=
-  addEntry p f.name (scalar f.result) f.run
+  addEntry p f.name (scalar f.result) fun s => do
+    let (_, c) ← f.run s
+    NativeABI.validateProcedure f.name (c.params.isEmpty && f.result == .i32)
+    return ((), c)
 
 def translate (functions : Array Function) : Except String Ast.Program :=
   functions.foldlM addFunction (program)

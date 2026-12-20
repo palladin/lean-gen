@@ -72,10 +72,7 @@ theorem Settles.arithmetic {op : ArithOp} {k : ArithKind} {s : Bool} {width : Na
     Settles X m (isValue (.int z)) (.src (value ty (.arith op k a b false))) := by
   refine IntNode.eval ?_ left right
   refine ⟨?_, rfl, ?_, fun _ _ => arith_inert, ?_, fun _ _ h _ => .arith kind h result, ?_⟩
-  · unfold value
-    scalar_inert
-    · scalar_ub id
-    · simp [RedInSlice]
+  · exact inert_src (by intros; simp [value])
   · intro t m' red
     unfold value at red
     cases red with
@@ -123,10 +120,7 @@ theorem Settles.comparison {k : CmpKind} {i : LeanCFrontend.IntKind}
       (.src (value flag (.cmp op k a b false))) := by
   refine IntNode.eval ?_ left right
   refine ⟨?_, rfl, ?_, fun _ _ => cmp_inert, ?_, fun _ _ h _ => .cmpInt kind h, ?_⟩
-  · unfold value
-    scalar_inert
-    · scalar_ub id
-    · simp [RedInSlice]
+  · exact inert_src (by intros; simp [value])
   · intro t m' red
     unfold value at red
     cases red with

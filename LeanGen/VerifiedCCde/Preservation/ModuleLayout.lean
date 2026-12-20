@@ -91,7 +91,7 @@ theorem rendered (compiled : compile fs = .ok u)
         unfold translate at hx
         rw [hx] at ok
         exact ok
-      obtain ⟨d,build,rfl⟩ := addEntry_ok (build := last.run) add
+      obtain ⟨d,build,rfl⟩ := addFunction_ok add
       rcases Array.mem_push.mp mem with old | rfl
       · obtain ⟨cs,c,loc⟩ := ih prev hx (fun f mem => all f (Array.mem_push.mpr (.inl mem))) _ old
         exact ⟨cs,c,loc.advance (all last (Array.mem_push.mpr (.inr rfl)) _ _ build)⟩

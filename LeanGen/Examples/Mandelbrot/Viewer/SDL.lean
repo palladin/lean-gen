@@ -22,7 +22,11 @@ private opaque present (pixels : @& ByteArray) : IO Unit
 private opaque setTitle (title : @& String) : IO Unit
 
 def window : Window IO ByteArray where
-  create title w h := create title w.toUInt32 h.toUInt32
+  create title w h := do
+    -- SDL uses signed int for the doubled window size and the texture pitch in bytes.
+    unless 0 < w ∧ 0 < h ∧ 4 * w < 2^31 ∧ 2 * h < 2^31 do
+      throw (IO.userError s!"Invalid Mandelbrot dimensions {w} × {h}")
+    create title w.toUInt32 h.toUInt32
   close := close
   shouldQuit := shouldQuit
   present := present

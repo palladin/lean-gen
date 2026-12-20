@@ -44,25 +44,25 @@ def linked (p : LeanCFrontend.Ast.Program) (name : String) (result : QualType) (
     !p.functions.any (fun prev => prev.name == d.name && prev.body.isNone && prev.type.same d.type)
   program ((p.functions ++ imports).push (entry name result c)) c.composites
 
-theorem addEntry_ok {p q : LeanCFrontend.Ast.Program} {name : String} {ty : QualType} {build : Build Unit}
-    (h : addEntry p name ty build = .ok q) :
-    ∃ c, build { composites := p.composites } = .ok ((), c) ∧ q = linked p name ty c := by
-  unfold addEntry at h
-  cases hrun : build { composites := p.composites } with
-  | error err => simp [hrun, bind, Except.bind] at h
-  | ok pair =>
-    obtain ⟨⟨⟩, c⟩ := pair
-    rw [hrun] at h
-    cases h
-    exact ⟨c, rfl, rfl⟩
+theorem addFunction_ok {p q : LeanCFrontend.Ast.Program} {f : Function}
+    (h : addFunction p f = .ok q) :
+    ∃ c, f.run { composites := p.composites } = .ok ((), c) ∧
+      q = linked p f.name (scalar f.result) c := by
+  unfold addFunction addEntry at h
+  obtain ⟨⟨⟨⟩, c⟩, built, eq⟩ := CdeTop.exists_of_bind_eq_ok h
+  obtain ⟨⟨⟨⟩, ctx⟩, run, validated⟩ := CdeTop.exists_of_bind_eq_ok built
+  obtain ⟨⟨⟩, _, same⟩ := CdeTop.exists_of_bind_eq_ok validated
+  cases same
+  cases eq
+  exact ⟨_, run, rfl⟩
 
 theorem compile_single {f : Function} {u : Checked} (h : compile #[f] = .ok u) :
     ∃ c, f.run {} = .ok ((), c) ∧
       u.ast = program (c.imports.push (entry f.name (scalar f.result) c)) c.composites := by
   have a := compiled_ast h
   rw [translate, show #[f] = #[].push f by rfl, Array.foldlM_push] at a
-  simp only [Array.foldlM_empty, pure_bind, addFunction] at a
-  obtain ⟨c, hrun, same⟩ := addEntry_ok a
+  simp only [Array.foldlM_empty, pure_bind] at a
+  obtain ⟨c, hrun, same⟩ := addFunction_ok a
   refine ⟨c, hrun, ?_⟩
   rw [same]
   have keep : c.imports.filter (fun _ => true) = c.imports := by
@@ -87,46 +87,6 @@ theorem compileMutArray_body {k r : Cde.Scalar} {p : CdeTop.MutArrayKernel k r}
   · rename_i f eq
     split at eq <;> cases eq
     exact compile_single h
-
-/-- Later definitions may add prototypes and layouts but preserve all earlier
-definitions in order. This applies to every function in a linked module. -/
-theorem translate_member {fs : Array Function} {u : Checked} (h : compile fs = .ok u)
-    {f : Function} (member : f ∈ fs) :
-    ∃ (before : LeanCFrontend.Ast.Program) (c : Context),
-      f.run { composites := before.composites } = .ok ((), c) ∧
-      (linked before f.name (scalar f.result) c).functions.toList <+: u.ast.functions.toList := by
-  suffices ∀ (xs : Array Function) (p : LeanCFrontend.Ast.Program), translate xs = .ok p → f ∈ xs →
-      ∃ (before : LeanCFrontend.Ast.Program) (c : Context),
-        f.run { composites := before.composites } = .ok ((), c) ∧
-        (linked before f.name (scalar f.result) c).functions.toList <+: p.functions.toList from
-    this fs u.ast (compiled_ast h) member
-  intro xs
-  rw [show xs = xs.toList.toArray by simp, ← List.reverse_reverse xs.toList]
-  generalize xs.toList.reverse = ys
-  induction ys with
-  | nil => simp
-  | cons last ys ih =>
-    rw [List.reverse_cons, show (ys.reverse ++ [last]).toArray = ys.reverse.toArray.push last by
-      apply Array.toList_inj.mp; simp]
-    let initial := ys.reverse.toArray
-    intro p ok mem
-    rw [translate, Array.foldlM_push] at ok
-    cases hx : translate initial with
-    | error err =>
-      unfold translate at hx
-      rw [hx] at ok
-      contradiction
-    | ok prev =>
-      have add : addFunction prev last = .ok p := by
-        unfold translate at hx
-        rw [hx] at ok
-        exact ok
-      obtain ⟨d, build, rfl⟩ := addEntry_ok (build := last.run) add
-      rcases Array.mem_push.mp mem with old | rfl
-      · obtain ⟨before, c, run, pre⟩ := ih prev hx old
-        refine ⟨before, c, run, pre.trans ?_⟩
-        simp [linked, program]
-      · exact ⟨prev, d, build, List.prefix_refl _⟩
 
 theorem compileModule_entries {α : Type} {m : top.Module α} [CdeTop.CheckExport top α]
     {u : Checked} (h : compileModule m = .ok u) :

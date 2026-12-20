@@ -26,18 +26,11 @@ private theorem cast_inert (ta : a.ty.ty = .int i)
     | placed _ slice stuck => exact stuck (step _ (slice.1 _ (by simp)))
   · exact fun ready => step _ (ready.1 r (by simp))
 
-private theorem cast_source (a : Expr) (j : LeanCFrontend.IntKind) :
-    Inert X.L X.act m (.src (value (qual (.int j)) (.conv .cast a true false))) := by
-  unfold value
-  scalar_inert
-  · scalar_ub id
-  · simp [RedInSlice]
-
 theorem Settles.castInt (ta : a.ty.ty = .int i) (j : LeanCFrontend.IntKind)
     (h : Settles X m (isValue (.int z)) (.src a)) :
     Settles X m (isValue (.int (convInt X.L.target j z)))
       (.src (value (qual (.int j)) (.conv .cast a true false))) := by
-  refine source (cast_source ..) (Red.unfold (es := [a]) rfl) ?_ ?_
+  refine source (inert_src (by intros; simp [value])) (Red.unfold (es := [a]) rfl) ?_ ?_
   · intro t m' red
     unfold value at red
     cases red with

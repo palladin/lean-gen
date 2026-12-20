@@ -71,12 +71,6 @@ private theorem cond_inert
   · scalar_ub step
   · exact fun ready => step _ (ready.1 r (by simp))
 
-private theorem cond_source (cat : ValueCat) (pos : LeanCFrontend.SrcPos) :
-    Inert X.L X.act m (.src (.mk (.cond p a b) ty cat pos)) := by
-  scalar_inert
-  · scalar_ub id
-  · simp [RedInSlice]
-
 private theorem cond_result (scalar : ¬ ArrIn (X.L.comps X.act.unit) ty.ty)
     (prior : Reads fp) (h : Settles X m (isValue v) r) :
     Settles X m (isValue v) (.seqd (.cond p a b) ty fp r) := by
@@ -113,7 +107,7 @@ theorem Settles.cond {c : Bool} (scalar : ¬ ArrIn (X.L.comps X.act.unit) a.ty.t
     (chosen : Settles X m (isValue v) (.src (if c then a else b))) :
     Settles X m (isValue v) (.src (conditional p a b)) := by
   unfold conditional value
-  refine source (cond_source ..) (Red.unfold (es := [p]) rfl) ?_ ?_
+  refine source (inert_src (by intros; simp)) (Red.unfold (es := [p]) rfl) ?_ ?_
   · intro t m' red
     cases red with
     | vmUnfold kids => simp [vmKids] at kids

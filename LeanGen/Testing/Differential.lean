@@ -38,6 +38,7 @@ structure Configuration where
   deriving Repr
 
 structure Report (Input Output : Type) where
+  /-- Initial inputs compared with the spec, including a mismatch but excluding shrink attempts. -/
   checked : Nat
   shrinks : Nat := 0
   failure : Option (Mismatch Input Output) := none
@@ -53,22 +54,24 @@ def sample (generator : Plausible.Gen Input) (seed size : Nat) : IO Input :=
 
 namespace Differential
 
-/-- Compare a batch with the high-level spec after lowering arguments and lifting
-results. A transport/arity failure is an IO error, not a successful property. -/
-def checkMany [BEq Output] (test : Differential Input Output Args Result)
-    (inputs : Array Input) : IO (Option (Mismatch Input Output)) := do
+private def checkBatch [BEq Output] (test : Differential Input Output Args Result)
+    (inputs : Array Input) : IO (Report Input Output) := do
   let actual ← inputs |>.map test.adapter.lower |> test.invokeMany
   unless actual.size == inputs.size do
     throw (IO.userError s!"Kernel invocation returned {actual.size} results for {inputs.size} inputs")
-  for (input, result) in inputs |>.zip actual do
+  for input in inputs, result in actual, i in [:inputs.size] do
     let expected := test.spec input
     let observed := result |> test.adapter.liftResult
-    match observed with
-    | .ok value =>
-      unless value == expected do
-        return some { input, expected, actual := observed }
-    | .error _ => return some { input, expected, actual := observed }
-  return none
+    if let .ok value := observed then
+      if value == expected then continue
+    return { checked := i + 1, failure := some { input, expected, actual := observed } }
+  return { checked := inputs.size }
+
+/-- Compare a batch with the high-level spec after adapting inputs and outputs.
+An incorrect number of results is a transport error. -/
+def checkMany [BEq Output] (test : Differential Input Output Args Result)
+    (inputs : Array Input) : IO (Option (Mismatch Input Output)) := do
+  return (← test.checkBatch inputs).failure
 
 private def minimize [BEq Output] [Plausible.Shrinkable Input]
     (test : Differential Input Output Args Result) :
@@ -90,11 +93,10 @@ def run [BEq Output] [Plausible.Arbitrary Input] [Plausible.Shrinkable Input]
     |>.mapM (fun _ => Plausible.Arbitrary.arbitrary (α := Input))
     |> (sample · config.seed config.maxSize)
   let inputs := examples ++ (generated |>.toArray)
-  match ← test.checkMany inputs with
-  | none => return { checked := inputs.size }
-  | some failure =>
-    let (failure, shrinks) ← minimize test config.maxShrinks failure 0
-    return { checked := inputs.size, shrinks, failure := some failure }
+  let report ← test.checkBatch inputs
+  let some failure := report.failure | return report
+  let (failure, shrinks) ← minimize test config.maxShrinks failure 0
+  return { report with shrinks, failure := some failure }
 
 end Differential
 end LeanGen.Testing

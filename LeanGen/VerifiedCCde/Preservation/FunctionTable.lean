@@ -17,7 +17,7 @@ def Named (t : Context) :=
   ∀ (i : Nat) v, t.locals[i]? = some v → v.name = s!"v{i}"
 
 variable {env : Cde.Dim.Env} {R S : Relation env} {s t : Context}
-    {args : List Native.Actual} {f root : Store} {w : World} {base : Nat}
+    {args : List Native.Actual} {root : Store} {w : World} {base : Nat}
 
 theorem Formals.names (h : Formals env R s args S t) (valid : ParameterNames s) :
     ParameterNames t := by
@@ -44,6 +44,13 @@ theorem Formals.locals (h : Formals env R s args S t) : t.locals = s.locals := b
   | nil => rfl
   | scalar _ ih | array _ _ ih => exact ih
 
+theorem Formals.initial (h : Formals env (empty env) {} args R s) :
+    ParameterNames s ∧ s.locals = #[] ∧ inner s = s := by
+  refine ⟨h.names (by simp [ParameterNames]),h.locals,?_⟩
+  have empty : s.block = {} := h.block
+  unfold inner
+  rw [← empty]
+
 theorem Named.table (h : Named t) (params : ParameterNames t) (body : root.act.body = functionBody t) :
     Table root t := by
   intro i v get
@@ -68,13 +75,6 @@ theorem Named.table (h : Named t) (params : ParameterNames t) (body : root.act.b
   simp only [Array.getElem_toList,h _ _ get',name,Bool.not_eq_true',beq_eq_false_iff_ne]
   exact ne
 
-theorem Extends.table (h : Extends s t) (none : s.locals = #[]) (params : ParameterNames s)
-    (body : root.act.body = functionBody t) : Table root t := by
-  apply Named.table _ _ body
-  · intro i v get
-    exact (h.numbered i (by simp [none]) v get).1
-  · unfold ParameterNames; rw [h.params]; exact params
-
 def Start (w : World) (base : Nat) (root : Store) (cut : Nat) : Assertion :=
   fun f => Working w base root f ∧ Keeps base cut root f
 
@@ -87,16 +87,5 @@ theorem Formals.calls {w : World} {P : Assertion} (h : Formals env R s args S t)
   induction h with
   | nil => exact prior
   | scalar _ ih | array _ _ ih => exact ih prior
-
-theorem Formals.scope {m : Model env} {P : Assertion}
-    (h : Formals env (empty env) {} args S t)
-    (given : ∀ f, P f → Supplied m.base f 0 args)
-    (valid : ∀ f, P f → ∀ g, Keeps m.base t.locals.size f g → m.valid t g) :
-    Scope m S t P (ρ := .empty) () := by
-  have dims : Dimensions m.world m.base P {} env := by
-    intro i e found
-    simp at found
-  obtain ⟨bound,sizes⟩ := h.bindings m.target (storage := m.storage) Bindings.empty dims given
-  exact ⟨h.calls (fun h => False.elim h),bound,sizes,valid,fun _ _ g _ => m.empty g⟩
 
 end LeanGen.VerifiedCCde.Preservation

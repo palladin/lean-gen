@@ -45,7 +45,7 @@ theorem fmDemodulator_correct (gain : Float32) (samples : List Float32)
     have prev : i < samples.length := by omega
     have curr : i+1 < samples.length := by omega
     simp only [mul_apply, lit_apply, Cde.atan, Cde.tbaseZero,
-      Cde.MathOp.eval, getAtIndex_array,
+      Cde.MathOp.eval, Cde.MathOp.eval32, getAtIndex_array,
       indexNext_apply, Cde.Dim.eval, bind_ok, pure_eq_ok, List.size_toArray,
       Nat.min_eq_left (Nat.le_of_lt curr), List.getElem?_toArray,
       List.getElem?_eq_getElem prev, List.getElem?_eq_getElem curr,

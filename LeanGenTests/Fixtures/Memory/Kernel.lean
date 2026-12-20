@@ -103,15 +103,4 @@ def retargetProc : CdeTop.Kernel [.base .u32, .base .u32] .u64 := .of fun C =>
     C.argBase "second" fun second =>
       C.procBody (retarget C first second)
 
-/-- Supply six row-major values to the fixed-size initializer. -/
-def inlineEntry (C : Cde) {n} (data : C.Exp .empty (.array n .u64)) (args : Vector (C.Exp .empty .index) 2) :=
-  inlineAt C (fun r c =>
-    let i := C.index (r.val * 3 + c.val) (by have := USize.le_size; omega)
-    C.getAtIndex data i) (C.checkFin 2 args[0]) (C.checkFin 3 args[1])
-
-def raggedEntry (C : Cde) {n m} (data : C.Exp .empty (.array n .u64))
-    (offsets : C.Exp .empty (.array m .index))
-    (args : Vector (C.Exp .empty .index) 2) :=
-  raggedAt C data offsets args[0] args[1]
-
 end LeanGenTests.Fixtures.Memory.Kernel
