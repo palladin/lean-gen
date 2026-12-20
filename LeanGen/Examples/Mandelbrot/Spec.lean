@@ -4,7 +4,8 @@ import LeanGen.Examples.Mandelbrot.Support.Camera
 /-! # Mandelbrot specification
 
 Start at zero and iterate `z ↦ z² + c`. The escape time determines the color of
-each pixel. A frame uses one camera view and one reading of the clock. -/
+each pixel. The complete demo below owns the window lifetime, animation
+and frame-rate display. -/
 
 set_option autoImplicit false
 
@@ -83,5 +84,81 @@ def drawFrame {m : Type → Type} [Monad m] (ctx : Ctx m) : m Unit := do
   let ms ← ctx.clock.elapsedMs
   let image := frame (phaseAt ms)
   forM image.zipIdx fun (rgb, i) => ctx.canvas.putPixel i rgb
+
+/-! ## The complete demo -/
+
+structure Fps where
+  startMs : Nat
+  frames : Nat := 0
+  label : String := "--.- FPS"
+
+namespace Fps
+
+/-- Count completed frames using the monotonic clock, including time spent
+presenting the image. Round the measured rate to the nearest tenth. -/
+def tick (meter : Fps) (nowMs : Nat) : Fps :=
+  let elapsed := nowMs - meter.startMs
+  let frames := meter.frames + 1
+  if elapsed < 1000 then { meter with frames } else
+    let tenths := (frames * 10000 + elapsed / 2) / elapsed
+    { startMs := nowMs, label := s!"{tenths / 10}.{tenths % 10} FPS" }
+
+end Fps
+
+def title := s!"Mandelbrot · {width}×{height} · Q to quit"
+
+variable {m : Type → Type} {Frame : Type}
+
+/-- The window, time source and renderer stay fixed for the session. -/
+structure Session (m : Type → Type) (Frame : Type) where
+  window : Window m Frame
+  nowMs : m Nat
+  start : Nat
+  draw : UInt64 → Frame → m Frame
+
+structure Cursor (Frame : Type) where
+  pixels : Frame
+  fps : Fps
+
+variable [Monad m]
+
+def Session.clock (s : Session m Frame) : Clock (m UInt64) :=
+  ⟨do return ((← s.nowMs) - s.start).toUInt64⟩
+
+/-- Measure the time after presenting. Update the title only when its label changes. -/
+def Session.tick (s : Session m Frame) (fps : Fps) : m Fps := do
+  let next := fps.tick (← s.nowMs)
+  if next.label != fps.label then s.window.setTitle s!"{title} · {next.label}"
+  return next
+
+/-- Poll before reading the animation clock. A frame can be reused once
+presentation returns. -/
+def Session.advance (s : Session m Frame) (c : Cursor Frame) : m (Cursor Frame ⊕ Unit) := do
+  if ← s.window.shouldQuit then return .inr ()
+  let ms ← s.clock.elapsedMs
+  let pixels ← s.draw ms c.pixels
+  s.window.present pixels
+  let fps ← s.tick c.fps
+  return .inl ⟨pixels, fps⟩
+
+def Session.run (s : Session m Frame) : Cursor Frame → m Unit := repeatM s.advance
+
+/-- The whole application, parameterized only at its effect and rendering boundaries. -/
+def demoWith [MonadFinally m] (window : Window m Frame) (nowMs : m Nat)
+    (draw : UInt64 → Frame → m Frame) (blank : Frame) : m Unit :=
+  Window.bracket (window.create title width height) window.close fun _ => do
+    let start ← nowMs
+    let session : Session m Frame := { window, nowMs, start, draw }
+    session.run ⟨blank, { startMs := start }⟩
+
+/-- The sampled time is fixed for this frame. Each pixel write updates the canvas. -/
+def paint (canvas : Canvas Nat UInt32 (StateM Frame Unit))
+    (ms : UInt64) (pixels : Frame) : m Frame :=
+  pure ((drawFrame ⟨⟨pure ms⟩, canvas⟩).run pixels).2
+
+/-- Run Mandelbrot with any clock, window and stateful canvas. -/
+def demo [MonadFinally m] (window : Window m Frame) (nowMs : m Nat)
+    (canvas : Canvas Nat UInt32 (StateM Frame Unit)) (blank : Frame) : m Unit :=
+  demoWith window nowMs (paint canvas) blank
 
 end LeanGen.Examples.Mandelbrot.Spec

@@ -1,5 +1,4 @@
 import LeanGen.Examples.Mandelbrot.Effects
-import LeanGen.Examples.Mandelbrot.Support.Scene
 
 /-! The SDL3 window is owned by the main thread for the lifetime of the callback. -/
 
@@ -20,14 +19,13 @@ private opaque shouldQuit : IO Bool
 private opaque present (pixels : @& ByteArray) : IO Unit
 
 @[extern "lean_gen_sdl_title"]
-opaque setTitle (title : @& String) : IO Unit
+private opaque setTitle (title : @& String) : IO Unit
 
-def withWindow {α : Type} (title : String)
-    (use : Window (IO Bool) (ByteArray → IO Unit) → IO α) : IO α := do
-  create title width.toUInt32 height.toUInt32
-  try
-    use ⟨shouldQuit, present⟩
-  finally
-    close
+def window : Window IO ByteArray where
+  create title w h := create title w.toUInt32 h.toUInt32
+  close := close
+  shouldQuit := shouldQuit
+  present := present
+  setTitle := setTitle
 
 end LeanGen.Examples.Mandelbrot.SDL

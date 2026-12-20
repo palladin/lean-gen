@@ -96,9 +96,14 @@ theorem escape_eval (cx cy : Float32) (limit : UInt32) :
   rw [Kernel.escape, orbit_correct]
   rfl
 
-theorem table_read (palette : Vector UInt32 256) (s : σ.denote) (k : UInt8) :
-    backend.staticGet (⟨palette⟩ : Cde.StaticArray .u32 256)
-      (backend.byteIndex (fun _ => .ok k)) s = .ok (palette[k.toNat]'k.toNat_lt_size) := by
+/-- The image dimensions are fixed. The enclosing state can be a framebuffer,
+an effect trace, or both. -/
+abbrev frameSemantics (memory : Type) := backendWith (fun _ => 0) memory
+
+theorem table_read {mem : Type} (palette : Vector UInt32 256)
+    (s : σ.denoteWith (.ofEnv (fun _ => 0) mem)) (k : UInt8) :
+    (frameSemantics mem).staticGet (⟨palette⟩ : Cde.StaticArray .u32 256)
+      ((frameSemantics mem).byteIndex (fun _ => .ok k)) s = .ok (palette[k.toNat]'k.toNat_lt_size) := by
   rw [static_get]
   change readElement palette.toArray[k.toNat]? = _
   rw [Array.getElem?_eq_getElem (by simpa using k.toNat_lt_size : k.toNat < palette.toArray.size)]
@@ -143,7 +148,7 @@ private theorem color_correct (phase : Float) (z : Spec.Orbit) (dst : Vector UIn
   rw [Spec.color]
   split
   · exact write _ _ rfl
-  · exact write get _ (table_read (σ := Kernel.Inner (region .u32 cap)) palette s slot)
+  · exact write get _ (table_read (mem := Unit) (σ := Kernel.Inner (region .u32 cap)) palette s slot)
 
 theorem pixel_correct (phase : Float) (v : Spec.View)
     (dst : Vector UInt32 cap) (i : Nat) :
@@ -158,22 +163,22 @@ theorem pixel_correct (phase : Float) (v : Spec.View)
   rw [orbit_correct, color_correct]
   split <;> rfl
 
-private theorem smooth_correct (lo hi x : Float) :
-    Kernel.smooth backend (σ := σ) lo hi (fun _ => .ok x) =
+private theorem smooth_correct {mem : Type} (lo hi x : Float) :
+    Kernel.smooth (frameSemantics mem) (σ := σ) lo hi (fun _ => .ok x) =
     (fun _ => .ok (Spec.smooth lo hi x)) := by
   let u := (x - lo) / (hi - lo)
-  let f : backend.Exp σ .f64 := fun _ =>
+  let C := frameSemantics mem
+  let f : C.Exp σ .f64 := fun _ =>
     if u < 0 then .ok 0 else if u > 1 then .ok 1 else .ok u
-  change backend.mul (backend.mul f f)
-    (backend.sub (backend.lit 3) (backend.mul (backend.lit 2) f)) = _
+  change C.mul (C.mul f f) (C.sub (C.lit 3) (C.mul (C.lit 2) f)) = _
   unfold Spec.smooth
   dsimp only [f, u]
   split <;> first | rfl | split <;> rfl
 
-theorem view_correct (phase : Float) (s : σ.denote)
-    (body : backend.Exp σ .f64 → backend.Exp σ .f64 → backend.Exp σ .f64 →
-      backend.Exp σ .f64 → backend.Stm σ .u64) :
-    Kernel.withView backend (fun _ => .ok phase) body s =
+theorem view_correct {mem : Type} (phase : Float) (s : σ.denoteWith (.ofEnv (fun _ => 0) mem))
+    (body : let E := (frameSemantics mem).Exp σ .f64
+            E → E → E → E → (frameSemantics mem).Stm σ .u64) :
+    Kernel.withView (frameSemantics mem) (fun _ => .ok phase) body s =
     body (fun _ => .ok (Spec.view phase).x) (fun _ => .ok (Spec.view phase).y)
       (fun _ => .ok (Spec.view phase).dx) (fun _ => .ok (Spec.view phase).dy) s := by
   simp only [Kernel.withView, smooth_correct]

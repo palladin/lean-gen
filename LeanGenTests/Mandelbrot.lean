@@ -1,5 +1,4 @@
-import LeanGen.Examples.Mandelbrot.Correctness
-import LeanGen.Examples.Mandelbrot.Viewer.Fps
+import LeanGen.Examples.Mandelbrot.Proofs.Viewer
 
 /-! Independent checks of the orbit, pixel coordinates, animation clock and viewer events. -/
 
@@ -36,26 +35,59 @@ private def center := height / 2 * width + width / 2
 #guard Spec.phaseAt (periodMs + 1) == Spec.phaseAt 1
 #guard Spec.phaseAt 5625 == 0.375
 
+-- A trace distinguishes identical final pixels written twice and a late clock read.
+private def interleaved : Spec.Trace := Spec.capture (fun ctx => do
+  let _ ← ctx.clock.elapsedMs
+  ctx.canvas.putPixel 3 0xabcdef
+  let _ ← ctx.clock.elapsedMs
+  ctx.canvas.putPixel 3 0xabcdef) 42
+
+#guard interleaved.samples == #[(0, 42), (1, 42)]
+#guard interleaved.pixels == #[(3, 0xabcdef), (3, 0xabcdef)]
+#guard (Viewer.pack #[0x00aabbcc, 0x12345678]).data == #[0xcc, 0xbb, 0xaa, 0, 0x78, 0x56, 0x34, 0x12]
+
 private inductive Event where
-  | poll | clock | render (ms : UInt64) | present (frame : UInt64)
+  | create (title : String) (width height : Nat)
+  | poll | clock | draw (ms : UInt64) | present (frame : UInt64) | title (text : String) | close
   deriving BEq
 
-private abbrev Script := StateM (Array Event)
+private structure Script where
+  times : List Nat
+  events : Array Event := #[]
 
-private def stepOnce (quit : Bool) : Option UInt64 × Array Event :=
-  let window : Window (Script Bool) (UInt64 → Script Unit) := {
-    shouldQuit := do modify (·.push .poll); return quit
-    present := fun frame => modify (·.push (.present frame))
-  }
-  let clock : Clock (Script UInt64) := ⟨do modify (·.push .clock); return 42⟩
-  let render := fun ms previous => do
-    modify (m := Script) (·.push (.render ms))
+private def log (event : Event) : StateM Script Unit :=
+  modify fun s => { s with events := s.events.push event }
+
+private def window : Window (StateM Script) UInt64 where
+  create t w h := log (.create t w h)
+  close := log .close
+  shouldQuit := do
+    log .poll
+    return (← get).times.isEmpty
+  present frame := log (.present frame)
+  setTitle text := log (.title text)
+
+private def nowMs : StateM Script Nat := do
+  log .clock
+  let s ← get
+  set { s with times := s.times.drop 1 }
+  return s.times.headD 0
+
+-- Opening and immediately quitting skips the frame and FPS clocks.
+#guard ((Spec.demo window nowMs ⟨fun _ _ => pure ()⟩ 0).run { times := [100] }).2.events ==
+  #[.create Spec.title width height, .clock, .poll, .close]
+
+-- The first measurement changes the title. The second keeps it unchanged.
+private def scripted : Array Event :=
+  let draw := fun ms previous => do
+    log (.draw ms)
     return previous + ms
-  (window.step clock render 7).run #[]
+  ((Spec.demoWith window nowMs draw 7).run { times := [100, 142, 1100, 1101, 1102] }).2.events
 
-#guard stepOnce true == (none, #[.poll])
-#guard stepOnce false == (some 49, #[.poll, .clock, .render 42, .present 49])
+#guard scripted == #[.create Spec.title width height, .clock,
+  .poll, .clock, .draw 42, .present 49, .clock, .title s!"{Spec.title} · 1.0 FPS",
+  .poll, .clock, .draw 1001, .present 1050, .clock, .poll, .close]
 
-#guard (Fps.tick { startMs := 0, frames := 23 } 1000).label == "24.0 FPS"
+#guard (Spec.Fps.tick { startMs := 0, frames := 23 } 1000).label == "24.0 FPS"
 
 end LeanGenTests.Mandelbrot

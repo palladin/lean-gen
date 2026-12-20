@@ -39,12 +39,17 @@ def enter {r : Cde.Scalar} (ps : List CdeTop.Param) (f : Function ps r) : Proc r
   | [] => f ()
   | _ :: _ => f
 
-def applyProc {env : Cde.Dim.Env} {σ : Type} {r : Cde.Scalar} (ps : List CdeTop.Param)
-    (callee : σ → Except Fault (Proc r ps)) : CdeTop.Call (ExpIn env σ) r ps :=
+private def applyProcWith (memory : Type) {env : Cde.Dim.Env} {σ : Type} {r : Cde.Scalar}
+    (ps : List CdeTop.Param)
+    (callee : σ → Except Fault (Proc r ps)) : CdeTop.Call (ExpWith env memory σ) r ps :=
   match ps with
   | [] => fun s => do (← callee s)
-  | .base _ :: rest => fun x => applyProc rest fun s => do return (← callee s) (← x s)
-  | .array _ :: rest => fun x => applyProc rest fun s => do return (← callee s) (← x s).toArray
+  | .base _ :: rest => fun x => applyProcWith memory rest fun s => do return (← callee s) (← x s)
+  | .array _ :: rest => fun x => applyProcWith memory rest fun s => do return (← callee s) (← x s).toArray
+
+abbrev applyProc {env : Cde.Dim.Env} {σ : Type} {r : Cde.Scalar} (ps : List CdeTop.Param)
+    (callee : σ → Except Fault (Proc r ps)) : CdeTop.Call (ExpIn env σ) r ps :=
+  applyProcWith Unit ps callee
 
 private def failed {r : Cde.Scalar} (fault : Fault) (ps : List CdeTop.Param)
     (w : Option Cde.Scalar := none) : Proc r ps w :=
@@ -80,11 +85,11 @@ theorem linkedAt_of_index {ps : List CdeTop.Param} {r : Cde.Scalar} {defs : Defi
 
 /-- Array parameters consume dimension slots in declaration order. Scalar parameters
 leave the next slot available for the following array. -/
-private abbrev target (env : Cde.Dim.Env) : CdeTop where
-  toCde := backendWith env
+private abbrev targetWith (env : Cde.Dim.Env) {memory : Type} (initial : memory) : CdeTop where
+  toCde := backendWith env memory
   Proc ps r w := Nat → Proc r ps w
   Symbol := Function
-  procBody stmt _ := executeWith env stmt
+  procBody stmt _ := executeWith env stmt initial
   argBase _ next slot x := next (fun _ => .ok x) slot
   argArray mode _ := match mode with
     | .read => fun {ps w} next slot xs =>
@@ -94,10 +99,12 @@ private abbrev target (env : Cde.Dim.Env) : CdeTop where
     | .write => fun body slot xs =>
       if h : xs.size = env slot then
         let stmt := body (n := .param slot) (.here (fun _ => .ok Cde.Location.fst))
-        (stmt (xs.toVector.cast h, ())).map fun (v, ys, _) => (v, ys.toArray)
+        (stmt (xs.toVector.cast h, initial)).map fun (v, ys, _) => (v, ys.toArray)
       else .error (.invalidProcedure s!"Array length disagrees with dimension slot {slot}")
   bindProc {ps _} _ _ body := pure (suspend ps fun () => body 0)
-  call {ps _ _} f := applyProc ps fun _ => .ok (enter ps f)
+  call {ps _ _} f := applyProcWith memory ps fun _ => .ok (enter ps f)
+
+private abbrev target (env : Cde.Dim.Env) := targetWith env ()
 
 private def variables (env : Cde.Dim.Env) : CdeTop.Link.Variables (backendWith env) where
   input := fun _ => .error (.invalidProcedure "Unbound symbolic variable")
@@ -227,6 +234,11 @@ theorem applyBody_cons {r : Cde.Scalar} (p : CdeTop.Param) (ps : List CdeTop.Par
   cases ps with
   | nil => rfl
   | cons q qs => cases qs <;> rfl
+
+/-- Use a caller-supplied initial state for semantic handlers. Each procedure starts
+with this state. Expressions and pure procedure calls still return only their values. -/
+abbrev kernelOperationsWith (env : Cde.Dim.Env) {memory : Type} (initial : memory) :=
+  (targetWith env initial).toOperations
 
 /-- The source interpreter underneath the validated standalone procedure. -/
 abbrev kernelOperations (env : Cde.Dim.Env) := (target env).toOperations

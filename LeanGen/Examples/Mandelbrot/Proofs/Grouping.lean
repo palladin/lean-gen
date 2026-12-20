@@ -1,12 +1,10 @@
 import LeanGen.Examples.Mandelbrot.Proofs.Evaluation
 import LeanGen.Examples.Mandelbrot.Proofs.Frame
 
-/-! Prove that a four-pixel iteration has the same output state and bounds
-faults as four consecutive iterations of the reference Cde kernel. -/
+/-! Each group of four pixels gives the same four calls on any semantic canvas.
+Specializing to checked stores recovers the reference kernel, including bounds faults. -/
 
 set_option autoImplicit false
-set_option maxHeartbeats 550000
-set_option maxRecDepth 8192
 
 namespace LeanGen.Examples.Mandelbrot.Optimized
 open Semantics Output
@@ -17,7 +15,7 @@ theorem ref_eval (phase : Float) (cap : Nat) (init : Vector UInt32 cap) :
     Reference.source (Reference.dimensions cap) phase (init, ()) =
       Kernel.frame backend (fun _ => .ok phase) (buffer .u32 cap) (init, ()) := by rfl'
 
-private abbrev ops := Semantics.kernelOperations (fun _ => 0)
+private abbrev ops := interpreter ()
 
 private theorem fast_eval (phase : Float) (cap : Nat) (init : Vector UInt32 cap) :
     source (Reference.dimensions cap) phase (init, ()) =
@@ -135,8 +133,9 @@ private theorem sample_eq (phase : Float) (v : Spec.View) (i j : Nat)
   · exact ok.2.2.1
   · exact ok.2.2.2
 
-private theorem lookup_eq {s : Cde.Region} (st : s.denote) (phase : Float) (z : Spec.Orbit) :
-    lookup backend (fun _ => .ok (encode phase z)) st = .ok (Spec.color phase z) := by
+private theorem lookup_eq {mem : Type} {s : Cde.Region}
+    (st : s.denoteWith (.ofEnv (fun _ => 0) mem)) (phase : Float) (z : Spec.Orbit) :
+    lookup (frameSemantics mem) (fun _ => .ok (encode phase z)) st = .ok (Spec.color phase z) := by
   unfold encode Spec.color
   split
   · rfl
@@ -149,57 +148,10 @@ private theorem lookup_eq {s : Cde.Region} (st : s.denote) (phase : Float) (z : 
       simp at n
       omega
     change (if slot.toUInt64 == 256 then .ok 0x030510 else
-      backend.staticGet (σ := s) (⟨palette⟩ : Cde.StaticArray .u32 256)
-        (backend.byteIndex (fun _ => .ok slot.toUInt64.toUInt8)) st) = _
+      (frameSemantics mem).staticGet (σ := s) (⟨palette⟩ : Cde.StaticArray .u32 256)
+        ((frameSemantics mem).byteIndex (fun _ => .ok slot.toUInt64.toUInt8)) st) = _
     rw [ne, UInt8.toUInt8_toUInt64]
-    exact table_read (σ := s) palette st slot
-
-private abbrev Pixel (cap : Nat) :=
-  let E := backend.Exp (region .u32 cap)
-  E .f64 → E .f64 → E .f64 → E .f64 → E .index → backend.Stm (region .u32 cap) .unit
-
-private def atView {cap : Nat} (phase : Float) (a : Pixel cap) (i : Nat) :=
-  let v := Spec.view phase
-  a (fun _ => .ok v.x) (fun _ => .ok v.y) (fun _ => .ok v.dx) (fun _ => .ok v.dy)
-    (fun _ => .ok i)
-
-private def referencePixel (phase : Float) (cap : Nat) : Pixel cap :=
-  Kernel.pixel backend (Kernel.orbitCanvas backend (buffer .u32 cap)) (fun _ => .ok phase)
-
-private def pixelGroup (phase : Float) (cap : Nat) : Pixel cap :=
-  pixels ops scalar (Kernel.bufferCanvas ops (buffer .u32 cap)) (fun _ => .ok phase)
-
-private def write {cap : Nat} (i : Nat) (k : UInt64) : backend.Stm (region .u32 cap) .unit :=
-  backend.arraySet (buffer .u32 cap) (backend.checkFin (.fixed cap) (fun _ => .ok i))
-    (lookup backend (fun _ => .ok k))
-
-private theorem write_eq {cap : Nat} (phase : Float) (i : Nat) :
-    write (cap := cap) i (encode phase (atPoint (Spec.view phase) i)) =
-      atView phase (referencePixel phase cap) i := by
-  funext st
-  obtain ⟨dst,⟨⟩⟩ := st
-  unfold atView referencePixel
-  rw [pixel_correct]
-  let idx := encode phase (atPoint (Spec.view phase) i)
-  change (do
-    let p ← (do
-      let j ← (if h : i < cap then Except.ok (ε := Fault) (⟨i, h⟩ : Fin cap)
-                else .error .outOfBounds)
-      return elementLocation (Cde.Location.fst (σ := Unit) (α := Vector UInt32 cap)) j)
-    let rgb ← lookup backend (σ := region .u32 cap) (fun _ => .ok idx) (dst, ())
-    return ((), p.set rgb (dst, ()))) = _
-  unfold idx
-  rw [lookup_eq]
-  split <;> rfl
-
-private def stores (phase : Float) (cap start offset : Nat) :=
-  let v := Spec.view phase
-  let slots := Numeric.sample phase v.x v.y v.dx v.dy start.toUInt64
-  write (cap := cap) (min (start + offset) (width * height)) (field slots offset)
-
-private theorem unfold_fast (phase : Float) (cap i : Nat) :
-    atView phase (pixelGroup phase cap) i =
-      loop (stores phase cap (min (i * 4) (width * height))) 0 4 := by rfl'
+    exact table_read (mem := mem) (σ := s) palette st slot
 
 private theorem loop_offset {α : Type} (a b : Nat → α → Except Fault (Unit × α)) (base : Nat)
     (step : ∀ j, j < 4 → a j = b (base + j)) (j n : Nat) (bound : j + n ≤ 4) :
@@ -208,18 +160,6 @@ private theorem loop_offset {α : Type} (a b : Nat → α → Except Fault (Unit
   | zero => rfl
   | succ n ih =>
     rw [loop, loop, step j (by omega), ih (j + 1) (by omega), Nat.add_assoc]
-
-private theorem group_eq (phase : Float) (cap i : Nat) (hi : i < groupCount) :
-    atView phase (pixelGroup phase cap) i = loop (atView phase (referencePixel phase cap)) (i * 4) 4 := by
-  have size := group_count_exact
-  have bound : i * 4 + 4 ≤ width * height := by omega
-  rw [unfold_fast, Nat.min_eq_left (by omega)]
-  refine loop_offset _ _ (i * 4) ?_ 0 4 (by decide)
-  intro j hj
-  have h64 : width * height < UInt64.size := by decide
-  dsimp only [stores]
-  rw [Nat.min_eq_left (by omega), sample_eq phase (Spec.view phase) (i * 4) j (by omega) hj]
-  exact write_eq phase _
 
 private theorem loop_append {α : Type} (body : Nat → α → Except Fault (Unit × α))
     (start n m : Nat) (st : α) :
@@ -248,32 +188,100 @@ private theorem grouped {α : Type} (a b : Nat → α → Except Fault (Unit × 
       show (n + 1) * 4 = 4 + n * 4 by omega, loop_append b (start * 4) 4,
       show (start + 1) * 4 = start * 4 + 4 by omega]
 
-private def render {cap : Nat} (phase : Float) (n m : Nat) (a : Pixel cap) :=
-  Kernel.withView backend (σ := region .u32 cap) (fun _ => .ok phase) fun x y dx dy =>
-    backend.seq (backend.for_ (backend.index 0) (backend.dim (.fixed n)) (a x y dx dy))
-      (backend.ret (backend.sizeOps.toUInt64 (backend.dim (.fixed m))))
+section Canvas
 
-private theorem render_eq {cap : Nat} (phase : Float) (init : Vector UInt32 cap)
-    (n m : Nat) (a b : Pixel cap)
-    (same : loop (atView phase a) 0 n = loop (atView phase b) 0 m) :
-    render phase n m a (init, ()) = render phase m m b (init, ()) := by
-  unfold render
-  rw [view_correct, view_correct]
-  let run := fun (body : Nat → Stm (Vector UInt32 cap × Unit) .unit) (k : Nat) => do
-    let (_, state) ← loop body 0 k (init, ())
-    return (m.toUInt64, state)
-  change run (atView phase a) n = run (atView phase b) m
-  unfold run
-  rw [same]
+variable {mem : Type} {σ : Cde.Region} (initial : mem)
+    (canvas : Kernel.Surface (frameSemantics mem) σ) (phase : Float)
+
+private def group (i : Nat) :=
+  let v := Spec.view phase
+  pixels (interpreter initial) scalar canvas (fun _ => .ok phase)
+    (fun _ => .ok v.x) (fun _ => .ok v.y) (fun _ => .ok v.dx) (fun _ => .ok v.dy)
+    (fun _ => .ok i)
+
+private def stores (start offset : Nat) :=
+  let v := Spec.view phase
+  let slots := Numeric.sample phase v.x v.y v.dx v.dy start.toUInt64
+  canvas.putPixel (fun _ => .ok (min (start + offset) (width * height)))
+    (lookup (frameSemantics mem) (fun _ => .ok (field slots offset)))
+
+private theorem unfold_fast (i : Nat) :
+    group initial canvas phase i =
+      loop (stores canvas phase (min (i * 4) (width * height))) 0 4 := by rfl'
+
+/-- The canvas observes one index and its corresponding specified color. -/
+def put (i : Nat) :=
+  canvas.putPixel (fun _ => .ok i) (fun _ => .ok (Spec.pixel (Spec.view phase) phase i))
+
+private theorem group_eq (i : Nat) (hi : i < groupCount) :
+    group initial canvas phase i = loop (put canvas phase) (i * 4) 4 := by
+  have size := group_count_exact
+  have bound : i * 4 + 4 ≤ width * height := by omega
+  rw [unfold_fast, Nat.min_eq_left (by omega)]
+  refine loop_offset _ _ (i * 4) ?_ 0 4 (by decide)
+  intro j hj
+  have h64 : width * height < UInt64.size := by decide
+  dsimp only [stores, put]
+  rw [Nat.min_eq_left (by omega), sample_eq phase (Spec.view phase) (i * 4) j (by omega) hj]
+  congr 1
+  funext st
+  exact lookup_eq (mem := mem) (s := σ) st phase _
+
+set_option maxRecDepth 8192 in
+/-- The optimized kernel visits every pixel in order, even when the canvas
+can observe repeated writes or the order in which they occur. -/
+theorem paint_eq (st : σ.denoteWith (.ofEnv (fun _ => 0) mem)) :
+    paint (interpreter initial) scalar canvas (fun _ => .ok phase) st =
+      (do let (_, state) ← loop (put canvas phase) 0 (width * height) st
+          return ((width * height).toUInt64, state)) := by
+  unfold paint
+  rw [view_correct]
+  have all := grouped _ _ (group_eq initial canvas phase) 0 groupCount (by omega)
+  rw [group_count_exact] at all
+  change (do let (_, state) ← loop (group initial canvas phase) 0 groupCount st
+             return ((width * height).toUInt64, state)) = _
+  rw [all]
+
+end Canvas
+
+private theorem put_eq (phase : Float) (cap : Nat) :
+    put (mem := Unit) (Kernel.bufferCanvas ops (buffer .u32 cap)) phase =
+      (let v := Spec.view phase
+       fun i => Kernel.pixel backend (Kernel.orbitCanvas backend (buffer .u32 cap))
+         (fun _ => .ok phase) (fun _ => .ok v.x) (fun _ => .ok v.y)
+         (fun _ => .ok v.dx) (fun _ => .ok v.dy) (fun _ => .ok i)) := by
+  funext i st
+  obtain ⟨dst,⟨⟩⟩ := st
+  dsimp only
+  rw [pixel_correct]
+  change (do
+    let p ← (do
+      let j ← (if h : i < cap then Except.ok (ε := Fault) (⟨i, h⟩ : Fin cap)
+                else .error .outOfBounds)
+      return elementLocation (Cde.Location.fst (σ := Unit) (α := Vector UInt32 cap)) j)
+    return ((), p.set (Spec.pixel (Spec.view phase) phase i) (dst, ()))) = _
+  split <;> rfl
+
+private theorem reference_render (phase : Float) {cap : Nat} (init : Vector UInt32 cap)
+    (n : Nat) :
+    (Kernel.withView backend (σ := region .u32 cap) (fun _ => .ok phase) fun x y dx dy =>
+      let size := backend.dim (.fixed n)
+      let canvas := Kernel.orbitCanvas backend (buffer .u32 cap)
+      let body := Kernel.pixel backend canvas (fun _ => .ok phase) x y dx dy
+      backend.seq (backend.for_ (backend.index 0) size body)
+        (backend.ret (backend.sizeOps.toUInt64 size))) (init, ()) =
+      (do let (_, state) ← loop (put (mem := Unit)
+            (Kernel.bufferCanvas ops (buffer .u32 cap)) phase) 0 n (init, ())
+          return (n.toUInt64, state)) := by
+  rw [put_eq, view_correct]
+  rfl
 
 /-- Regrouping preserves the return value and the entire local state. -/
 theorem frame_state_eq (phase : Float) {cap : Nat} (init : Vector UInt32 cap) :
     source (Reference.dimensions cap) phase (init, ()) =
       Reference.source (Reference.dimensions cap) phase (init, ()) := by
   rw [ref_eval, fast_eval]
-  have all := grouped (atView phase (pixelGroup phase cap)) (atView phase (referencePixel phase cap))
-    (group_eq phase cap) 0 groupCount (by omega)
-  exact render_eq phase init groupCount (width * height)
-    (pixelGroup phase cap) (referencePixel phase cap) all
+  rw [frame, paint_eq]
+  exact (reference_render phase init (width * height)).symm
 
 end LeanGen.Examples.Mandelbrot.Optimized

@@ -12,22 +12,26 @@ namespace LeanGen.Examples.Mandelbrot
 
 namespace Spec
 
+/-- Store each clock sample with the number of pixel writes preceding it.
+This retains the full interleaving and detects a late, extra or missing read. -/
 structure Trace where
-  clockReads : Nat := 0
+  samples : Array (Nat × UInt64) := #[]
   pixels : Array (Nat × UInt32) := #[]
+
+def recordClock (ms : UInt64) : StateM Trace UInt64 := do
+  modify fun s => { s with samples := s.samples.push (s.pixels.size, ms) }
+  return ms
 
 def recordPixel (i : Nat) (rgb : UInt32) : StateM Trace Unit :=
   modify fun s => { s with pixels := s.pixels.push (i, rgb) }
 
-/-- Count clock reads and retain every write, including its destination. -/
+def recording (ms : UInt64) : Ctx (StateM Trace) where
+  clock := ⟨recordClock ms⟩
+  canvas := ⟨recordPixel⟩
+
+/-- Record when the clock is sampled and where each color is written. -/
 def capture (draw : Ctx (StateM Trace) → StateM Trace Unit) (ms : UInt64) : Trace :=
-  let ctx : Ctx (StateM Trace) := {
-    clock := ⟨do
-      modify fun s => { s with clockReads := s.clockReads + 1 }
-      return ms⟩
-    canvas := ⟨recordPixel⟩
-  }
-  ((draw ctx).run {}).2
+  ((draw (recording ms)).run {}).2
 
 end Spec
 
@@ -65,6 +69,38 @@ def runKernel (ms : UInt64) (xs : Array UInt32) : Except Semantics.Fault (UInt64
   let out : C.Local Reference.σ Reference.element := .here (fun _ => .ok Cde.Location.fst)
   let ctx := Kernel.handlers C (fun _ => .ok ms) out
   (drawFrame C scalar ctx (xs.toVector, ())).map fun y => (y.1, y.2.1.toArray)
+
+variable {S : Type}
+
+abbrev interpreter (initial : S) := Semantics.kernelOperationsWith (fun _ => 0) initial
+
+/-- Run the kernel with the specification's handlers. Evaluate both pixel
+arguments before invoking the canvas, preserving any expression fault. -/
+def adapt (ctx : Spec.Ctx (StateM S)) (initial : S) : Kernel.Ctx (interpreter initial) .empty where
+  clock := ⟨fun use s =>
+    let (t, next) := ctx.clock.elapsedMs.run s
+    use (fun _ => .ok t) next⟩
+  canvas := ⟨fun i rgb s => do
+    let pos ← i s
+    let color ← rgb s
+    return (ctx.canvas.putPixel pos color).run s⟩
+
+def runWith (ctx : Spec.Ctx (StateM S)) (initial : S) : Except Semantics.Fault (UInt64 × S) :=
+  drawFrame (interpreter initial) scalar (adapt ctx initial) initial
+
+/-- Preserve faults and the kernel's reported count alongside the trace. -/
+def capture (ms : UInt64) : Except Semantics.Fault (UInt64 × Spec.Trace) :=
+  runWith (Spec.recording ms) {}
+
+/-- Interpret the optimized Cde frame using the demo's sampled clock and canvas.
+The caller supplies the semantics of an interpreter fault. -/
+def demo {m : Type → Type} [Monad m] [MonadFinally m] {Frame : Type}
+    (window : Window m Frame) (nowMs : m Nat) (canvas : Canvas Nat UInt32 (StateM Frame Unit))
+    (blank : Frame) (onFault : Semantics.Fault → m Frame) : m Unit :=
+  Spec.demoWith window nowMs (fun ms pixels =>
+    match runWith ⟨⟨pure ms⟩, canvas⟩ pixels with
+    | .ok (_, next) => pure next
+    | .error e => onFault e) blank
 
 end Optimized
 end LeanGen.Examples.Mandelbrot

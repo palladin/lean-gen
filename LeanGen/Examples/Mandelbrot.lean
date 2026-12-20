@@ -1,3 +1,3 @@
 import LeanGen.Examples.Mandelbrot.Correctness
 
-/-! Mandelbrot escape times and the reference and optimized Cde frame renderers. -/
+/-! Mandelbrot demo, its Cde renderers and their equivalence to the effectful Lean spec. -/

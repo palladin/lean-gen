@@ -11,18 +11,19 @@ structure Clock (Read : Type) where
 structure Canvas (Index Color Write : Type) where
   putPixel : Index → Color → Write
 
-structure Window (Poll Present : Type) where
-  shouldQuit : Poll
-  present : Present
+/-- The window observes complete frames. The handler supplies the frame
+representation and implements all interactions with the display. -/
+structure Window (m : Type → Type) (Frame : Type) where
+  create : String → Nat → Nat → m Unit
+  close : m Unit
+  shouldQuit : m Bool
+  present : Frame → m Unit
+  setTitle : String → m Unit
 
-/-- Check for a close request before sampling the clock or touching the next frame.
-The renderer can reuse the previous frame's storage once presentation returns. -/
-def Window.step {m : Type → Type} [Monad m] {Frame : Type}
-    (clock : Clock (m UInt64)) (window : Window (m Bool) (Frame → m Unit))
-    (draw : UInt64 → Frame → m Frame) (buffer : Frame) : m (Option Frame) := do
-  if ← window.shouldQuit then return none
-  let pixels ← draw (← clock.elapsedMs) buffer
-  window.present pixels
-  return some pixels
+/-- Release a successfully opened window on normal return or an exception. -/
+def Window.bracket {m : Type → Type} [Monad m] [MonadFinally m] {α : Type}
+    (create close : m Unit) (body : Unit → m α) : m α := do
+  create
+  try body () finally close
 
 end LeanGen.Examples.Mandelbrot
